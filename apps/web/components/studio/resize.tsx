@@ -40,6 +40,15 @@ interface HandleProps {
 
 /** Dikey ayırıcı. Sürükle, ok tuşlarıyla 16 px (Shift ile 64 px) değiştir, çift tıkla ya da Enter ile varsayılana dön. */
 export function ResizeHandle({ spec, width, set, commit, reset, edge, label, className, limit }: HandleProps) {
+  // Ekrana bağlı üst sınır yalnız tarayıcıda hesaplanır (sunucu çiziminde document yok).
+  const [cap, setCap] = useState(spec.max)
+  useEffect(() => {
+    if (!limit) return
+    const update = () => setCap(Math.max(spec.min, Math.min(spec.max, limit())))
+    update()
+    window.addEventListener('resize', update)
+    return () => window.removeEventListener('resize', update)
+  }, [limit, spec.min, spec.max])
   const fit = (v: number) => clamp(Math.min(v, limit ? Math.max(spec.min, limit()) : v), spec)
   const drag = useRef<{ x: number; w: number; last: number } | null>(null)
   const [active, setActive] = useState(false)
@@ -89,7 +98,7 @@ export function ResizeHandle({ spec, width, set, commit, reset, edge, label, cla
       aria-label={label}
       aria-valuenow={width}
       aria-valuemin={spec.min}
-      aria-valuemax={limit ? Math.max(spec.min, Math.min(spec.max, limit())) : spec.max}
+      aria-valuemax={cap}
       aria-valuetext={`${width} piksel`}
       tabIndex={0}
       title={`${label}: sürükleyin, çift tıklayınca varsayılana döner`}

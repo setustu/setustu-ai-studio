@@ -4,6 +4,30 @@
 
 - Faz 3 (MVP), Claude Code, dal `feat/faz3`. Kalıcılık, konuşma ve UX brief commit edildi (bu dosyayı içeren commit); arayüz ve uçtan uca deneme sürüyor.
 
+## Yetki düzeyi, gerçek tarayıcı, panel düzeltmeleri (2026-12-15) · commit edilmedi
+
+- Yetki düzeyi (`Permission`: ask/auto/full, işte `permission`, Postgres `jobs.permission`):
+  Bana sor = dosya yazma, komut ve betik de onay bekler; Kendin yap (varsayılan) = yalnız
+  `request_approval`; Tam yetki = hiçbir adım beklemez. Açık işte `POST /api/jobs/:id/permission`
+  ile değişir, döngü her araçta düzeyi yeniden okur (`runAgent.requiresApproval`). Seçici yazı kutusunda.
+- Panel tarayıcısı artık gerçek Chromium: `apps/server/src/browser.ts` (`RemoteBrowsers`, `playwright-core`
+  1.66, Chromium Playwright önbelleğinden, ilk kullanımda başlar; `BROWSER=off` kapatır). Oturum başına
+  ayrı bağlam; `GET /api/browser/:sid/stream` (SSE, CDP screencast JPEG kareleri + durum),
+  `POST /api/browser/:sid/action` (navigate/back/forward/reload/stop, fare, tekerlek, tuş, metin, resize).
+  Her istek (alt kaynaklar dahil) ajanın ağ kuralıyla denetlenir (`checkUrl`); indirme kapalı; yeni
+  pencere aynı sekmede açılır; dinleyicisi kalmayan oturum 2 dk sonra kapanır, en çok 4 oturum.
+  Klavye görünmez textarea'dan toplanır (Türkçe karakter, ölü tuş, IME, yapıştırma). Ajanın `open_url`
+  aracı hâlâ metin okur; açtığı sayfalar panelde "Ajan açtı" şeridinde, tıklanınca canlı açılır.
+  `/api/browse` (okuma görünümü, `frameable`) duruyor, panel artık kullanmıyor.
+- Düzeltmeler: yan panel yeni iş ekranında da açılıyor; `ResizeHandle` sunucu çiziminde `document`
+  kullanıp 500 veriyordu; sunucunun `error` olayı EventSource `onerror`'ını tetikleyip hızlı başarısız
+  olan işi "Çalışıyor"da bırakıyordu.
+- Açık riskler: kopyalama (uzak sayfadan panoya) yok; sağ tık menüsü yok; dosya indirme kapalı.
+  Ajanın gerçek tarayıcıyı kullanması için ağ geçidinin araç desteği gerekiyor (8317 reddediyor).
+- Doğrulamalar: `verify-ui.sh`: typecheck 5 paket; testler shared 4, web 11, skills 3, agent 21,
+  server 18 (+5 DB atlandı); web build. Tarayıcıda: esensogutma.com açıldı, çerez bandına tıklama,
+  arama kutusuna "kompresör" yazma (canlı sonuçlar geldi), ürüne tıklama, geri/ileri, yerel adres engeli.
+
 ## Projeler, Skill kataloğu, Kullanım; maliyetler gizlendi (2026-12-15) · commit edilmedi
 
 - Kenar çubuğundaki "Yakında" grubu "Çalışma alanı" gezinmesi oldu: `/projeler`, `/katalog`,

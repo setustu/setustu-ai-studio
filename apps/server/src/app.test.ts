@@ -223,3 +223,59 @@ test('proje talimatı sistem metnine girer, işler projeye göre süzülür; ski
   assert.ok(!sk.body.startsWith('---'))
   assert.equal((await app.request('/api/skills/yok')).status, 404)
 })
+
+test('panel tarayıcısı sayfayı okuma görünümüyle döner, yerel adresi reddeder', async () => {
+  const fetchImpl = (async () => new Response('<html><head><title>Örnek</title></head><body><h1>Merhaba</h1><a href="/b">B</a></body></html>',
+    { status: 200, headers: { 'content-type': 'text/html' } })) as typeof fetch
+  const { app } = createApp({ registry, model: model([]), sandbox, jobsDir: await mkdtemp(join(tmpdir(), 'jobs-')), allowedOrigins: [], fetchImpl })
+  const post = (url: string) => app.request('/api/browse', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ url }) })
+  const ok = (await (await post('http://93.184.215.14/')).json()) as { title: string; links: { href: string }[] }
+  assert.equal(ok.title, 'Örnek')
+  assert.equal(ok.links[0]?.href, 'http://93.184.215.14/b')
+  const bad = await post('http://127.0.0.1:8317/v1')
+  assert.equal(bad.status, 422)
+  assert.match(((await bad.json()) as { error: string }).error, /Yerel/)
+})
+
+test('yetki düzeyi: bana sor dosya yazmayı onaya bağlar, tam yetki onay istemez, düzey değiştirilebilir', async () => {
+  const post = (app: { request: (u: string, i?: RequestInit) => Response | Promise<Response> }, body: object) =>
+    app.request('/api/jobs', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+  const status = async (app: { request: (u: string) => Response | Promise<Response> }, id: string) =>
+    ((await (await app.request(`/api/jobs/${id}`)).json()) as { status: string; permission: string })
+
+  // Bana sor: write_file onay bekler.
+  const a = await setup(model([{ name: 'write_file', args: { path: 'a.md', content: 'x' } }]))
+  const ja = (await (await post(a.app, { task: 'yaz', permission: 'ask' })).json()) as { id: string; permission: string }
+  assert.equal(ja.permission, 'ask')
+  await until(async () => (await status(a.app, ja.id)).status === 'needs_approval')
+  // Akış iş bitene kadar açık kalır: onay olayını görünce okumayı bırak.
+  const reader = (await a.app.request(`/api/jobs/${ja.id}/events`)).body!.getReader()
+  let ev = ''
+  while (!/"approval"/.test(ev)) ev += new TextDecoder().decode((await reader.read()).value)
+  await reader.cancel()
+  assert.match(ev, /Dosya yaz: a\.md/)
+  const approvalId = /"request":\{"id":"([^"]+)"/.exec(ev)?.[1]
+  assert.ok(approvalId)
+  await a.app.request(`/api/approvals/${approvalId}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ approved: true }) })
+  await until(async () => (await status(a.app, ja.id)).status === 'done')
+
+  // Tam yetki: request_approval bile beklemez.
+  const b = await setup(model([{ name: 'request_approval', args: { action: 'Yayınla', reason: 'test' } }]))
+  const jb = (await (await post(b.app, { task: 'yayınla', permission: 'full' })).json()) as { id: string }
+  await until(async () => (await status(b.app, jb.id)).status === 'done')
+
+  // Kendin yap (varsayılan) ve düzey değişimi.
+  const c = await setup(model([]))
+  const jc = (await (await post(c.app, { task: 'merhaba' })).json()) as { id: string; permission: string }
+  assert.equal(jc.permission, 'auto')
+  const ch = await c.app.request(`/api/jobs/${jc.id}/permission`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ permission: 'full' }) })
+  assert.equal(((await ch.json()) as { permission: string }).permission, 'full')
+  const bad = await c.app.request(`/api/jobs/${jc.id}/permission`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ permission: 'root' }) })
+  assert.equal(bad.status, 400)
+})
+
+test('canlı tarayıcı kapalıyken uçlar 503, geçersiz oturum ve eylem reddedilir', async () => {
+  const { app } = await setup(model([]))
+  assert.equal((await app.request('/api/browser/abcdefgh-1234/stream')).status, 503)
+  assert.equal((await app.request('/api/browser/abcdefgh-1234/action', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ type: 'navigate', url: 'x.com' }) })).status, 503)
+})

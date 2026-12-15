@@ -16,7 +16,8 @@ export default function RootLayout({ children }: { children: ReactNode }) {
       <head>
         <script dangerouslySetInnerHTML={{ __html: THEME_SCRIPT }} />
       </head>
-      <body className="font-sans">{children}</body>
+      {/* Tarayıcı eklentileri (ör. ColorZilla) body’ye öznitelik ekler; uyuşmazlık uyarısı onlardan gelir. */}
+      <body className="font-sans" suppressHydrationWarning>{children}</body>
     </html>
   )
 }

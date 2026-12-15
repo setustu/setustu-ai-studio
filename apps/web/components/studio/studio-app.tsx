@@ -3,7 +3,7 @@ import Link from 'next/link'
 // Canlı stüdyo: sunucu API'sine bağlı iş ekranı.
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react'
 import { FileText, FolderKanban, Globe, Moon, MoreHorizontal, PanelRight, Plus, RefreshCw, ShieldCheck, Sun, TerminalSquare, Users, WifiOff, X } from 'lucide-react'
-import { JobEvent, type FileEntry, type Job, type JobMode, type Project, type SkillSummary, type Tier } from '@setustu/shared'
+import { JobEvent, type FileEntry, type Job, type JobMode, type Permission, type Project, type SkillSummary, type Tier } from '@setustu/shared'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuShortcut, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
@@ -25,6 +25,7 @@ import { Feed, PlanCard } from './feed'
 import { EMPTY, lastScript, pendingApproval, reduce, type JobView } from './job-view'
 import { OutputPanel } from './output-panel'
 import { PANEL_WIDTH, ResizableSidebarProvider, ResizeHandle, useStoredWidth } from './resize'
+import { permissionInfo } from './permission-select'
 import { AppSidebar } from './sidebar'
 import { isBusy, StatusBadge } from './status'
 
@@ -67,6 +68,11 @@ export function StudioApp() {
   const [projects, setProjects] = useState<Project[]>([])
   const [newProject, setNewProject] = useState<string | null>(null)
   const [presetSkill, setPresetSkill] = useState<string | null>(null)
+  const [newPermission, setNewPermission] = useState<Permission>('auto')
+  useEffect(() => {
+    const p = localStorage.getItem('setustu-permission')
+    if (p === 'ask' || p === 'auto' || p === 'full') setNewPermission(p)
+  }, [])
   const chooseMode = useCallback((m: JobMode) => { setNewMode(m); localStorage.setItem('setustu-mode', m) }, [])
   const panelWidth = useStoredWidth(PANEL_WIDTH)
   // Panel, ana alana en az 420 px bırakır.
@@ -132,7 +138,10 @@ export function StudioApp() {
       if (parsed.success) dispatch({ type: 'event', e: parsed.data })
     }
     for (const t of EVENT_TYPES) es.addEventListener(t, onEvent as EventListener)
-    es.onerror = () => {
+    es.onerror = (ev) => {
+      // Sunucunun 'error' adlı olayı da buraya düşer: veri taşıyorsa bağlantı hatası değildir.
+      // (Hızlı başarısız olan işte bu, durum gelmeden akışı kapatıp işi "Çalışıyor"da bırakıyordu.)
+      if ((ev as MessageEvent).data !== undefined) return
       // Sunucu bitmiş işin akışını kapatır; yeniden bağlanıp geçmişi tekrar istemeyelim.
       if (es.readyState === EventSource.CLOSED || lastStatus.current === null || TERMINAL.has(lastStatus.current)) es.close()
     }
@@ -205,6 +214,16 @@ export function StudioApp() {
   const activeMode: JobMode = activeId ? (jobs?.find((j) => j.id === activeId)?.mode ?? 'work') : newMode
   const isChat = activeMode === 'chat'
   const activeJob = activeId ? jobs?.find((j) => j.id === activeId) : undefined
+  const activePermission: Permission = activeJob?.permission ?? newPermission
+  // Açık işte düzey hemen sunucuya yazılır (çalışan işin sonraki adımı yeni düzeyle değerlendirilir);
+  // yeni işte bir sonraki iş için hatırlanır.
+  async function changePermission(p: Permission) {
+    setNewPermission(p)
+    localStorage.setItem('setustu-permission', p)
+    if (!activeJob) return
+    setJobs((list) => list?.map((j) => (j.id === activeJob.id ? { ...j, permission: p } : j)) ?? list)
+    try { await api.setPermission(activeJob.id, p) } catch { setNotice('Yetki düzeyi değiştirilemedi.') }
+  }
   const activeProject = activeJob?.projectId ? projects.find((p) => p.id === activeJob.projectId) : undefined
   const pendingProject = newProject ? projects.find((p) => p.id === newProject) : undefined
 
@@ -212,7 +231,7 @@ export function StudioApp() {
     setNotice(null)
     try {
       if (!activeId) {
-        const job = await api.createJob({ task: text, tier: opts.tier, mode: newMode, ...(opts.skill ? { skill: opts.skill } : {}), ...(newProject ? { projectId: newProject } : {}) })
+        const job = await api.createJob({ task: text, tier: opts.tier, mode: newMode, permission: newPermission, ...(opts.skill ? { skill: opts.skill } : {}), ...(newProject ? { projectId: newProject } : {}) })
         setJobs((list) => [job, ...(list ?? []).filter((j) => j.id !== job.id)])
         setActiveId(job.id)
         void refreshJobs()
@@ -261,7 +280,7 @@ export function StudioApp() {
     setDark(setTheme(dark ? 'light' : 'dark'))
   }
 
-  const counts: Record<Panel, number> = { output: files.length, team: team.length > 1 ? team.length : 0, browser: view.visits.length, terminal: view.commands.length }
+  const counts: Record<Panel, number> = { output: files.length, team: activeId && team.length > 1 ? team.length : 0, browser: view.visits.length, terminal: view.commands.length }
 
   const side = (
     <Tabs value={panel} onValueChange={(v) => setPanel(v as Panel)} className="flex h-full min-h-0 flex-col gap-0">
@@ -371,10 +390,10 @@ export function StudioApp() {
             <Button variant="ghost" size="icon" className="size-8" onClick={toggleDark} aria-label={dark ? 'Açık tema' : 'Koyu tema'}>
               {dark ? <Sun /> : <Moon />}
             </Button>
-            {!isChat && <Button variant="ghost" size="icon" className="size-8" aria-label="Yan paneli aç/kapat" aria-pressed={isMobile ? sheetOpen : panelOpen}
+            <Button variant="ghost" size="icon" className="size-8" aria-label="Yan paneli aç/kapat" aria-pressed={isMobile ? sheetOpen : panelOpen}
               onClick={() => (isMobile ? setSheetOpen(true) : setPanelOpen((o) => !o))}>
               <PanelRight />
-            </Button>}
+            </Button>
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <Button variant="ghost" size="icon" className="size-8" aria-label="Diğer işlemler"><MoreHorizontal /></Button>
@@ -429,18 +448,19 @@ export function StudioApp() {
                     </span>
                   </div>
                 )}
-                <Composer mode={mode} kind={activeMode} initialSkill={presetSkill} skills={skills} busy={offline || !!approval} canStop={running} onSubmit={submit} onStop={() => void stop()} />
+                <Composer mode={mode} kind={activeMode} initialSkill={presetSkill} skills={skills} busy={offline || !!approval} canStop={running} onSubmit={submit} onStop={() => void stop()}
+                  permission={activePermission} onPermission={(p) => void changePermission(p)} />
                 <p className="mt-2 flex items-center justify-center gap-1.5 text-center text-xs text-muted-foreground">
                   <ShieldCheck className="size-3.5 shrink-0" aria-hidden />
                   {approval ? 'Ajan onayınızı bekliyor; yukarıdaki kartı yanıtlayın.'
                     : isChat ? 'Sohbette model araç kullanmaz; dosya, web ve komut için İş modunu seçin.'
-                    : 'Para harcayan, gönderen ve yayınlayan her adım onayınızı bekler.'}
+                    : permissionInfo(activePermission).note}
                 </p>
               </div>
             </div>
           </section>
 
-          {!isMobile && panelOpen && activeId && !isChat && (
+          {!isMobile && panelOpen && (
             <aside
               className="relative hidden max-w-[calc(100vw-var(--sidebar-width)-420px)] shrink-0 border-l lg:block"
               style={{ width: panelWidth.width }}

@@ -2,9 +2,10 @@
 // Yazma alanı: yeni iş, yön verme ve sürdürme için tek kutu.
 import { useEffect, useRef, useState } from 'react'
 import { ArrowUp, Square } from 'lucide-react'
-import type { JobMode, SkillSummary, Tier } from '@setustu/shared'
+import type { JobMode, Permission, SkillSummary, Tier } from '@setustu/shared'
 import { Button } from '@/components/ui/button'
 import { Kbd } from '@/components/ui/kbd'
+import { PermissionSelect } from './permission-select'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectSeparator, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Textarea } from '@/components/ui/textarea'
 import { deptName } from './distribution'
@@ -26,6 +27,9 @@ interface Props {
   initialSkill?: string | null
   onSubmit(text: string, opts: { tier: Tier; skill: string | null }): Promise<boolean>
   onStop(): void
+  /** İş modunda yetki düzeyi; açık işte değiştirmek hemen uygulanır. */
+  permission?: Permission
+  onPermission?(p: Permission): void
 }
 
 
@@ -42,7 +46,7 @@ const PLACEHOLDER: Record<JobMode, Record<Props['mode'], string>> = {
   },
 }
 
-export function Composer({ mode, kind, initialSkill, skills, busy, canStop, onSubmit, onStop }: Props) {
+export function Composer({ mode, kind, initialSkill, skills, busy, canStop, onSubmit, onStop, permission, onPermission }: Props) {
   const [text, setText] = useState('')
   const [tier, setTier] = useState<Tier>('d')
   const [skill, setSkill] = useState<string>('auto')
@@ -118,6 +122,7 @@ export function Composer({ mode, kind, initialSkill, skills, busy, canStop, onSu
             </SelectContent>
           </Select>
         )}
+        {kind === 'work' && permission && onPermission && <PermissionSelect value={permission} onChange={onPermission} />}
         <div className="ml-auto flex items-center gap-1.5">
           {canStop && (
             <Button type="button" variant="outline" size="sm" onClick={onStop} className="h-8">

@@ -71,7 +71,7 @@ test('iş, olaylar ve onay Postgres\'e yazılır; yeni sunucu örneği okur', { 
 test('yarım kalan işler yeniden başlatmada başarısız sayılır', { skip }, async () => {
   const persistence = pgPersistence(sql!)
   const id = crypto.randomUUID()
-  await persistence.saveJob({ id, task: 't', tier: 'd', mode: 'chat', projectId: null, status: 'running', createdAt: new Date().toISOString(), usage: { promptTokens: 0, completionTokens: 0, costUsd: null } })
+  await persistence.saveJob({ id, task: 't', tier: 'd', mode: 'chat', projectId: null, permission: 'ask', status: 'running', createdAt: new Date().toISOString(), usage: { promptTokens: 0, completionTokens: 0, costUsd: null } })
   assert.ok((await persistence.failInterrupted()) >= 1)
   assert.equal((await persistence.loadJob(id))?.status, 'failed')
   assert.equal((await persistence.loadJob(id))?.mode, 'chat')

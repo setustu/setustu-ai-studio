@@ -51,6 +51,7 @@ create table if not exists approvals (
 create index if not exists approvals_open on approvals (job_id) where decided_at is null;
 alter table jobs add column if not exists history jsonb;
 alter table jobs add column if not exists mode text not null default 'work' check (mode in ('chat','work'));
+alter table jobs add column if not exists permission text not null default 'auto' check (permission in ('ask','auto','full'));
 alter table jobs add column if not exists project_id text;
 `
 
@@ -63,6 +64,7 @@ interface JobRow {
   task: string
   tier: Job['tier']
   mode: Job['mode'] | null
+  permission: Job['permission'] | null
   project_id: string | null
   status: Job['status']
   created_at: Date
@@ -75,11 +77,11 @@ export function pgPersistence(sql: postgres.Sql): Persistence {
   return {
     async saveJob(j) {
       await sql`
-        insert into jobs (id, task, tier, mode, project_id, status, created_at, prompt_tokens, completion_tokens, cost_usd)
-        values (${j.id}, ${j.task}, ${j.tier}, ${j.mode}, ${j.projectId}, ${j.status}, ${j.createdAt},
+        insert into jobs (id, task, tier, mode, permission, project_id, status, created_at, prompt_tokens, completion_tokens, cost_usd)
+        values (${j.id}, ${j.task}, ${j.tier}, ${j.mode}, ${j.permission}, ${j.projectId}, ${j.status}, ${j.createdAt},
                 ${j.usage.promptTokens}, ${j.usage.completionTokens}, ${j.usage.costUsd})
         on conflict (id) do update set
-          status = excluded.status, updated_at = now(),
+          status = excluded.status, permission = excluded.permission, updated_at = now(),
           prompt_tokens = excluded.prompt_tokens, completion_tokens = excluded.completion_tokens,
           cost_usd = excluded.cost_usd`
     },
@@ -130,6 +132,7 @@ function toJob(r: JobRow): Job {
     task: r.task,
     tier: r.tier,
     mode: r.mode ?? 'work',
+    permission: r.permission ?? 'auto',
     projectId: r.project_id ?? null,
     status: r.status,
     createdAt: r.created_at.toISOString(),

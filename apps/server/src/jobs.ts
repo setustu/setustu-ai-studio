@@ -37,13 +37,14 @@ export class JobStore {
     r.writes = r.writes.then(() => write(p)).catch(this.onWriteError)
   }
 
-  create(task: string, tier: Job['tier'], mode: Job['mode'] = 'work', projectId: string | null = null): Job {
+  create(task: string, tier: Job['tier'], mode: Job['mode'] = 'work', projectId: string | null = null, permission: Job['permission'] = 'auto'): Job {
     const job: Job = {
       id: randomUUID(),
       task,
       tier,
       mode,
       projectId,
+      permission,
       status: 'queued',
       createdAt: new Date().toISOString(),
       usage: { promptTokens: 0, completionTokens: 0, costUsd: 0 },
@@ -52,6 +53,20 @@ export class JobStore {
     this.live.set(job.id, r)
     this.enqueue(r, (p) => p.saveJob({ ...job }))
     return job
+  }
+
+  /** Bellekteki iş (eşzamanlı); yoksa undefined. */
+  peek(id: string): Job | undefined {
+    return this.live.get(id)?.job
+  }
+
+  /** Yetki düzeyini değiştirir; çalışan işin sonraki adımı yeni düzeyle değerlendirilir. */
+  setPermission(id: string, permission: Job['permission']): Job | undefined {
+    const r = this.live.get(id)
+    if (!r) return undefined
+    r.job = { ...r.job, permission }
+    this.enqueue(r, (p) => p.saveJob({ ...r.job }))
+    return r.job
   }
 
   /** Bellekteki iş; yoksa kalıcı kayıttan. */

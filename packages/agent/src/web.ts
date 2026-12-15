@@ -11,6 +11,15 @@ export interface PageVisit {
   title: string
   text: string
   links: { text: string; href: string }[]
+  /** Sayfa başka bir sitenin çerçevesinde açılmaya izin veriyor mu (X-Frame-Options / CSP frame-ancestors). */
+  frameable: boolean
+}
+
+/** Yanıt başlıklarına göre sayfanın iframe içinde gösterilip gösterilemeyeceği. */
+export function frameableFrom(h: Headers): boolean {
+  if (h.get('x-frame-options')) return false
+  const fa = (h.get('content-security-policy') ?? '').split(';').map((d) => d.trim()).find((d) => /^frame-ancestors\b/i.test(d))
+  return !fa || /\s\*(\s|$)/.test(fa)
 }
 
 export interface BrowseOptions {
@@ -43,6 +52,11 @@ export function isPrivateAddress(ip: string): boolean {
 }
 
 const defaultResolve = async (host: string) => (await lookup(host, { all: true })).map((a) => a.address)
+
+/** Adresi ajanın kurallarıyla denetler (yalnız http/https, yerel ve özel ağ kapalı); geçmezse hata fırlatır. */
+export function checkUrl(raw: string, resolve: (h: string) => Promise<string[]> = defaultResolve): Promise<URL> {
+  return guard(raw, resolve)
+}
 
 /** Adresi denetler; geçmezse açıklamalı hata fırlatır. */
 async function guard(raw: string, resolve: (h: string) => Promise<string[]>): Promise<URL> {
@@ -116,11 +130,12 @@ export async function visit(raw: string, o: BrowseOptions = {}): Promise<PageVis
     }
     const type = res.headers.get('content-type') ?? ''
     if (!/text\/|json|xml/i.test(type)) {
-      return { url: raw, finalUrl: url.toString(), status: res.status, title: '', text: `(Metin olmayan içerik: ${type || 'bilinmiyor'})`, links: [] }
+      return { url: raw, finalUrl: url.toString(), status: res.status, title: '', text: `(Metin olmayan içerik: ${type || 'bilinmiyor'})`, links: [], frameable: frameableFrom(res.headers) }
     }
     const body = await readLimited(res, maxBytes)
-    if (/html/i.test(type)) return { url: raw, finalUrl: url.toString(), status: res.status, ...htmlToText(body, url.toString()) }
-    return { url: raw, finalUrl: url.toString(), status: res.status, title: '', text: body, links: [] }
+    const frameable = frameableFrom(res.headers)
+    if (/html/i.test(type)) return { url: raw, finalUrl: url.toString(), status: res.status, ...htmlToText(body, url.toString()), frameable }
+    return { url: raw, finalUrl: url.toString(), status: res.status, title: '', text: body, links: [], frameable }
   }
 }
 

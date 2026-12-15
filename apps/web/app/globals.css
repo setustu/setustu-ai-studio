@@ -138,3 +138,9 @@
   html[data-resizing] { cursor: col-resize; }
   html[data-resizing] * { transition: none !important; user-select: none; }
 }
+
+/* Panel tarayıcısı yüklenme çizgisi */
+@keyframes browser-progress {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(300%); }
+}

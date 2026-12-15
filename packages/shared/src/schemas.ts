@@ -16,6 +16,35 @@ export type SkillSummary = z.infer<typeof SkillSummary>
 export const SkillDetail = SkillSummary.extend({ body: z.string() })
 export type SkillDetail = z.infer<typeof SkillDetail>
 
+/** Kullanıcının panel tarayıcısında açtığı sayfa (okuma görünümü). */
+export const BrowseRequest = z.object({ url: z.string().min(1).max(2000) })
+export const BrowsePage = z.object({
+  url: z.string(), finalUrl: z.string(), status: z.number().int(), title: z.string(), text: z.string(),
+  links: z.array(z.object({ text: z.string(), href: z.string() })),
+  frameable: z.boolean().optional(),
+})
+export type BrowsePage = z.infer<typeof BrowsePage>
+
+/** Canlı tarayıcı (sunucudaki Chromium) için kullanıcı eylemleri. Koordinatlar sayfa görünümüne göredir. */
+const Mods = z.array(z.enum(['Alt', 'Control', 'Meta', 'Shift'])).max(4).default([])
+const Coord = z.number().min(0).max(10_000)
+export const BrowserAction = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('navigate'), url: z.string().min(1).max(2000) }),
+  z.object({ type: z.enum(['back', 'forward', 'reload', 'stop']) }),
+  z.object({ type: z.enum(['down', 'up']), x: Coord, y: Coord, button: z.enum(['left', 'middle', 'right']).default('left'), clickCount: z.number().int().min(1).max(3).default(1), mods: Mods }),
+  z.object({ type: z.literal('move'), x: Coord, y: Coord }),
+  z.object({ type: z.literal('wheel'), x: Coord, y: Coord, dx: z.number().min(-5000).max(5000), dy: z.number().min(-5000).max(5000) }),
+  z.object({ type: z.literal('key'), key: z.string().min(1).max(32), mods: Mods }),
+  z.object({ type: z.literal('text'), text: z.string().min(1).max(5000) }),
+  z.object({ type: z.literal('resize'), w: z.number().int().min(200).max(3000), h: z.number().int().min(200).max(3000) }),
+])
+export type BrowserAction = z.infer<typeof BrowserAction>
+export const BrowserState = z.object({
+  url: z.string(), title: z.string(), loading: z.boolean(), canGoBack: z.boolean(), canGoForward: z.boolean(),
+  error: z.string().nullable(), width: z.number(), height: z.number(),
+})
+export type BrowserState = z.infer<typeof BrowserState>
+
 /** Proje: işleri gruplar; talimatı projedeki her işin sistem metnine eklenir. */
 export const Project = z.object({
   id: z.string(),
@@ -45,12 +74,22 @@ export type UpdateProject = z.infer<typeof UpdateProject>
 export const JobMode = z.enum(['chat', 'work'])
 export type JobMode = z.infer<typeof JobMode>
 
+/**
+ * Yetki düzeyi. ask: dosya yazma ve komut çalıştırma da onay bekler.
+ * auto: ajan kendi çalışır; para harcayan, gönderen, yayınlayan adım onay bekler.
+ * full: hiçbir adım beklemez.
+ */
+export const Permission = z.enum(['ask', 'auto', 'full'])
+export type Permission = z.infer<typeof Permission>
+export const SetPermission = z.object({ permission: Permission })
+
 export const CreateJobRequest = z.object({
   task: z.string().min(1).max(20_000),
   tier: Tier.default('d'),
   skill: z.string().optional(),
   mode: JobMode.default('work'),
   projectId: z.string().optional(),
+  permission: Permission.default('auto'),
 })
 export type CreateJobRequest = z.infer<typeof CreateJobRequest>
 
@@ -71,6 +110,7 @@ export const Job = z.object({
   /** Eski kayıtlarda alan yok: iş modu sayılır. */
   mode: JobMode.default('work'),
   projectId: z.string().nullable().default(null),
+  permission: Permission.default('auto'),
   status: JobStatus,
   createdAt: z.string(),
   usage: Usage,
@@ -129,6 +169,7 @@ export const JobEvent = z.discriminatedUnion('type', [
   z.object({
     type: z.literal('browse'), url: z.string(), finalUrl: z.string(), status: z.number().int(), title: z.string(), text: z.string(),
     links: z.array(z.object({ text: z.string(), href: z.string() })),
+    frameable: z.boolean().optional(),
   }),
   z.object({ type: z.literal('terminal'), command: z.string(), exitCode: z.number().int(), stdout: z.string(), stderr: z.string(), ms: z.number().nonnegative() }),
 ])

@@ -1,12 +1,15 @@
 // Üç istemcinin de kullandığı API istemcisi. Yalnız fetch kullanır (tarayıcı, React Native, Node).
 import { z } from 'zod'
 import {
-  ApprovalDecision, ConnectionTest, CreateJobRequest, CreateProject, FileEntry, Job, Project, SendMessageRequest, SendMessageResult, Settings, SettingsUpdate, SkillDetail, SkillSummary, UpdateProject,
+  ApprovalDecision, BrowsePage, type Permission, BrowseRequest, ConnectionTest, CreateJobRequest, CreateProject, FileEntry, Job, Project, SendMessageRequest, SendMessageResult, Settings, SettingsUpdate, SkillDetail, SkillSummary, UpdateProject,
 } from './schemas.ts'
 
 export interface StudioClient {
   skills(): Promise<SkillSummary[]>
   skill(name: string): Promise<SkillDetail>
+  /** Sayfayı sunucu üzerinden açar; hata durumunda sunucunun mesajını taşıyan Error fırlatır. */
+  browse(url: string): Promise<BrowsePage>
+  setPermission(id: string, permission: Permission): Promise<Job>
   projects(): Promise<Project[]>
   createProject(p: z.input<typeof CreateProject>): Promise<Project>
   updateProject(id: string, p: UpdateProject): Promise<Project>
@@ -45,6 +48,13 @@ export function createClient(baseUrl: string, fetchImpl: typeof fetch = fetch): 
   return {
     skills: () => call('/api/skills', z.array(SkillSummary)),
     skill: (name) => call(`/api/skills/${encodeURIComponent(name)}`, SkillDetail),
+    browse: async (url) => {
+      const res = await fetchImpl(`${base}/api/browse`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(BrowseRequest.parse({ url })) })
+      const data: unknown = await res.json().catch(() => null)
+      if (!res.ok) throw new Error((data as { error?: string } | null)?.error ?? `Sayfa açılamadı (${res.status})`)
+      return BrowsePage.parse(data)
+    },
+    setPermission: (id, permission) => call(`/api/jobs/${encodeURIComponent(id)}/permission`, Job, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ permission }) }),
     projects: () => call('/api/projects', z.array(Project)),
     createProject: (p) => call('/api/projects', Project, post(CreateProject.parse(p))),
     updateProject: (id, p) => call(`/api/projects/${encodeURIComponent(id)}`, Project, { method: 'PATCH', body: JSON.stringify(UpdateProject.parse(p)) }),

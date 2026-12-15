@@ -4,11 +4,12 @@ import { extname, join } from 'node:path'
 import { Hono } from 'hono'
 import { cors } from 'hono/cors'
 import { streamSSE } from 'hono/streaming'
-import { ApprovalDecision, CreateJobRequest, CreateProject, SendMessageRequest, SettingsUpdate, UpdateProject, type JobEvent, type JobMode, type Tier } from '@setustu/shared'
+import { ApprovalDecision, BrowserAction, BrowseRequest, CreateJobRequest, SetPermission, CreateProject, SendMessageRequest, SettingsUpdate, UpdateProject, type JobEvent, type JobMode, type Tier } from '@setustu/shared'
 import type { Registry } from '@setustu/skills'
+import type { BrowserEvent, RemoteBrowsers } from './browser.ts'
 import { ProjectStore } from './projects.ts'
 import {
-  approvalTool, browseTool, chatPrompt, fileTools, withProject, listFiles, planTool, readVersion, runAgent, scriptTool, skillTools, systemPrompt, terminalTool,
+  approvalTool, browseTool, chatPrompt, fileTools, visit, withProject, listFiles, planTool, readVersion, runAgent, scriptTool, skillTools, systemPrompt, terminalTool,
   type ChatMessage, type ModelClient, type Sandbox,
 } from '@setustu/agent'
 import { JobStore, TERMINAL } from './jobs.ts'
@@ -28,6 +29,8 @@ export interface Deps {
   settings?: SettingsStore
   fetchImpl?: typeof fetch
   projects?: ProjectStore
+  /** Canlı tarayıcı; verilmezse panel yalnız okuma görünümünü kullanır. */
+  browsers?: RemoteBrowsers
 }
 
 /** Çalışan işin bellekteki durumu. */
@@ -76,6 +79,21 @@ export function createApp(d: Deps) {
     ]
   }
 
+  // "Bana sor" düzeyinde ayrıca onay bekleyen araçlar (yazan ve çalıştıranlar; okuyanlar serbest).
+  const ASK_TOOLS = new Set(['write_file', 'run_command', 'run_script'])
+  function needsAsk(id: string, t: { name: string; needsApproval?: boolean }): boolean {
+    const p = store.peek(id)?.permission ?? 'auto'
+    if (p === 'full') return false
+    return !!t.needsApproval || (p === 'ask' && ASK_TOOLS.has(t.name))
+  }
+  function describeAsk(a: { action: string; reason: string; tool: string; input: Record<string, unknown> }): { action: string; reason: string } {
+    const s = (v: unknown) => (typeof v === 'string' ? v : JSON.stringify(v ?? ''))
+    if (a.tool === 'write_file') return { action: `Dosya yaz: ${s(a.input.path)}`, reason: `${s(a.input.content).length} karakter yazılacak.` }
+    if (a.tool === 'run_command') return { action: `Komut çalıştır: ${s(a.input.command).slice(0, 200)}`, reason: 'Ağsız kum havuzunda, iş klasöründe çalışır.' }
+    if (a.tool === 'run_script') return { action: `Betik çalıştır: ${s(a.input.skill)}/${s(a.input.script)}`, reason: 'Skill betiği kum havuzunda çalışır.' }
+    return { action: a.action, reason: a.reason }
+  }
+
   /** system: yalnız ilk çalıştırmada kullanılır; sürdürmede konuşma geçmişindeki sistem metni geçerlidir. */
   function run(id: string, task: string, tier: Tier, mode: JobMode = 'work', system?: string): void {
     const s = state(id)
@@ -95,7 +113,11 @@ export function createApp(d: Deps) {
           ...(history?.length ? { history } : {}),
           model: d.model,
           tools: toolsFor(id, mode, dir),
-          approve: (a) => store.askApproval(id, a.action, a.reason),
+          requiresApproval: (t) => needsAsk(id, t),
+          approve: (a) => {
+            const { action, reason } = describeAsk(a)
+            return store.askApproval(id, action, reason)
+          },
           onEvent: (e) => store.emit(id, e),
           drainInbox: () => s.inbox.splice(0),
           signal: s.controller!.signal,
@@ -134,7 +156,7 @@ export function createApp(d: Deps) {
     // Sohbette skill talimatı sistem metnine girer; işte ajan skill'i kendisi yükler.
     const base = mode === 'chat' ? chatPrompt(skill ? { name: skill, body: await d.registry.body(skill) } : undefined) : systemPrompt(d.registry.list())
     const system = withProject(base, project)
-    const job = store.create(task, tier, mode, project?.id ?? null)
+    const job = store.create(task, tier, mode, project?.id ?? null, parsed.data.permission)
     store.emit(job.id, { type: 'user_message', content: task })
     run(job.id, skill && mode === 'work' ? `${task}\n\n(Kullanılacak skill: ${skill})` : task, tier, mode, system)
     return c.json(job, 201)
@@ -154,6 +176,63 @@ export function createApp(d: Deps) {
     // Frontmatter ad ve açıklamayı tekrarlar; okuma görünümünde yalnız gövde.
     const body = (await d.registry.body(s.name)).replace(/^\uFEFF?---\r?\n[\s\S]*?\r?\n---\r?\n?/, '').trimStart()
     return c.json({ name: s.name, group: s.group, description: s.description, body })
+  })
+
+  // Panel tarayıcısı: ajanla aynı denetim (yalnız http/https, yerel ve özel ağ kapalı, yönlendirmeler denetlenir).
+  // Canlı tarayıcı. Oturum kimliği panel tarafından üretilir; kareler SSE ile akar.
+  const SID = /^[a-zA-Z0-9-]{8,64}$/
+  app.get('/api/browser/:sid/stream', async (c) => {
+    const sid = c.req.param('sid')
+    if (!d.browsers) return c.json({ error: 'Canlı tarayıcı kapalı' }, 503)
+    if (!SID.test(sid)) return c.json({ error: 'Geçersiz oturum' }, 400)
+    const clamp = (v: string | undefined, def: number) => Math.min(3000, Math.max(200, Number(v) || def))
+    const size = { w: clamp(c.req.query('w'), 1024), h: clamp(c.req.query('h'), 768) }
+    const browsers = d.browsers
+    return streamSSE(c, async (stream) => {
+      const queue: BrowserEvent[] = []
+      let wake: (() => void) | undefined
+      let detach: (() => void) | undefined
+      try {
+        detach = await browsers.attach(sid, size, (e) => {
+          // Yazılamayan kareler birikmesin: yalnız en son kare tutulur.
+          if (e.type === 'frame') { const i = queue.findIndex((q) => q.type === 'frame'); if (i >= 0) queue.splice(i, 1) }
+          queue.push(e); wake?.()
+        })
+      } catch (e) {
+        await stream.writeSSE({ event: 'fatal', data: JSON.stringify({ message: `Tarayıcı başlatılamadı: ${(e as Error).message.split('\n')[0]}` }) })
+        return
+      }
+      stream.onAbort(() => { detach?.(); wake?.() })
+      while (!stream.aborted) {
+        const e = queue.shift()
+        if (!e) { await new Promise<void>((r) => { wake = r }); continue }
+        await stream.writeSSE({ event: e.type, data: JSON.stringify(e.type === 'frame' ? e : e.state) })
+      }
+      detach?.()
+    })
+  })
+
+  app.post('/api/browser/:sid/action', async (c) => {
+    if (!d.browsers) return c.json({ error: 'Canlı tarayıcı kapalı' }, 503)
+    const parsed = BrowserAction.safeParse(await c.req.json().catch(() => null))
+    if (!parsed.success) return c.json({ error: 'Geçersiz eylem' }, 400)
+    try {
+      await d.browsers.act(c.req.param('sid'), parsed.data)
+      return c.json({ ok: true as const })
+    } catch (e) {
+      return c.json({ error: (e as Error).message }, 409)
+    }
+  })
+
+  app.post('/api/browse', async (c) => {
+    const parsed = BrowseRequest.safeParse(await c.req.json().catch(() => null))
+    if (!parsed.success) return c.json({ error: 'Adres gerekli' }, 400)
+    try {
+      return c.json(await visit(parsed.data.url, d.fetchImpl ? { fetchImpl: d.fetchImpl } : {}))
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e)
+      return c.json({ error: /abort|timeout/i.test(msg) ? 'Sayfa zamanında yanıt vermedi' : msg }, 422)
+    }
   })
 
   app.get('/api/projects', (c) => c.json(projects.list()))
@@ -256,6 +335,15 @@ export function createApp(d: Deps) {
       }
       sub.unsubscribe()
     })
+  })
+
+  app.post('/api/jobs/:id/permission', async (c) => {
+    const parsed = SetPermission.safeParse(await c.req.json().catch(() => null))
+    if (!parsed.success) return c.json({ error: 'Geçersiz yetki düzeyi' }, 400)
+    const id = c.req.param('id')
+    await store.revive(id)
+    const job = store.setPermission(id, parsed.data.permission)
+    return job ? c.json(job) : c.json({ error: 'Bulunamadı' }, 404)
   })
 
   app.post('/api/approvals/:id', async (c) => {

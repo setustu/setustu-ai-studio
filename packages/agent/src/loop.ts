@@ -12,6 +12,9 @@ export interface Tool extends ToolSpec {
 export interface ApprovalAsk {
   action: string
   reason: string
+  /** Onay isteyen araç ve girdisi; onay metnini araca göre kurmak için. */
+  tool: string
+  input: Record<string, unknown>
 }
 
 export interface RunOptions {
@@ -23,6 +26,8 @@ export interface RunOptions {
   model: ModelClient
   tools: Tool[]
   approve(ask: ApprovalAsk): Promise<boolean>
+  /** Hangi aracın onay beklediği; verilmezse yalnız needsApproval taşıyanlar. Her çağrıda yeniden sorulur. */
+  requiresApproval?: (tool: Tool) => boolean
   onEvent(e: JobEvent): void
   /** İş çalışırken gelen kullanıcı mesajları; her adımın başında alınır. */
   drainInbox?: () => string[]
@@ -113,10 +118,12 @@ async function runTool(o: RunOptions, tool: Tool | undefined, name: string, raw:
     return `HATA: ${name} için girdi geçerli JSON nesnesi değil`
   }
   o.onEvent({ type: 'tool_call', tool: name, input })
-  if (tool.needsApproval) {
+  if (o.requiresApproval ? o.requiresApproval(tool) : tool.needsApproval) {
     const ask: ApprovalAsk = {
       action: typeof input.action === 'string' ? input.action : name,
       reason: typeof input.reason === 'string' ? input.reason : JSON.stringify(input).slice(0, 500),
+      tool: name,
+      input,
     }
     if (!(await o.approve(ask))) return 'REDDEDİLDİ: kullanıcı bu adımı onaylamadı. Adımı atla ve raporda belirt.'
   }
