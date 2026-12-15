@@ -17,6 +17,11 @@ interface Session {
   frame?: Extract<BrowserEvent, { type: 'frame' }>
   state: BrowserState
   idle?: ReturnType<typeof setTimeout> | undefined
+  /** Ekran yoğunluğu (Retina'da 2): kareler bu katla üretilir. */
+  dpr: number
+  /** Keskin kare yakalama sürüyor mu / ardından bir tane daha gerekiyor mu. */
+  capturing: boolean
+  pending: boolean
   closed: boolean
 }
 
@@ -29,6 +34,7 @@ export interface BrowserOptions {
 }
 
 const HOME = 'about:blank'
+type Size = { w: number; h: number; dpr: number }
 
 export class RemoteBrowsers {
   private browser?: Promise<Browser> | undefined
@@ -40,20 +46,33 @@ export class RemoteBrowsers {
     this.o = {
       launch: o.launch ?? (async () => (await import('playwright-core')).chromium.launch({ headless: true })),
       idleMs: o.idleMs ?? 120_000,
-      maxSessions: o.maxSessions ?? 4,
+      maxSessions: o.maxSessions ?? 6,
     }
   }
 
+  /** Ajanın kullandığı sayfa: oturum yoksa açılır. Panel aynı oturumu izler. */
+  async agentPage(id: string): Promise<Page> {
+    const s = await this.session(id, { w: 1280, h: 800, dpr: 2 })
+    // İzleyen yoksa oturum boşta sayılır; her kullanım süreyi yeniler.
+    if (!s.listeners.size) {
+      clearTimeout(s.idle)
+      s.idle = setTimeout(() => void this.close(id), this.o.idleMs * 5)
+      s.idle.unref?.()
+    }
+    return s.page
+  }
+
   /** Oturuma abone olur; yoksa açar. Son kare ve durum hemen gönderilir. */
-  async attach(id: string, size: { w: number; h: number }, on: (e: BrowserEvent) => void): Promise<() => void> {
+  async attach(id: string, size: Size, on: (e: BrowserEvent) => void): Promise<() => void> {
     const s = await this.session(id, size)
     if (s.idle) { clearTimeout(s.idle); s.idle = undefined }
     s.listeners.add(on)
     on({ type: 'state', state: s.state })
     if (s.frame) on(s.frame)
+    if (s.dpr > 1) void this.capture(s)
     return () => {
       s.listeners.delete(on)
-      if (!s.listeners.size) s.idle = setTimeout(() => void this.close(id), this.o.idleMs)
+      if (!s.listeners.size) { s.idle = setTimeout(() => void this.close(id), this.o.idleMs); s.idle.unref?.() }
     }
   }
 
@@ -98,6 +117,7 @@ export class RemoteBrowsers {
     const s = await p.catch(() => undefined)
     if (!s) return
     s.closed = true
+    clearTimeout(s.idle)
     await s.context.close().catch(() => {})
   }
 
@@ -107,18 +127,25 @@ export class RemoteBrowsers {
     await b?.close().catch(() => {})
   }
 
-  private session(id: string, size: { w: number; h: number }): Promise<Session> {
+  private session(id: string, size: Size): Promise<Session> {
     const existing = this.sessions.get(id)
     if (existing) return existing
-    if (this.sessions.size >= this.o.maxSessions) {
-      // En eski oturumu kapat (paneli kapatılmış sekmeler).
-      const oldest = this.sessions.keys().next().value
-      if (oldest) void this.close(oldest)
-    }
+    if (this.sessions.size >= this.o.maxSessions) void this.evict()
     const p = this.open(size)
     this.sessions.set(id, p)
     p.catch(() => this.sessions.delete(id))
     return p
+  }
+
+  /** Yer açmak için en eski izlenmeyen oturumu, yoksa en eskisini kapatır. */
+  private async evict() {
+    let victim: string | undefined
+    for (const [id, p] of this.sessions) {
+      const s = await p.catch(() => undefined)
+      if (!s || !s.listeners.size) { victim = id; break }
+    }
+    victim ??= this.sessions.keys().next().value
+    if (victim) await this.close(victim)
   }
 
   private async getBrowser(): Promise<Browser> {
@@ -129,10 +156,11 @@ export class RemoteBrowsers {
     return this.browser
   }
 
-  private async open(size: { w: number; h: number }): Promise<Session> {
+  private async open(size: Size): Promise<Session> {
     const browser = await this.getBrowser()
     const context = await browser.newContext({
       viewport: { width: size.w, height: size.h },
+      deviceScaleFactor: size.dpr,
       acceptDownloads: false,
       locale: 'tr-TR',
       timezoneId: 'Europe/Istanbul',
@@ -145,7 +173,7 @@ export class RemoteBrowsers {
     const page = await context.newPage()
     const cdp = await context.newCDPSession(page)
     const s: Session = {
-      context, page, cdp, listeners: new Set(), closed: false,
+      context, page, cdp, listeners: new Set(), closed: false, dpr: size.dpr, capturing: false, pending: false,
       state: { url: HOME, title: '', loading: false, canGoBack: false, canGoForward: false, error: null, width: size.w, height: size.h },
     }
     // Yeni pencere açan bağlantılar aynı sekmede açılır.
@@ -158,12 +186,15 @@ export class RemoteBrowsers {
     page.on('framenavigated', (f) => { if (f === page.mainFrame()) void this.refresh(s, { loading: true, error: null }) })
     page.on('domcontentloaded', () => void this.refresh(s, { loading: false }))
     page.on('load', () => void this.refresh(s, { loading: false }))
+    // Başsız Chromium'un ekran akışı kareleri her zaman 1x üretir; Retina'da bulanık görünür.
+    // Bu yüzden akış yalnız "sayfa değişti" sinyalidir: her değişiklikte ekran yoğunluğunda keskin bir
+    // görüntü alınır, arka arkaya gelen değişiklikler birleştirilir.
     cdp.on('Page.screencastFrame', (f) => {
       cdp.send('Page.screencastFrameAck', { sessionId: f.sessionId }).catch(() => {})
-      const ev: BrowserEvent = { type: 'frame', data: f.data, width: f.metadata.deviceWidth, height: f.metadata.deviceHeight }
-      s.frame = ev
-      for (const l of s.listeners) l(ev)
+      if (s.dpr === 1) { this.emitFrame(s, f.data); return }
+      void this.capture(s)
     })
+    await this.applyMetrics(s)
     await this.startScreencast(s)
     return s
   }
@@ -174,7 +205,36 @@ export class RemoteBrowsers {
   }
 
   private async startScreencast(s: Session) {
-    await s.cdp.send('Page.startScreencast', { format: 'jpeg', quality: 72, maxWidth: s.state.width, maxHeight: s.state.height }).catch(() => {})
+    // dpr > 1 iken kareler yalnız sinyal: küçük ve düşük kaliteli olması yeterli.
+    const signal = s.dpr > 1
+    await s.cdp.send('Page.startScreencast', { format: 'jpeg', quality: signal ? 30 : 85, maxWidth: signal ? 320 : s.state.width, maxHeight: signal ? 240 : s.state.height }).catch(() => {})
+  }
+
+  /** Yakalama oturumunda ekran yoğunluğunu ayarlar (Playwright'ın kendi ayarı yakalamaya yansımıyor). */
+  private async applyMetrics(s: Session) {
+    if (s.dpr === 1) return
+    await s.cdp.send('Emulation.setDeviceMetricsOverride', { width: s.state.width, height: s.state.height, deviceScaleFactor: s.dpr, mobile: false }).catch(() => {})
+  }
+
+  private async capture(s: Session) {
+    if (s.capturing) { s.pending = true; return }
+    s.capturing = true
+    try {
+      do {
+        s.pending = false
+        if (s.closed || !s.listeners.size) break
+        const shot = await s.cdp.send('Page.captureScreenshot', { format: 'jpeg', quality: 82, optimizeForSpeed: true }).catch(() => null)
+        if (shot) this.emitFrame(s, shot.data)
+      } while (s.pending)
+    } finally {
+      s.capturing = false
+    }
+  }
+
+  private emitFrame(s: Session, data: string) {
+    const ev: BrowserEvent = { type: 'frame', data, width: s.state.width, height: s.state.height }
+    s.frame = ev
+    for (const l of s.listeners) l(ev)
   }
 
   private async resize(s: Session, w: number, h: number) {
@@ -182,6 +242,7 @@ export class RemoteBrowsers {
     await s.page.setViewportSize({ width: w, height: h })
     await s.cdp.send('Page.stopScreencast').catch(() => {})
     this.update(s, { width: w, height: h })
+    await this.applyMetrics(s)
     await this.startScreencast(s)
   }
 

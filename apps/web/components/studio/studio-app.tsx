@@ -185,6 +185,20 @@ export function StudioApp() {
     else setPanelOpen(true)
   }, [isMobile])
 
+  // Tarayıcı oturumu: açık işte işin oturumu (ajan oradan çalışır), yoksa kullanıcının kendisi.
+  const ownSid = useRef('')
+  if (!ownSid.current && typeof crypto !== 'undefined') ownSid.current = crypto.randomUUID()
+  const browserSid = activeId ? `job-${activeId}` : ownSid.current
+  const agentBrowsing = view.feed.some((it) => it.k === 'tool' && it.tool.startsWith('browser_'))
+  // Ajan bu işte tarayıcıyı ilk kez kullanınca Tarayıcı sekmesi açılır ve öne gelir.
+  const browsingShown = useRef<string | null>(null)
+  useEffect(() => {
+    if (!agentBrowsing || !activeId || browsingShown.current === activeId) return
+    browsingShown.current = activeId
+    setOpenPanes((o) => (o.includes('browser') ? o : [...o, 'browser']))
+    showPane('browser')
+  }, [agentBrowsing, activeId, showPane])
+
   // Ajan tarayıcıyı ya da terminali kullanınca ilgili sekme eklenir (öne alınmaz).
   useEffect(() => {
     const add: Panel[] = []
@@ -344,7 +358,7 @@ export function StudioApp() {
       )}
       {openPanes.includes('browser') && (
         <TabsContent value="browser" id="pane-browser" aria-labelledby="tab-browser" className="min-h-0 flex-1">
-          <BrowserPanel visits={view.visits} />
+          <BrowserPanel key={browserSid} sid={browserSid} visits={view.visits} agentActive={running && agentBrowsing} />
         </TabsContent>
       )}
       {openPanes.includes('terminal') && (

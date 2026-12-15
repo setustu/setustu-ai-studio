@@ -6,6 +6,7 @@ import { cors } from 'hono/cors'
 import { streamSSE } from 'hono/streaming'
 import { ApprovalDecision, BrowserAction, BrowseRequest, CreateJobRequest, SetPermission, CreateProject, SendMessageRequest, SettingsUpdate, UpdateProject, type JobEvent, type JobMode, type Tier } from '@setustu/shared'
 import type { Registry } from '@setustu/skills'
+import { BROWSER_WRITE_TOOLS, browserSession, browserTools } from './browser-tools.ts'
 import type { BrowserEvent, RemoteBrowsers } from './browser.ts'
 import { ProjectStore } from './projects.ts'
 import {
@@ -74,13 +75,14 @@ export function createApp(d: Deps) {
       scriptTool(d.registry, d.sandbox, dir),
       ...(d.sandbox.exec ? [terminalTool(d.sandbox, dir, (r) => store.emit(id, { type: 'terminal', ...r }))] : []),
       browseTool((v) => store.emit(id, { type: 'browse', ...v }), d.fetchImpl ? { fetchImpl: d.fetchImpl } : {}),
+      ...(d.browsers ? browserTools(d.browsers, browserSession(id)) : []),
       planTool((items) => store.emit(id, { type: 'plan', items })),
       approvalTool,
     ]
   }
 
   // "Bana sor" düzeyinde ayrıca onay bekleyen araçlar (yazan ve çalıştıranlar; okuyanlar serbest).
-  const ASK_TOOLS = new Set(['write_file', 'run_command', 'run_script'])
+  const ASK_TOOLS = new Set(['write_file', 'run_command', 'run_script', ...BROWSER_WRITE_TOOLS])
   function needsAsk(id: string, t: { name: string; needsApproval?: boolean }): boolean {
     const p = store.peek(id)?.permission ?? 'auto'
     if (p === 'full') return false
@@ -90,6 +92,10 @@ export function createApp(d: Deps) {
     const s = (v: unknown) => (typeof v === 'string' ? v : JSON.stringify(v ?? ''))
     if (a.tool === 'write_file') return { action: `Dosya yaz: ${s(a.input.path)}`, reason: `${s(a.input.content).length} karakter yazılacak.` }
     if (a.tool === 'run_command') return { action: `Komut çalıştır: ${s(a.input.command).slice(0, 200)}`, reason: 'Ağsız kum havuzunda, iş klasöründe çalışır.' }
+    if (a.tool === 'browser_click') return { action: `Tarayıcıda tıkla: ${s(a.input.element)}`, reason: `Öğe ${s(a.input.ref)}` }
+    if (a.tool === 'browser_type') return { action: `Tarayıcıda yaz: ${s(a.input.element)}`, reason: `"${s(a.input.text).slice(0, 200)}"${a.input.submit === true ? ' ve gönder' : ''}` }
+    if (a.tool === 'browser_select') return { action: `Tarayıcıda seç: ${s(a.input.element)}`, reason: s(a.input.values) }
+    if (a.tool === 'browser_press') return { action: `Tarayıcıda tuşa bas: ${s(a.input.key)}`, reason: 'Sayfaya klavye girdisi.' }
     if (a.tool === 'run_script') return { action: `Betik çalıştır: ${s(a.input.skill)}/${s(a.input.script)}`, reason: 'Skill betiği kum havuzunda çalışır.' }
     return { action: a.action, reason: a.reason }
   }
@@ -186,7 +192,8 @@ export function createApp(d: Deps) {
     if (!d.browsers) return c.json({ error: 'Canlı tarayıcı kapalı' }, 503)
     if (!SID.test(sid)) return c.json({ error: 'Geçersiz oturum' }, 400)
     const clamp = (v: string | undefined, def: number) => Math.min(3000, Math.max(200, Number(v) || def))
-    const size = { w: clamp(c.req.query('w'), 1024), h: clamp(c.req.query('h'), 768) }
+    const dpr = Math.min(2, Math.max(1, Math.round(Number(c.req.query('dpr')) || 1)))
+    const size = { w: clamp(c.req.query('w'), 1024), h: clamp(c.req.query('h'), 768), dpr }
     const browsers = d.browsers
     return streamSSE(c, async (stream) => {
       const queue: BrowserEvent[] = []

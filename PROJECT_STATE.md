@@ -4,7 +4,24 @@
 
 - Faz 3 (MVP), Claude Code, dal `feat/faz3`. Kalıcılık, konuşma ve UX brief commit edildi (bu dosyayı içeren commit); arayüz ve uçtan uca deneme sürüyor.
 
-## Yetki düzeyi, gerçek tarayıcı, panel düzeltmeleri (2026-12-15) · commit edilmedi
+## Ajan tarayıcı araçları, keskin kareler (2026-12-15)
+
+- Ajan, panelde görünen Chromium oturumunu kullanır (`apps/server/src/browser-tools.ts`): browser_navigate,
+  browser_snapshot, browser_click, browser_type, browser_select, browser_press, browser_scroll, browser_back,
+  browser_text. Sayfa `page.ariaSnapshot({ mode: 'ai' })` ile öğe numaralı ([ref=e12]) okunur, eylemler
+  `page.getByRef` ile yapılır; açık pencere (dialog) görüntünün başına konur (uzun sayfada kesilmesin).
+  Oturum `job-<iş kimliği>`; panel açık işte o oturumu izler, ajan ilk kullanınca Tarayıcı sekmesi öne gelir
+  ve "Ajan bu tarayıcıyı kullanıyor" şeridi görünür. "Bana sor" düzeyinde tıklama/yazma/seçme/tuş onay bekler.
+  Sistem metni: form gönderme, satın alma vb. için request_approval; parola/kart yazılmaz.
+- Keskin kareler: başsız Chromium'un screencast'i her zaman 1x üretiyor; artık screencast yalnız değişiklik
+  sinyali, her değişiklikte `Page.captureScreenshot` ile ekran yoğunluğunda (Retina 2x) kare alınır.
+- Düzeltme: oturum kapanınca boşta zamanlayıcısı temizlenmiyordu (süreç açık kalıyordu).
+- Doğrulamalar: verify-ui.sh geçti (shared 4, web 11, skills 3, agent 21, server 18; build). Ajan araçları gerçek
+  Chromium'da betikle denendi: esensogutma.com aç, arama düğmesi (ref) tıkla, combobox'a "kompresör" yaz, pencere
+  ve sonuçlar görüntüde; yerel adres engellendi. Gerçek modelle denenmedi: 8317 araç isteklerini reddediyor.
+  Panelde kare 1698 px (gösterim 849 px) ölçüldü.
+
+## Yetki düzeyi, gerçek tarayıcı, panel düzeltmeleri (2026-12-15)
 
 - Yetki düzeyi (`Permission`: ask/auto/full, işte `permission`, Postgres `jobs.permission`):
   Bana sor = dosya yazma, komut ve betik de onay bekler; Kendin yap (varsayılan) = yalnız
@@ -28,7 +45,7 @@
   server 18 (+5 DB atlandı); web build. Tarayıcıda: esensogutma.com açıldı, çerez bandına tıklama,
   arama kutusuna "kompresör" yazma (canlı sonuçlar geldi), ürüne tıklama, geri/ileri, yerel adres engeli.
 
-## Projeler, Skill kataloğu, Kullanım; maliyetler gizlendi (2026-12-15) · commit edilmedi
+## Projeler, Skill kataloğu, Kullanım; maliyetler gizlendi (2026-12-15)
 
 - Kenar çubuğundaki "Yakında" grubu "Çalışma alanı" gezinmesi oldu: `/projeler`, `/katalog`,
   `/kullanim`. Ortak iskelet `components/studio/page-shell.tsx`.
@@ -51,7 +68,7 @@
   skills 3; web build (yeni rotalar dahil). Tarayıcıda: katalog araması ve paneli, ön seçim, proje
   oluşturma/talimat/projede sohbet (gerçek model talimata uydu)/silme, Kullanım sayfası, mobil üst çubuk.
 
-## Sohbet ve iş modu (2026-12-15) · commit edilmedi
+## Sohbet ve iş modu (2026-12-15)
 
 - `JobMode` (`chat` | `work`) şemaya, `CreateJobRequest`'e ve `jobs.mode` kolonuna eklendi (eski
   kayıtlar `work`). Sohbet araçsız çalışır, kendi sistem metni vardır (`chatPrompt`); skill seçilirse
@@ -68,7 +85,7 @@
 - Açık: iş modu 8317'de hâlâ çalışmaz (araç desteği yok). Maliyet başlığı gelmediği için sohbet
   maliyeti "bilinmiyor".
 
-## Ayarlanabilir genişlikler ve panel menüsü (2026-12-15) · commit edilmedi
+## Ayarlanabilir genişlikler ve panel menüsü (2026-12-15)
 
 - `apps/web/components/studio/resize.tsx`: paket eklemeden sürükleme tutamacı (`role=separator`,
   ok tuşları 16 px, Shift ile 64, Home/End, Enter ya da çift tıkla varsayılana dönüş). Genişlikler
@@ -81,7 +98,7 @@
   ekran sınırı, menüden ekleme, ⌥3, sekme kapatma, son sekmede panelin kapanması.
 - Bilinen: "N taraf" sayacı iş bulunamadığında da 2 gösteriyor (önceden vardı, dokunulmadı).
 
-## Ajan tarayıcısı ve terminali (2026-12-15) · commit edilmedi
+## Ajan tarayıcısı ve terminali (2026-12-15)
 
 - Kullanıcı kararı: tarayıcıyı ve terminali ajan kullanır, kullanıcı panelden izler.
 - `packages/agent/src/web.ts`: `open_url` aracı. Sayfa sunucuda açılır, okunabilir metne ve
@@ -104,7 +121,7 @@
   (rebinding) teorik açık. 8317 araç çağrısını desteklemediği için gerçek modelle çalışmıyor.
 - Sıradaki istekler: Projeler, Skill kataloğu, Kullanım sayfaları; sohbet ve iş modu.
 
-## Ayarlar sayfası (2026-12-15) · commit edilmedi
+## Ayarlar sayfası (2026-12-15)
 
 - Sunucu: `apps/server/src/settings.ts` (`SettingsStore`, `settingsModel`, `testConnection`, `merge`).
   Ayarlar .env ile başlar; arayüzden kaydedilenler `.data/settings.json` dosyasına 0600 izinle
@@ -125,7 +142,7 @@
   kalıcılığı, mobil görünüm. Denemede değişen bütçe ve tema geri alındı.
 - Bekleyen istekler: uygulama içi tarayıcı ve terminal (kapsam kullanıcıya soruldu).
 
-## Sunucu yapılandırması: .env ve 8317 ağ geçidi (2026-12-15) · commit edilmedi
+## Sunucu yapılandırması: .env ve 8317 ağ geçidi (2026-12-15)
 
 - Kullanıcı kararı: model için `http://127.0.0.1:8317/v1` ağ geçidi kullanılacak. Kısa süre
   denenen Anthropic SDK yolu bırakıldı; paket kaldırıldı, kilit dosyası commit'teki haline döndü.
@@ -145,7 +162,7 @@
   protokolü (model eylemi metin içinde JSON olarak yazar, istemci ayrıştırır) ya da araç destekli
   başka bir sağlayıcı. Karar kullanıcıda.
 
-## Faz 0 pilotu kaldırıldı (2026-12-15) · commit edilmedi
+## Faz 0 pilotu kaldırıldı (2026-12-15)
 
 - Kullanıcı kararıyla `pilot/` tamamen silindi: relay (8318 → 8317) durduruldu; `setustu-pilot`
   konteynerleri, ağı ve `setustu-pilot_litellm-db` volume'u (`docker compose down -v`) kaldırıldı;
@@ -159,7 +176,7 @@
   Sunucunun varsayılan `GATEWAY_URL` değeri (4400, eski LiteLLM) artık boş bir porta bakıyor.
 - Sıradaki adım: araç çağrısını destekleyen bir sağlayıcı seçimi (kullanıcı kararı).
 
-## Faz 3, model eşlemesi (2026-12-15) · commit edilmedi
+## Faz 3, model eşlemesi (2026-12-15)
 
 - Kullanıcı yeni ağ geçidi adresi verdi: `http://127.0.0.1:8317/v1` (OpenAI uyumlu; anahtarsız
   istek `401 Invalid local key` döndü).

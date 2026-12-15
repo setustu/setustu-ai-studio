@@ -14,10 +14,9 @@ const mods = (e: { altKey: boolean; ctrlKey: boolean; metaKey: boolean; shiftKey
   [e.altKey && 'Alt', e.ctrlKey && 'Control', e.metaKey && 'Meta', e.shiftKey && 'Shift'].filter(Boolean) as Mod[]
 const BUTTONS = ['left', 'middle', 'right'] as const
 
-export function BrowserPanel({ visits }: { visits: BrowseVisit[] }) {
-  const sid = useRef('')
-  if (!sid.current) sid.current = crypto.randomUUID()
-  const base = `${API.replace(/\/$/, '')}/api/browser/${sid.current}`
+/** sid: tarayıcı oturumu. Açık işte işin oturumu (ajanın kullandığı), yoksa kullanıcının kendi oturumu. */
+export function BrowserPanel({ visits, sid, agentActive = false }: { visits: BrowseVisit[]; sid: string; agentActive?: boolean }) {
+  const base = `${API.replace(/\/$/, '')}/api/browser/${sid}`
 
   const [state, setState] = useState<BrowserState | null>(null)
   const [frame, setFrame] = useState<string | null>(null)
@@ -62,7 +61,9 @@ export function BrowserPanel({ visits }: { visits: BrowseVisit[] }) {
   useEffect(() => {
     if (!ready) return
     const s = sizeRef.current!
-    const es = new EventSource(`${base}/stream?w=${s.w}&h=${s.h}`)
+    // Retina ekranda kareler 2x üretilir; yoksa büyütülüp bulanık görünür.
+    const dpr = Math.min(2, Math.max(1, Math.round(window.devicePixelRatio || 1)))
+    const es = new EventSource(`${base}/stream?w=${s.w}&h=${s.h}&dpr=${dpr}`)
     es.addEventListener('frame', (e) => { const f = JSON.parse((e as MessageEvent<string>).data) as { data: string }; setFrame(f.data) })
     es.addEventListener('state', (e) => { setState(JSON.parse((e as MessageEvent<string>).data) as BrowserState); setFatal(null) })
     es.addEventListener('fatal', (e) => { setFatal((JSON.parse((e as MessageEvent<string>).data) as { message: string }).message); es.close() })
@@ -201,6 +202,13 @@ export function BrowserPanel({ visits }: { visits: BrowseVisit[] }) {
       <div className="relative h-0.5 shrink-0 overflow-hidden" aria-hidden>
         {loading && <div className="absolute inset-y-0 w-1/3 bg-primary motion-safe:animate-[browser-progress_1.1s_ease-in-out_infinite]" />}
       </div>
+
+      {agentActive && (
+        <div className="flex shrink-0 items-center gap-2 border-b bg-primary/5 px-3 py-1.5 text-xs" role="status">
+          <Bot className="size-3.5 shrink-0 text-primary" aria-hidden />
+          <span>Ajan bu tarayıcıyı kullanıyor. İzleyebilir, gerekirse araya girebilirsiniz.</span>
+        </div>
+      )}
 
       {state?.error && (
         <div role="alert" className="flex shrink-0 items-center gap-2 border-b bg-destructive/5 px-3 py-1.5 text-xs">
