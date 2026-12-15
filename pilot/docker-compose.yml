@@ -1,0 +1,37 @@
+# Setüstü Studio Faz 0 pilotu: LiteLLM + Postgres (yalnız yerel, 127.0.0.1)
+# LiteLLM v1.108.31 (LTS), imaj özetiyle sabitlendi (2026-12-15, ghcr.io manifest digest).
+name: setustu-pilot
+
+services:
+  litellm-db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: litellm
+      POSTGRES_USER: litellm
+      POSTGRES_PASSWORD: ${PILOT_PG_PASSWORD}
+    volumes:
+      - litellm-db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U litellm -d litellm"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  litellm:
+    image: ghcr.io/berriai/litellm:v1.108.31@sha256:db9120fe865a58519ec17dc3315e6149601bc86731e3e97b24dc248b283cc205
+    depends_on:
+      litellm-db:
+        condition: service_healthy
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql://litellm:${PILOT_PG_PASSWORD}@litellm-db:5432/litellm
+    volumes:
+      - ./litellm/config.yaml:/app/config.yaml:ro
+    command: ["--config", "/app/config.yaml", "--port", "4000"]
+    ports:
+      - "127.0.0.1:4400:4000"
+    restart: unless-stopped
+
+volumes:
+  litellm-db:

@@ -1,0 +1,79 @@
+// Model istemcisi: LiteLLM'in OpenAI uyumlu chat/completions uç noktası.
+// Katman → model adı eşlemesi ağ geçidinde durur; burada yalnız takma ad (tier-e/d/g) gönderilir.
+import type { Tier } from '@setustu/shared'
+
+export interface ToolCall {
+  id: string
+  name: string
+  /** Modelin gönderdiği ham JSON metni. */
+  arguments: string
+}
+
+export type ChatMessage =
+  | { role: 'system' | 'user'; content: string }
+  | { role: 'assistant'; content: string | null; tool_calls?: ToolCall[] }
+  | { role: 'tool'; tool_call_id: string; content: string }
+
+export interface ToolSpec {
+  name: string
+  description: string
+  parameters: Record<string, unknown>
+}
+
+export interface ChatResult {
+  content: string | null
+  toolCalls: ToolCall[]
+  promptTokens: number
+  completionTokens: number
+  /** Ağ geçidinin bildirdiği maliyet; bilinmiyorsa null. */
+  costUsd: number | null
+}
+
+export interface ModelClient {
+  chat(req: { tier: Tier; messages: ChatMessage[]; tools: ToolSpec[] }): Promise<ChatResult>
+}
+
+interface WireToolCall { id: string; type: 'function'; function: { name: string; arguments: string } }
+
+function toWire(m: ChatMessage): Record<string, unknown> {
+  if (m.role === 'assistant' && m.tool_calls?.length) {
+    return {
+      role: 'assistant',
+      content: m.content,
+      tool_calls: m.tool_calls.map((c): WireToolCall => ({ id: c.id, type: 'function', function: { name: c.name, arguments: c.arguments } })),
+    }
+  }
+  return { ...m }
+}
+
+export function gatewayClient(opts: { baseUrl: string; apiKey: string; fetchImpl?: typeof fetch }): ModelClient {
+  const f = opts.fetchImpl ?? fetch
+  const url = opts.baseUrl.replace(/\/$/, '') + '/chat/completions'
+  return {
+    async chat({ tier, messages, tools }) {
+      const res = await f(url, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${opts.apiKey}`, 'content-type': 'application/json' },
+        body: JSON.stringify({
+          model: `tier-${tier}`,
+          messages: messages.map(toWire),
+          ...(tools.length ? { tools: tools.map((t) => ({ type: 'function', function: t })) } : {}),
+        }),
+      })
+      if (!res.ok) throw new Error(`Ağ geçidi ${res.status}: ${(await res.text()).slice(0, 300)}`)
+      const data = (await res.json()) as {
+        choices?: { message?: { content?: string | null; tool_calls?: WireToolCall[] } }[]
+        usage?: { prompt_tokens?: number; completion_tokens?: number }
+      }
+      const msg = data.choices?.[0]?.message ?? {}
+      const cost = Number(res.headers.get('x-litellm-response-cost'))
+      return {
+        content: msg.content ?? null,
+        toolCalls: (msg.tool_calls ?? []).map((c) => ({ id: c.id, name: c.function.name, arguments: c.function.arguments })),
+        promptTokens: data.usage?.prompt_tokens ?? 0,
+        completionTokens: data.usage?.completion_tokens ?? 0,
+        costUsd: Number.isFinite(cost) && res.headers.has('x-litellm-response-cost') ? cost : null,
+      }
+    },
+  }
+}

@@ -1,0 +1,24 @@
+node_modules/
+.next/
+dist/
+build/
+coverage/
+.turbo/
+*.log
+.env
+.env.*
+!.env.example
+.DS_Store
+
+# Faz 0 pilotu: yerel ikili, ev klasörü, ham çıktılar ve sırlar
+pilot/bin/
+pilot/home/
+pilot/runs/
+pilot/workspace/.agents/
+pilot/workspace/.agents-skills-src
+pilot/workspace-cc/
+
+# Yerel iş klasörleri ve derleme önbelleği
+.data/
+*.tsbuildinfo
+next-env.d.ts

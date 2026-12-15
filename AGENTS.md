@@ -1,0 +1,33 @@
+# Ortak çalışma protokolü
+
+Setüstü Studio (Yol B): Setüstü skill'lerini ajanlarla ve birden çok modelle çalıştıran ürün.
+Bu proje farklı araçlarla (Claude Code, Codex, vb.) geliştirilebilir. Tek güncel devir kaynağı
+`PROJECT_STATE.md`.
+
+1. Başlamadan önce `PROJECT_STATE.md` ve `git status` okunur.
+2. Devam eden veya çakışan bir iş varsa kullanıcı bilgilendirilir.
+3. Oturum sonunda `PROJECT_STATE.md` güncellenir.
+4. Doğrulama çalıştırılmadıysa başarılı varsayılmaz.
+
+## Kurallar
+
+- Mimari kararlar `docs/adr/` altında. Önce `0001-yol-b-mimari.md` okunur.
+- Mühendislik kuralları: `../setustu-ai-engineering/constitution/CORE.md`.
+- Sır, anahtar ve `.env` değeri hiçbir dosyaya, çıktıya veya commit'e girmez.
+- Skill betikleri yalnız sandbox içinde çalışır; sunucu sürecinde doğrudan çalıştırılmaz.
+- Model adı, fiyat ve katman tablosu kodda değil, ağ geçidi yapılandırmasında durur.
+- `pilot/` Faz 0 denemesidir; ürün kodu oraya yazılmaz.
+
+## Komutlar
+
+```bash
+pnpm install
+```
+
+```bash
+pnpm typecheck
+```
+
+```bash
+pnpm test
+```
