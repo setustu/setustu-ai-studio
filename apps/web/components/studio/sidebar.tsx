@@ -1,8 +1,9 @@
 'use client'
+import { useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
-import { MessageCircle, FolderKanban, Inbox, LayoutGrid, Plus, Settings, Wallet } from 'lucide-react'
+import { MessageCircle, FolderKanban, Inbox, Languages, LayoutGrid, Plus, Settings, Wallet } from 'lucide-react'
 import type { Job } from '@setustu/shared'
-import { Kbd } from '@/components/ui/kbd'
+import { Kbd, KbdGroup } from '@/components/ui/kbd'
 import { Skeleton } from '@/components/ui/skeleton'
 import {
   Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupLabel, SidebarHeader, SidebarMenu,
@@ -20,16 +21,29 @@ interface Props {
   current?: NavPage
 }
 
-export type NavPage = 'settings' | 'projects' | 'catalog' | 'usage'
+export type NavPage = 'settings' | 'projects' | 'catalog' | 'usage' | 'bilge'
 
 const NAV: { id: NavPage; href: string; label: string; icon: typeof Settings }[] = [
   { id: 'projects', href: '/projeler', label: 'Projeler', icon: FolderKanban },
   { id: 'catalog', href: '/katalog', label: 'Skill kataloğu', icon: LayoutGrid },
   { id: 'usage', href: '/kullanim', label: 'Kullanım', icon: Wallet },
+  { id: 'bilge', href: '/bilge', label: 'Bilge çeviri', icon: Languages },
 ]
 
 export function AppSidebar({ jobs, activeId, onSelect, onNew, current }: Props) {
   const { state } = useSidebar()
+  // ⌘⇧O (Windows/Linux: Ctrl+Shift+O) her sayfada yeni iş açar.
+  const newRef = useRef(onNew)
+  newRef.current = onNew
+  const [mac, setMac] = useState(true)
+  useEffect(() => {
+    setMac(/Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent))
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === 'o') { e.preventDefault(); newRef.current() }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
   const waiting = jobs?.filter((j) => j.status === 'needs_approval') ?? []
 
   return (
@@ -38,7 +52,9 @@ export function AppSidebar({ jobs, activeId, onSelect, onNew, current }: Props) 
         <SidebarMenu>
           <SidebarMenuItem>
             <SidebarMenuButton size="lg" onClick={onNew} aria-label="Setüstü AI Studio ana sayfa">
-              <div className="flex aspect-square size-8 items-center justify-center rounded-md bg-primary text-sm font-semibold text-primary-foreground">S</div>
+              {/* Uygulama ikonu; kenar çubuğu daraldığında tek başına görünür. */}
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src="/brand/icon-128.png" alt="" width={32} height={32} className="aspect-square size-8 shrink-0 rounded-md" />
               <div className="grid flex-1 text-left leading-tight">
                 <span className="truncate text-sm font-semibold">Setüstü AI Studio</span>
                 <span className="truncate text-xs text-muted-foreground">Çalışma alanı</span>
@@ -48,9 +64,13 @@ export function AppSidebar({ jobs, activeId, onSelect, onNew, current }: Props) 
         </SidebarMenu>
         <SidebarMenu>
           <SidebarMenuItem>
-            <SidebarMenuButton tooltip="Yeni iş" onClick={onNew} className="border bg-background shadow-xs hover:bg-accent">
+            <SidebarMenuButton tooltip={mac ? 'Yeni iş (⌘⇧O)' : 'Yeni iş (Ctrl+Shift+O)'} onClick={onNew} aria-keyshortcuts={mac ? 'Meta+Shift+O' : 'Control+Shift+O'}
+              className="border bg-background shadow-xs hover:bg-accent">
               <Plus />
               <span>Yeni iş</span>
+              <KbdGroup className="ml-auto group-data-[collapsible=icon]:hidden" aria-hidden>
+                {mac ? <><Kbd>⌘</Kbd><Kbd>⇧</Kbd><Kbd>O</Kbd></> : <><Kbd>Ctrl</Kbd><Kbd>⇧</Kbd><Kbd>O</Kbd></>}
+              </KbdGroup>
             </SidebarMenuButton>
           </SidebarMenuItem>
           <SidebarMenuItem>
@@ -108,9 +128,6 @@ export function AppSidebar({ jobs, activeId, onSelect, onNew, current }: Props) 
             </SidebarMenuButton>
           </SidebarMenuItem>
         </SidebarMenu>
-        <div className="group-data-[collapsible=icon]:hidden flex flex-col gap-2">
-        <p className="px-1 text-[11px] text-muted-foreground">Yeni iş <Kbd>⌘</Kbd><Kbd>⇧</Kbd><Kbd>O</Kbd></p>
-        </div>
       </SidebarFooter>
       {/* Açıkken kenar genişliği sürüklenir; kapalıyken ray açmak için kalır. */}
       {state === 'expanded' ? <SidebarResizeHandle /> : <SidebarRail />}

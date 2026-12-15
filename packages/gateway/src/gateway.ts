@@ -1,9 +1,11 @@
-// Setüstü AI Gateway: OpenAI Chat Completions biçiminin metin alt kümesini Claude hesabına (Claude Code CLI),
+// Setüstü AI Gateway: OpenAI Chat Completions biçiminin metin ve araç çağrısı alt kümesini Claude hesabına (Claude Code CLI),
 // ChatGPT hesabına (Codex CLI), OpenAI API'ye ve yerel modellere (Ollama, LM Studio) yönlendirir.
 // Yalnız 127.0.0.1'de, Gateway anahtarıyla ve Origin taşımayan isteklere çalışır. Aynı anda tek sohbet.
 // Komut çalıştırıcı ve HTTP istemcisi dışarıdan verilir (testlerde taklit edilir).
 import type { ChildProcess, SpawnOptions } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
+import { mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { createInterface } from 'node:readline'
 
@@ -25,6 +27,7 @@ export interface GatewayDeps {
   /** Gateway'e özel Claude oturum dizini (ana Claude Code profilinden ayrı). */
   claudeDir: string
   chatTimeoutMs?: number
+  imageTimeoutMs?: number
   discoverTimeoutMs?: number
 }
 
@@ -33,9 +36,47 @@ export const DEFAULT_MODEL = 'claude-sonnet'
 export const OPENAI_DEFAULT = 'openai/gpt-4.1-mini'
 export const LOCAL = { ollama: 'http://127.0.0.1:11434', lmstudio: 'http://127.0.0.1:1234' } as const
 const OPENAI = 'https://api.openai.com'
-const MAX_BODY = 200_000
+const MAX_BODY = 2_000_000
 const ROLES = new Set(['system', 'developer', 'user', 'assistant'])
 const CLAUDE_SYSTEM = 'Respond to the last user in the JSON conversation. Follow system and developer messages.'
+const IMAGE_PREFIX = 'Generate exactly one image with your image generation tool. Do not run shell commands, do not write or edit files and do not ask questions.\n'
+const IMAGE_SIZES = new Set(['auto', '1024x1024', '1536x1024', '1024x1536'])
+
+export interface ImageRequest {
+  model: string
+  prompt: string
+  background: 'opaque' | 'transparent'
+  format: 'jpeg' | 'png'
+  size: string
+}
+
+/** Görsel isteğini denetler. Kural: saydam arka plan PNG, arka planlı görsel varsayılan olarak JPEG. */
+export function validateImage(raw: string): ImageRequest {
+  let b: unknown
+  try { b = JSON.parse(raw) } catch { throw new GatewayError(400, 'Geçersiz JSON') }
+  if (!isObj(b)) throw new GatewayError(400, 'Gövde bir JSON nesnesi olmalı')
+  const extra = Object.keys(b).filter((k) => !['model', 'prompt', 'background', 'output_format', 'size', 'n'].includes(k))
+  if (extra.length) throw new GatewayError(400, `Desteklenmeyen alan: ${extra.slice(0, 3).join(', ')}`)
+  const model = b.model ?? 'chatgpt'
+  if (typeof model !== 'string' || (model !== 'chatgpt' && !/^openai\/\S+$/.test(model))) throw new GatewayError(400, 'Görsel modeli chatgpt ya da openai/<ad> olmalı')
+  if (typeof b.prompt !== 'string' || !b.prompt.trim() || b.prompt.length > 32_000) throw new GatewayError(400, 'prompt 1–32.000 karakterlik bir metin olmalı')
+  if (b.n !== undefined && b.n !== 1) throw new GatewayError(400, 'Aynı anda tek görsel üretilir (n: 1)')
+  const bg = b.background ?? 'opaque'
+  if (bg !== 'opaque' && bg !== 'transparent' && bg !== 'auto') throw new GatewayError(400, 'background opaque, transparent ya da auto olmalı')
+  const background = bg === 'transparent' ? 'transparent' : 'opaque'
+  const format = b.output_format ?? (background === 'transparent' ? 'png' : 'jpeg')
+  if (format !== 'jpeg' && format !== 'png') throw new GatewayError(400, 'output_format jpeg ya da png olmalı')
+  if (background === 'transparent' && format === 'jpeg') throw new GatewayError(400, 'Saydam arka plan PNG ister; JPEG saydam olamaz')
+  const size = b.size ?? 'auto'
+  if (typeof size !== 'string' || !IMAGE_SIZES.has(size)) throw new GatewayError(400, `size şunlardan biri olmalı: ${[...IMAGE_SIZES].join(', ')}`)
+  return { model, prompt: b.prompt.trim(), background, format, size }
+}
+
+/** PNG'nin saydamlık kanalı var mı (renk türü 4 ya da 6). */
+export function pngHasAlpha(png: Uint8Array): boolean {
+  return png.length > 25 && png[0] === 0x89 && png[1] === 0x50 && (png[25] === 4 || png[25] === 6)
+}
+
 const CODEX_PREFIX = 'Answer the last user in this JSON conversation. Respect system and developer messages. Reply directly without using tools.\n'
 
 type HttpProvider = 'openai' | 'ollama' | 'lmstudio'
@@ -45,7 +86,69 @@ export type Route =
   | { kind: 'codex' }
   | { kind: 'http'; provider: HttpProvider; upstream: string }
 
-export interface Message { role: string; content: string }
+export interface ToolCall { id: string; type: 'function'; function: { name: string; arguments: string } }
+export type Message =
+  | { role: 'system' | 'developer' | 'user'; content: string }
+  | { role: 'assistant'; content: string | null; tool_calls?: ToolCall[] }
+  | { role: 'tool'; tool_call_id: string; content: string }
+export interface ToolDef { type: 'function'; function: { name: string; description?: string; parameters?: Record<string, unknown> } }
+
+const TOOL_NAME = /^[A-Za-z0-9_-]{1,64}$/
+const isObj = (x: unknown): x is Record<string, unknown> => !!x && typeof x === 'object' && !Array.isArray(x)
+
+/** CLI modelleri araç çağıramadığı için araçlar istemde tarif edilir; yanıt tek bir JSON nesnesi olarak istenir. */
+export function toolProtocol(tools: ToolDef[]): string {
+  return 'You are the model behind an OpenAI-compatible tool-calling API. Messages with role "tool" are results of your earlier tool calls.\n'
+    + `Available tools (parameters are JSON Schema): ${JSON.stringify(tools.map((t) => t.function))}\n`
+    + 'Your built-in tools are disabled. Reply with exactly one JSON object and nothing else; never use XML or any other tool-call format.\n'
+    + 'To call tools: {"tool_calls":[{"name":"<tool name>","arguments":{...}}]}\n'
+    + 'To answer without calling a tool: {"content":"<answer>"}\n'
+}
+
+/** Model yanıtındaki JSON'u araç çağrısına çevirir; JSON değilse düz metin yanıt sayılır. */
+export function parseToolReply(text: string): { content: string | null; toolCalls: ToolCall[] } {
+  const t = text.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '')
+  let obj: unknown
+  try { obj = JSON.parse(t) } catch {
+    const a = t.indexOf('{'), b = t.lastIndexOf('}')
+    if (a >= 0 && b > a) { try { obj = JSON.parse(t.slice(a, b + 1)) } catch { /* düz metin */ } }
+  }
+  if (isObj(obj)) {
+    const calls = (Array.isArray(obj.tool_calls) ? obj.tool_calls : []).filter((c): c is Record<string, unknown> => isObj(c) && typeof c.name === 'string')
+    if (calls.length) {
+      return {
+        content: typeof obj.content === 'string' && obj.content ? obj.content : null,
+        toolCalls: calls.map((c) => ({
+          id: newCallId(), type: 'function' as const,
+          function: { name: c.name as string, arguments: typeof c.arguments === 'string' ? c.arguments : JSON.stringify(c.arguments ?? {}) },
+        })),
+      }
+    }
+    if (typeof obj.content === 'string') return { content: obj.content, toolCalls: [] }
+  }
+  const xml = parseXmlCalls(text)
+  if (xml.toolCalls.length) return xml
+  return { content: text.trim(), toolCalls: [] }
+}
+
+const newCallId = () => `call_${randomUUID().replaceAll('-', '').slice(0, 24)}`
+
+/** Claude bazen JSON yerine kendi <invoke name="…"><parameter name="…">…</parameter></invoke> biçimini yazar. */
+function parseXmlCalls(text: string): { content: string | null; toolCalls: ToolCall[] } {
+  const toolCalls: ToolCall[] = []
+  for (const m of text.matchAll(/<invoke\s+name="([^"]+)"\s*>([\s\S]*?)<\/invoke>/g)) {
+    const args: Record<string, unknown> = {}
+    for (const p of m[2]!.matchAll(/<parameter\s+name="([^"]+)"[^>]*>([\s\S]*?)<\/parameter>/g)) {
+      const raw = p[2]!
+      let value: unknown = raw
+      if (/^\s*([{[]|-?\d|true\b|false\b|null\b)/.test(raw)) { try { value = JSON.parse(raw) } catch { /* metin kalır */ } }
+      args[p[1]!] = value
+    }
+    toolCalls.push({ id: newCallId(), type: 'function', function: { name: m[1]!, arguments: JSON.stringify(args) } })
+  }
+  const rest = text.replace(/<(?:antml:)?function_calls>[\s\S]*?<\/(?:antml:)?function_calls>/g, '').replace(/<invoke[\s\S]*?<\/invoke>/g, '').trim()
+  return { content: rest || null, toolCalls }
+}
 interface ModelEntry { id: string; object: 'model'; owned_by: string }
 
 export class GatewayError extends Error {
@@ -78,6 +181,7 @@ export function cliEnv(base: NodeJS.ProcessEnv, claudeDir?: string): NodeJS.Proc
 
 export function createGateway(d: GatewayDeps) {
   const chatTimeout = d.chatTimeoutMs ?? 180_000
+  const imageTimeout = d.imageTimeoutMs ?? 300_000
   const discoverTimeout = d.discoverTimeoutMs ?? 1800
   let busy = false
   let active: AbortController | undefined
@@ -128,12 +232,12 @@ export function createGateway(d: GatewayDeps) {
     return body
   }
 
-  function validate(raw: string): { model: string; messages: Message[]; stream: boolean; route: Route } {
+  function validate(raw: string): { model: string; messages: Message[]; stream: boolean; route: Route; tools: ToolDef[]; maxTokens?: number } {
     let body: unknown
     try { body = JSON.parse(raw) } catch { throw new GatewayError(400, 'Geçersiz JSON') }
     if (!body || typeof body !== 'object' || Array.isArray(body)) throw new GatewayError(400, 'Gövde bir JSON nesnesi olmalı')
     const b = body as Record<string, unknown>
-    const extra = Object.keys(b).filter((k) => k !== 'model' && k !== 'messages' && k !== 'stream')
+    const extra = Object.keys(b).filter((k) => !['model', 'messages', 'stream', 'tools', 'tool_choice', 'max_tokens'].includes(k))
     if (extra.length) throw new GatewayError(400, `Desteklenmeyen alan: ${extra.slice(0, 3).join(', ')}`)
     const model = b.model === undefined ? DEFAULT_MODEL : b.model
     const stream = b.stream === undefined ? false : b.stream
@@ -144,12 +248,35 @@ export function createGateway(d: GatewayDeps) {
     const messages = b.messages
     if (!Array.isArray(messages) || !messages.length) throw new GatewayError(400, 'messages boş olmayan bir dizi olmalı')
     for (const m of messages) {
-      const x = m as Record<string, unknown> | null
-      if (!x || typeof x !== 'object' || typeof x.role !== 'string' || !ROLES.has(x.role) || typeof x.content !== 'string') {
-        throw new GatewayError(400, 'Her mesajda role (system, developer, user, assistant) ve metin content olmalı')
+      if (!isObj(m) || typeof m.role !== 'string') throw new GatewayError(400, 'Her mesajda role olmalı')
+      if (m.role === 'tool') {
+        if (typeof m.tool_call_id !== 'string' || typeof m.content !== 'string') throw new GatewayError(400, 'tool mesajında tool_call_id ve metin content olmalı')
+      } else if (m.role === 'assistant' && m.tool_calls !== undefined) {
+        const ok = Array.isArray(m.tool_calls) && m.tool_calls.every((c) => isObj(c) && typeof c.id === 'string' && isObj(c.function)
+          && typeof c.function.name === 'string' && typeof c.function.arguments === 'string')
+        if (!ok || (m.content !== null && typeof m.content !== 'string')) throw new GatewayError(400, 'assistant tool_calls biçimi geçersiz')
+      } else if (!ROLES.has(m.role) || typeof m.content !== 'string') {
+        throw new GatewayError(400, 'Her mesajda role (system, developer, user, assistant, tool) ve metin content olmalı')
       }
     }
-    return { model, messages: messages as Message[], stream, route: r }
+    const choice = b.tool_choice
+    if (choice !== undefined && choice !== 'auto' && choice !== 'none') throw new GatewayError(400, 'tool_choice yalnız auto ya da none olabilir')
+    let tools: ToolDef[] = []
+    if (b.tools !== undefined) {
+      if (!Array.isArray(b.tools) || b.tools.length > 128) throw new GatewayError(400, 'tools en çok 128 araçlık bir dizi olmalı')
+      for (const t of b.tools) {
+        const f = isObj(t) ? t.function : undefined
+        if (!isObj(t) || t.type !== 'function' || !isObj(f) || typeof f.name !== 'string' || !TOOL_NAME.test(f.name)
+          || (f.description !== undefined && typeof f.description !== 'string') || (f.parameters !== undefined && !isObj(f.parameters))) {
+          throw new GatewayError(400, 'Her araç {type:"function", function:{name, description?, parameters?}} olmalı')
+        }
+      }
+      tools = choice === 'none' ? [] : b.tools as ToolDef[]
+    }
+    const maxTokens = b.max_tokens
+    if (maxTokens !== undefined && (!Number.isInteger(maxTokens) || (maxTokens as number) < 1)) throw new GatewayError(400, 'max_tokens pozitif bir tam sayı olmalı')
+    // max_tokens yalnız HTTP sağlayıcılarına iletilir; CLI modelleri kendi sınırını kullanır.
+    return { model, messages: messages as Message[], stream, route: r, tools, ...(maxTokens !== undefined ? { maxTokens: maxTokens as number } : {}) }
   }
 
   async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
@@ -157,6 +284,7 @@ export function createGateway(d: GatewayDeps) {
     if (req.headers.authorization !== `Bearer ${d.key}`) return fail(res, 401, 'Gateway anahtarı eksik ya da yanlış')
     const path = (req.url ?? '').split('?')[0]
     if (path === '/v1/models' && req.method === 'GET') return json(res, 200, { object: 'list', data: await catalog() })
+    if (path === '/v1/images/generations' && req.method === 'POST') return handleImage(req, res)
     if (path !== '/v1/chat/completions' || req.method !== 'POST') return fail(res, 404, 'Bilinmeyen adres')
 
     let input: ReturnType<typeof validate>
@@ -175,8 +303,25 @@ export function createGateway(d: GatewayDeps) {
     res.on('close', () => { if (!res.writableEnded) controller.abort(new GatewayError(499, 'İstemci ayrıldı')) })
     const sse = sseWriter(res, input.model)
     try {
-      if (input.route.kind === 'http') await forward(res, input.route, input.model, input.messages, input.stream, controller.signal)
-      else {
+      if (input.route.kind === 'http') await forward(res, input.route, input.model, input.messages, input.stream, controller.signal, input.tools, input.maxTokens)
+      else if (input.tools.length) {
+        const prefix = toolProtocol(input.tools)
+        const text = input.route.kind === 'claude'
+          ? await runClaude(input.route.cli, input.messages, undefined, controller.signal, prefix)
+          : await runCodex(input.messages, controller.signal, 'Do not run commands or use your own tools.\n' + prefix)
+        const { content, toolCalls } = parseToolReply(text)
+        const finish = toolCalls.length ? 'tool_calls' : 'stop'
+        if (input.stream) {
+          sse.chunk(toolCalls.length ? { content: content ?? undefined, tool_calls: toolCalls.map((c, index) => ({ index, ...c })) } : { content: content ?? '' })
+          sse.chunk({}, finish)
+          res.end('data: [DONE]\n\n')
+        } else {
+          json(res, 200, {
+            id: sse.id, object: 'chat.completion', created: sse.created, model: input.model,
+            choices: [{ index: 0, message: { role: 'assistant', content, ...(toolCalls.length ? { tool_calls: toolCalls } : {}) }, finish_reason: finish }],
+          })
+        }
+      } else {
         const text = input.route.kind === 'claude'
           ? await runClaude(input.route.cli, input.messages, input.stream ? sse : undefined, controller.signal)
           : await runCodex(input.messages, controller.signal)
@@ -203,12 +348,130 @@ export function createGateway(d: GatewayDeps) {
     }
   }
 
+  async function handleImage(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    let input: ImageRequest
+    try {
+      input = validateImage(await readBody(req))
+    } catch (e) {
+      req.resume()
+      return e instanceof GatewayError ? fail(res, e.status, e.message) : fail(res, 400, 'İstek okunamadı')
+    }
+    if (busy) return fail(res, 429, 'One request at a time')
+    busy = true
+    const controller = new AbortController()
+    active = controller
+    const timer = setTimeout(() => controller.abort(new GatewayError(504, 'Görsel süresinde üretilemedi')), imageTimeout)
+    res.on('close', () => { if (!res.writableEnded) controller.abort(new GatewayError(499, 'İstemci ayrıldı')) })
+    try {
+      const out = input.model === 'chatgpt' ? await codexImage(input, controller.signal) : await openaiImage(input, controller.signal)
+      const warning = input.background === 'transparent' && !pngHasAlpha(out) ? 'Model saydam arka plan vermedi; görsel düz arka planlı.' : undefined
+      json(res, 200, {
+        created: Math.floor(Date.now() / 1000), model: input.model, output_format: input.format, background: input.background,
+        data: [{ b64_json: Buffer.from(out).toString('base64') }], ...(warning ? { warning } : {}),
+      })
+    } catch (e) {
+      const err = e instanceof GatewayError ? e : controller.signal.reason instanceof GatewayError ? controller.signal.reason : new GatewayError(502, 'Görsel üretilemedi')
+      if (!res.destroyed) fail(res, err.status === 499 ? 502 : err.status, err.message)
+    } finally {
+      clearTimeout(timer)
+      if (active === controller) active = undefined
+      busy = false
+    }
+  }
+
+  async function requireChatgpt(env: NodeJS.ProcessEnv, signal: AbortSignal): Promise<void> {
+    // Ortamda API anahtarı olsa bile ChatGPT hesabıyla giriş şartı aranır.
+    const status = launch('codex', ['login', 'status'], env, signal)
+    let out = ''
+    status.child.stdout?.setEncoding('utf8')
+    status.child.stdout?.on('data', (s: string) => { out += s })
+    const statusCode = await status.closed
+    if (signal.aborted) throw signal.reason
+    const login = `${out}\n${status.stderr()}`
+    if (statusCode !== 0 || !/chatgpt/i.test(login) || /not logged in/i.test(login)) {
+      throw new GatewayError(502, 'ChatGPT girişi gerekli: Ayarlar > Setüstü AI Gateway > ChatGPT ile giriş')
+    }
+  }
+
+  /** ChatGPT hesabıyla (Codex'in görsel aracı) üretir; Codex'in kaydettiği dosyayı okur ve siler. */
+  async function codexImage(input: ImageRequest, signal: AbortSignal): Promise<Uint8Array> {
+    const env = cliEnv(d.env)
+    await requireChatgpt(env, signal)
+    const p = launch('codex', [
+      'exec', '--json', '--ignore-user-config', '--ignore-rules', '--skip-git-repo-check', '--ephemeral', '--sandbox', 'read-only',
+      '-c', 'forced_login_method="chatgpt"', '-c', 'web_search="disabled"',
+      ...['shell_tool', 'apps', 'plugins', 'multi_agent'].flatMap((f) => ['--disable', f]), '-',
+    ], env, signal)
+    const hints = [
+      input.background === 'transparent' ? 'Use a fully transparent background (PNG with alpha); isolate the subject, no backdrop, no shadow plane.' : '',
+      input.size !== 'auto' ? `Image size: ${input.size}.` : '',
+    ].filter(Boolean).join(' ')
+    p.child.stdin?.end(`${IMAGE_PREFIX}${hints ? hints + '\n' : ''}Image prompt:\n${input.prompt}`)
+    let thread = ''
+    let said = ''
+    let failure = ''
+    if (p.child.stdout) {
+      for await (const line of createInterface({ input: p.child.stdout, crlfDelay: Infinity })) {
+        let e: Record<string, any>
+        try { e = JSON.parse(line) as Record<string, any> } catch { continue }
+        if (e.type === 'thread.started' && typeof e.thread_id === 'string') thread = e.thread_id
+        if (e.item?.type === 'agent_message' && typeof e.item.text === 'string') said = e.item.text
+        if (e.type === 'turn.failed' || e.type === 'error') failure = JSON.stringify(e)
+      }
+    }
+    const code = await p.closed
+    if (signal.aborted) throw signal.reason
+    if (/usage limit|rate limit|quota|429/i.test(failure + p.stderr())) throw new GatewayError(429, 'ChatGPT hesabının görsel kullanım sınırı doldu')
+    const dir = thread && /^[\w-]+$/.test(thread) ? join(d.env.CODEX_HOME || join(d.env.HOME ?? '', '.codex'), 'generated_images', thread) : ''
+    const files = dir ? await readdir(dir).catch(() => [] as string[]) : []
+    const pick = files.filter((f) => /\.(png|jpe?g|webp)$/i.test(f)).sort().at(-1)
+    if (code !== 0 || !pick) {
+      throw new GatewayError(502, `ChatGPT görsel üretmedi${said ? `: ${said.slice(0, 300)}` : ''}`)
+    }
+    const raw = await readFile(join(dir, pick))
+    await rm(dir, { recursive: true, force: true })
+    return input.format === 'jpeg' && !/\.jpe?g$/i.test(pick) ? toJpeg(raw, signal) : raw
+  }
+
+  /** macOS sips ile JPEG'e çevirir (ek bağımlılık yok). */
+  async function toJpeg(img: Uint8Array, signal: AbortSignal): Promise<Uint8Array> {
+    const tmp = await mkdtemp(join(d.cwd, 'img-'))
+    try {
+      await writeFile(join(tmp, 'in.png'), img)
+      const p = launch('sips', ['-s', 'format', 'jpeg', '-s', 'formatOptions', '90', join(tmp, 'in.png'), '--out', join(tmp, 'out.jpg')], d.env, signal)
+      p.child.stdin?.end()
+      const code = await p.closed
+      if (signal.aborted) throw signal.reason
+      if (code !== 0 || !(await stat(join(tmp, 'out.jpg')).catch(() => null))) throw new GatewayError(502, 'Görsel JPEG\'e çevrilemedi')
+      return await readFile(join(tmp, 'out.jpg'))
+    } finally {
+      await rm(tmp, { recursive: true, force: true })
+    }
+  }
+
+  async function openaiImage(input: ImageRequest, signal: AbortSignal): Promise<Uint8Array> {
+    if (!d.apiKey) throw new GatewayError(503, 'OpenAI API anahtarı girilmedi')
+    const up = await d.fetch(`${OPENAI}/v1/images/generations`, {
+      method: 'POST', redirect: 'error', signal,
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${d.apiKey}` },
+      body: JSON.stringify({ model: input.model.slice(7), prompt: input.prompt, n: 1, size: input.size, background: input.background, output_format: input.format }),
+    })
+    const data = (await up.json().catch(() => null)) as { data?: Array<{ b64_json?: string }>; error?: { message?: string } } | null
+    if (!up.ok) {
+      const msg = typeof data?.error?.message === 'string' ? `: ${data.error.message.slice(0, 300)}` : ''
+      throw new GatewayError(up.status === 429 ? 429 : up.status === 400 ? 400 : 502, `OpenAI görsel hatası (HTTP ${up.status})${msg}`)
+    }
+    const b64 = data?.data?.[0]?.b64_json
+    if (typeof b64 !== 'string' || !b64) throw new GatewayError(502, 'OpenAI görsel döndürmedi')
+    return Buffer.from(b64, 'base64')
+  }
+
   function sseWriter(res: ServerResponse, model: string) {
     const w = {
       id: `chatcmpl-${randomUUID()}`,
       created: Math.floor(Date.now() / 1000),
       sent: false,
-      chunk(delta: { content?: string }, finish: 'stop' | null = null) {
+      chunk(delta: { content?: string | undefined; tool_calls?: Array<ToolCall & { index: number }> }, finish: 'stop' | 'tool_calls' | null = null) {
         if (!res.headersSent) res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' })
         if (delta.content) w.sent = true
         res.write(`data: ${JSON.stringify({ id: w.id, object: 'chat.completion.chunk', created: w.created, model, choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`)
@@ -233,12 +496,12 @@ export function createGateway(d: GatewayDeps) {
     return { child, closed, stderr: () => stderr }
   }
 
-  async function runClaude(cli: string, messages: Message[], sse: ReturnType<typeof sseWriter> | undefined, signal: AbortSignal): Promise<string> {
+  async function runClaude(cli: string, messages: Message[], sse: ReturnType<typeof sseWriter> | undefined, signal: AbortSignal, prefix = ''): Promise<string> {
     const p = launch('claude', [
       '-p', '--model', cli, '--tools', '', '--strict-mcp-config', '--disable-slash-commands', '--no-session-persistence',
       '--verbose', '--output-format', 'stream-json', '--include-partial-messages', '--system-prompt', CLAUDE_SYSTEM,
     ], cliEnv(d.env, d.claudeDir), signal)
-    p.child.stdin?.end(JSON.stringify(messages))
+    p.child.stdin?.end(prefix + JSON.stringify(messages))
     let result: { result?: unknown; is_error?: unknown } | undefined
     if (p.child.stdout) {
       for await (const line of createInterface({ input: p.child.stdout, crlfDelay: Infinity })) {
@@ -256,25 +519,15 @@ export function createGateway(d: GatewayDeps) {
     return text
   }
 
-  async function runCodex(messages: Message[], signal: AbortSignal): Promise<string> {
+  async function runCodex(messages: Message[], signal: AbortSignal, prefix = CODEX_PREFIX): Promise<string> {
     const env = cliEnv(d.env)
-    // Ortamda API anahtarı olsa bile ChatGPT hesabıyla giriş şartı aranır.
-    const status = launch('codex', ['login', 'status'], env, signal)
-    let out = ''
-    status.child.stdout?.setEncoding('utf8')
-    status.child.stdout?.on('data', (s: string) => { out += s })
-    const statusCode = await status.closed
-    if (signal.aborted) throw signal.reason
-    const login = `${out}\n${status.stderr()}`
-    if (statusCode !== 0 || !/chatgpt/i.test(login) || /not logged in/i.test(login)) {
-      throw new GatewayError(502, 'ChatGPT girişi gerekli: Ayarlar > Setüstü AI Gateway > ChatGPT ile giriş')
-    }
+    await requireChatgpt(env, signal)
     const p = launch('codex', [
       'exec', '--ignore-user-config', '--ignore-rules', '--skip-git-repo-check', '--ephemeral', '--sandbox', 'read-only',
       '-c', 'forced_login_method="chatgpt"', '-c', 'web_search="disabled"',
       ...['shell_tool', 'apps', 'plugins', 'multi_agent'].flatMap((f) => ['--disable', f]), '-',
     ], env, signal)
-    p.child.stdin?.end(CODEX_PREFIX + JSON.stringify(messages))
+    p.child.stdin?.end(prefix + JSON.stringify(messages))
     let answer = ''
     p.child.stdout?.setEncoding('utf8')
     p.child.stdout?.on('data', (s: string) => { answer += s })
@@ -287,7 +540,7 @@ export function createGateway(d: GatewayDeps) {
     return answer.trimEnd()
   }
 
-  async function forward(res: ServerResponse, r: Extract<Route, { kind: 'http' }>, model: string, messages: Message[], stream: boolean, signal: AbortSignal) {
+  async function forward(res: ServerResponse, r: Extract<Route, { kind: 'http' }>, model: string, messages: Message[], stream: boolean, signal: AbortSignal, tools: ToolDef[] = [], maxTokens?: number) {
     const cloud = r.provider === 'openai'
     if (cloud && !d.apiKey) throw new GatewayError(503, 'OpenAI API anahtarı girilmedi')
     // Yerel istekten önce model yeniden doğrulanır; yoksa buluta geçilmez, 503 döner.
@@ -300,7 +553,7 @@ export function createGateway(d: GatewayDeps) {
     const base = cloud ? OPENAI : LOCAL[r.provider as LocalProvider]
     const up = await d.fetch(`${base}/v1/chat/completions`, {
       method: 'POST', headers, redirect: 'error', signal,
-      body: JSON.stringify({ model: r.upstream, messages, stream }),
+      body: JSON.stringify({ model: r.upstream, messages, stream, ...(tools.length ? { tools } : {}), ...(maxTokens ? { max_tokens: maxTokens } : {}) }),
     })
     if (!up.ok) {
       await up.body?.cancel().catch(() => {})

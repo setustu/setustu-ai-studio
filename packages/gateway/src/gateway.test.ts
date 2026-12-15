@@ -3,12 +3,12 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { ChildProcess } from 'node:child_process'
 import { EventEmitter } from 'node:events'
-import { mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PassThrough, Readable } from 'node:stream'
-import { cliEnv, createGateway, route, type Spawn } from './gateway.ts'
+import { cliEnv, createGateway, parseToolReply, pngHasAlpha, route, validateImage, type Spawn } from './gateway.ts'
 import { ensureKey } from './key.ts'
 
 const KEY = 'a'.repeat(64)
@@ -145,12 +145,17 @@ test('geçersiz istekler 400, büyük gövde 413', async () => {
     { messages: user, temperature: 0.2 },
     { messages: [{ role: 'tool', content: 'x' }] },
     { model: 'gpt-4', messages: user },
+    { messages: user, tools: [{ type: 'function', function: { name: 'kötü ad' } }] },
+    { messages: user, tools: 'x' },
+    { messages: user, tool_choice: 'required' },
+    { messages: user, max_tokens: 0 },
+    { messages: [{ role: 'assistant', content: null, tool_calls: [{ id: '1' }] }] },
   ]) {
     const r = await g.chat(body)
     assert.equal(r.status, 400, JSON.stringify(body))
     assert.equal(r.json().error.type, 'gateway_error')
   }
-  assert.equal((await g.chat('x'.repeat(200_001))).status, 413)
+  assert.equal((await g.chat('x'.repeat(2_000_001))).status, 413)
   assert.equal(g.calls.length, 0)
 })
 
@@ -344,4 +349,124 @@ test('CLI ortamı ve anahtar dosyası', () => {
   const k2 = ensureKey(file)
   assert.notEqual(k2, k)
   assert.equal(readFileSync(file, 'utf8'), k2)
+})
+
+const tools = [{ type: 'function', function: { name: 'read_file', description: 'Dosya okur', parameters: { type: 'object', properties: { path: { type: 'string' } } } } }]
+
+test('araçlar: Claude ve ChatGPT istemle araç çağırır; araç sonucu sonraki turda gider', async () => {
+  let reply = '```json\n{"tool_calls":[{"name":"read_file","arguments":{"path":"a.md"}}]}\n```'
+  const g = gateway({ script: (c, out, _e, exit) => {
+    if (c.cmd === 'codex') { if (c.args[0] === 'login') { out.write('Logged in using ChatGPT\n'); return exit(0) } out.write(reply); return exit(0) }
+    out.write(claudeLines([reply], reply)); exit(0)
+  } })
+  const r = await g.chat({ model: 'claude-opus', messages: user, tools })
+  assert.equal(r.status, 200)
+  const choice = r.json().choices[0]
+  assert.equal(choice.finish_reason, 'tool_calls')
+  assert.equal(choice.message.tool_calls[0].function.name, 'read_file')
+  assert.deepEqual(JSON.parse(choice.message.tool_calls[0].function.arguments), { path: 'a.md' })
+  assert.match(g.calls[0]!.stdin, /Available tools/)
+  assert.ok(g.calls[0]!.args.includes('--tools'))
+
+  reply = '{"content":"Bitti"}'
+  const next = [...user, { role: 'assistant', content: null, tool_calls: choice.message.tool_calls }, { role: 'tool', tool_call_id: choice.message.tool_calls[0].id, content: '# a' }]
+  const r2 = await g.chat({ model: 'chatgpt', messages: next, tools, tool_choice: 'auto' })
+  assert.equal(r2.status, 200)
+  assert.equal(r2.json().choices[0].message.content, 'Bitti')
+  assert.equal(r2.json().choices[0].finish_reason, 'stop')
+  assert.match(g.calls.at(-1)!.stdin, /"role":"tool"/)
+
+  const s = await g.chat({ model: 'claude-haiku', messages: user, tools, stream: true })
+  const chunks = s.events().slice(0, -1).map((e) => JSON.parse(e.slice(6)))
+  assert.equal(chunks[0].choices[0].delta.content, 'Bitti')
+  assert.equal(chunks.at(-1).choices[0].finish_reason, 'stop')
+})
+
+test('araçlar: yerel modele olduğu gibi iletilir; tool_choice none araçları kaldırır', async () => {
+  const g = gateway({ http: (url, init) => localServers(url) ?? Response.json({ choices: [{ message: { role: 'assistant', content: null, tool_calls: [] } }], seen: JSON.parse(String(init.body)) }) })
+  await g.chat({ model: 'ollama/qwen:8b', messages: user, tools, max_tokens: 64 })
+  assert.deepEqual(JSON.parse(String(g.seen.at(-1)!.init.body)).tools, tools)
+  assert.equal(JSON.parse(String(g.seen.at(-1)!.init.body)).max_tokens, 64)
+  await g.chat({ model: 'ollama/qwen:8b', messages: user, tools, tool_choice: 'none' })
+  assert.equal(JSON.parse(String(g.seen.at(-1)!.init.body)).tools, undefined)
+})
+
+test('araç yanıtı ayrıştırma: düz metin, gömülü JSON, bozuk JSON', () => {
+  assert.deepEqual(parseToolReply('Merhaba'), { content: 'Merhaba', toolCalls: [] })
+  assert.equal(parseToolReply('Tamam: {"tool_calls":[{"name":"x","arguments":"{}"}]}').toolCalls[0]!.function.arguments, '{}')
+  assert.equal(parseToolReply('{"tool_calls": [').content, '{"tool_calls": [')
+  const x = parseToolReply('Skill yüklüyorum.\n<invoke name="load_skill">\n<parameter name="name">photography-prompt</parameter>\n<parameter name="limit">3</parameter>\n</invoke>')
+  assert.equal(x.toolCalls[0]!.function.name, 'load_skill')
+  assert.deepEqual(JSON.parse(x.toolCalls[0]!.function.arguments), { name: 'photography-prompt', limit: 3 })
+  assert.equal(x.content, 'Skill yüklüyorum.')
+})
+
+const PNG_RGBA = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0])
+const PNG_RGB = Buffer.from(PNG_RGBA.map((b, i) => (i === 25 ? 2 : b)))
+
+test('görsel isteği: kurallar (saydam PNG, arka planlı JPEG) ve geçersiz alanlar', () => {
+  assert.deepEqual(validateImage(JSON.stringify({ prompt: 'kahve' })), { model: 'chatgpt', prompt: 'kahve', background: 'opaque', format: 'jpeg', size: 'auto' })
+  assert.equal(validateImage(JSON.stringify({ prompt: 'logo', background: 'transparent' })).format, 'png')
+  for (const b of [{ prompt: 'x', background: 'transparent', output_format: 'jpeg' }, { prompt: '' }, { prompt: 'x', n: 2 }, { prompt: 'x', model: 'claude-opus' }, { prompt: 'x', size: '10x10' }, { prompt: 'x', quality: 'high' }]) {
+    assert.throws(() => validateImage(JSON.stringify(b)), JSON.stringify(b))
+  }
+  assert.equal(pngHasAlpha(PNG_RGBA), true)
+  assert.equal(pngHasAlpha(PNG_RGB), false)
+})
+
+test('görsel: ChatGPT hesabıyla Codex üretir; dosya okunur, silinir; JPEG için sips çağrılır', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'gw-home-'))
+  const made: string[] = []
+  const g = gateway({
+    env: { PATH: '/usr/bin', HOME: home, OPENAI_API_KEY: 'gizli' },
+    script: (c, out, _e, exit) => {
+      if (c.cmd === 'codex' && c.args[0] === 'login') { out.write('Logged in using ChatGPT\n'); return exit(0) }
+      if (c.cmd === 'codex') {
+        const dir = join(home, '.codex', 'generated_images', 'th-1')
+        mkdirSync(dir, { recursive: true })
+        writeFileSync(join(dir, 'exec-1.png'), c.stdin.includes('transparent') ? PNG_RGBA : PNG_RGB)
+        made.push(dir)
+        out.write(JSON.stringify({ type: 'thread.started', thread_id: 'th-1' }) + '\n')
+        out.write(JSON.stringify({ type: 'item.completed', item: { type: 'agent_message', text: 'Oluşturuldu' } }) + '\n')
+        return exit(0)
+      }
+      if (c.cmd === 'sips') { writeFileSync(c.args.at(-1)!, 'JPEGDATA'); return exit(0) }
+      exit(1)
+    },
+  })
+  const call = (body: object) => g.call('/v1/images/generations', { method: 'POST', body: JSON.stringify(body) })
+  const r = await call({ prompt: 'Türk kahvesi' })
+  assert.equal(r.status, 200, r.body)
+  assert.equal(Buffer.from(r.json().data[0].b64_json, 'base64').toString(), 'JPEGDATA')
+  assert.equal(r.json().output_format, 'jpeg')
+  assert.equal(existsSync(made[0]!), false)
+  const codex = g.calls.find((c) => c.cmd === 'codex' && c.args[0] === 'exec')!
+  assert.match(codex.stdin, /Türk kahvesi/)
+  assert.equal(codex.env.OPENAI_API_KEY, undefined)
+  assert.ok(!codex.args.includes('image_generation'))
+
+  const t = await call({ prompt: 'logo', background: 'transparent' })
+  assert.equal(t.status, 200)
+  assert.equal(t.json().output_format, 'png')
+  assert.equal(t.json().warning, undefined)
+  assert.ok(Buffer.from(t.json().data[0].b64_json, 'base64').equals(PNG_RGBA))
+  assert.equal(g.calls.filter((c) => c.cmd === 'sips').length, 1)
+})
+
+test('görsel: dosya yoksa 502 ve modelin sözü; OpenAI anahtarsız 503', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'gw-home-'))
+  const g = gateway({
+    env: { PATH: '/usr/bin', HOME: home },
+    script: (c, out, _e, exit) => {
+      if (c.args[0] === 'login') { out.write('Logged in using ChatGPT\n'); return exit(0) }
+      out.write(JSON.stringify({ type: 'thread.started', thread_id: 'th-2' }) + '\n')
+      out.write(JSON.stringify({ type: 'item.completed', item: { type: 'agent_message', text: 'Bu isteği karşılayamam.' } }) + '\n')
+      exit(0)
+    },
+  })
+  const r = await g.call('/v1/images/generations', { method: 'POST', body: JSON.stringify({ prompt: 'x' }) })
+  assert.equal(r.status, 502)
+  assert.match(r.json().error.message, /karşılayamam/)
+  const o = await g.call('/v1/images/generations', { method: 'POST', body: JSON.stringify({ prompt: 'x', model: 'openai/gpt-image-2' }) })
+  assert.equal(o.status, 503)
 })

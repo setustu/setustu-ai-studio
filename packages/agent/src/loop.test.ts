@@ -4,7 +4,7 @@ import { mkdtemp, readFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { JobEvent, PlanItem } from '@setustu/shared'
-import { approvalTool, dockerArgs, fileTools, inside, listFiles, planTool, readVersion, runAgent, type ChatResult, type ModelClient } from './index.ts'
+import { approvalTool, dockerArgs, fileTools, imageTool, inside, listFiles, planTool, readVersion, runAgent, type ChatResult, type ModelClient } from './index.ts'
 
 /** Sırayla verilen yanıtları döndüren sahte model. */
 function scripted(replies: Partial<ChatResult>[]): ModelClient & { calls: number } {
@@ -171,4 +171,17 @@ test('ağ geçidi istemcisi katmanı verilen model adına çevirir', async () =>
   await c.chat({ tier: 'd', messages: [], tools: [] })
   await c.chat({ tier: 'g', messages: [], tools: [] })
   assert.deepEqual(sent, ['gercek-model', 'tier-g'])
+})
+
+test('generate_image: .jpg arka planlı JPEG, .png saydam PNG; ikili dosya sürümlenir; başka uzantı reddedilir', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'img-'))
+  const jobs: unknown[] = []
+  const tool = imageTool(async (job) => { jobs.push(job); return { bytes: new Uint8Array([1, 2, 3]) } }, dir)
+  assert.match(await tool.run({ prompt: 'kahve', path: 'g/kahve.jpg' }), /g\/kahve.jpg \(sürüm 1, 3 bayt\)/)
+  assert.deepEqual(jobs[0], { prompt: 'kahve', background: 'opaque', format: 'jpeg', size: 'auto' })
+  await tool.run({ prompt: 'logo', path: 'logo.PNG', size: '1024x1024' })
+  assert.deepEqual(jobs[1], { prompt: 'logo', background: 'transparent', format: 'png', size: '1024x1024' })
+  assert.deepEqual([...(await readFile(join(dir, 'g/kahve.jpg')))], [1, 2, 3])
+  await assert.rejects(tool.run({ prompt: 'x', path: 'a.gif' }), /\.jpg, \.jpeg ya da \.png/)
+  assert.equal(jobs.length, 2)
 })

@@ -81,7 +81,7 @@ export function pgPersistence(sql: postgres.Sql): Persistence {
         values (${j.id}, ${j.task}, ${j.tier}, ${j.mode}, ${j.permission}, ${j.projectId}, ${j.status}, ${j.createdAt},
                 ${j.usage.promptTokens}, ${j.usage.completionTokens}, ${j.usage.costUsd})
         on conflict (id) do update set
-          status = excluded.status, permission = excluded.permission, updated_at = now(),
+          status = excluded.status, permission = excluded.permission, mode = excluded.mode, updated_at = now(),
           prompt_tokens = excluded.prompt_tokens, completion_tokens = excluded.completion_tokens,
           cost_usd = excluded.cost_usd`
     },

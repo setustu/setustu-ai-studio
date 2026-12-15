@@ -3,7 +3,9 @@
 import { chmod, mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import type { ConnectionTest, Settings, SettingsUpdate, Tier, TierModels } from '@setustu/shared'
-import { gatewayClient, type ModelClient } from '@setustu/agent'
+import { gatewayClient, type ImageGenerator, type ModelClient } from '@setustu/agent'
+
+export const DEFAULT_IMAGE_MODEL = 'chatgpt'
 
 export interface ServerSettings {
   gatewayUrl: string
@@ -11,6 +13,8 @@ export interface ServerSettings {
   models: TierModels
   budgetUsd: number
   maxSteps: number
+  /** Yoksa DEFAULT_IMAGE_MODEL. */
+  imageModel?: string
 }
 
 export class SettingsStore {
@@ -39,7 +43,7 @@ export class SettingsStore {
   /** İstemciye giden hali: anahtar yok. */
   public(): Settings {
     const { gatewayKey, ...rest } = this.current
-    return { ...rest, models: { ...rest.models }, hasKey: gatewayKey.length > 0 }
+    return { ...rest, models: { ...rest.models }, imageModel: rest.imageModel || DEFAULT_IMAGE_MODEL, hasKey: gatewayKey.length > 0 }
   }
 
   /** Değişikliği uygular ve dosyaya yazar (yalnız sahibi okuyabilir). */
@@ -72,6 +76,26 @@ export function merge(base: ServerSettings, u: Patch): ServerSettings {
     models: { e: m.e ?? base.models.e, d: m.d ?? base.models.d, g: m.g ?? base.models.g },
     budgetUsd: u.budgetUsd ?? base.budgetUsd,
     maxSteps: u.maxSteps ?? base.maxSteps,
+    ...((u.imageModel ?? base.imageModel) ? { imageModel: (u.imageModel ?? base.imageModel)! } : {}),
+  }
+}
+
+/** Görseli Gateway'in /images/generations adresinden üretir (her çağrıda güncel ayarlarla). */
+export function settingsImages(store: SettingsStore, fetchImpl: typeof fetch = fetch): ImageGenerator {
+  return async (job, signal) => {
+    const s = store.get()
+    const res = await fetchImpl(`${s.gatewayUrl.replace(/\/$/, '')}/images/generations`, {
+      method: 'POST',
+      signal: signal ?? AbortSignal.timeout(330_000),
+      headers: { authorization: `Bearer ${s.gatewayKey}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ model: s.imageModel || DEFAULT_IMAGE_MODEL, prompt: job.prompt, background: job.background, output_format: job.format, size: job.size }),
+    })
+    const text = await res.text()
+    if (!res.ok) throw new Error(`Görsel üretilemedi (HTTP ${res.status}): ${gatewayMessage(text) ?? text.slice(0, 200)}`)
+    const data = JSON.parse(text) as { data?: Array<{ b64_json?: string }>; warning?: string }
+    const b64 = data.data?.[0]?.b64_json
+    if (!b64) throw new Error('Gateway görsel döndürmedi')
+    return { bytes: Buffer.from(b64, 'base64'), ...(data.warning ? { warning: data.warning } : {}) }
   }
 }
 

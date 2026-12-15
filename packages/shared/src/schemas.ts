@@ -134,6 +134,8 @@ export const SendMessageRequest = z.object({
   content: z.string().min(1).max(20_000),
   /** Bitmiş işi sürdürürken katmanı değiştirmek için. */
   tier: Tier.optional(),
+  /** Bitmiş işi sürdürürken Sohbet ↔ İş geçişi; konuşma geçmişi korunur. */
+  mode: JobMode.optional(),
 })
 export type SendMessageRequest = z.infer<typeof SendMessageRequest>
 
@@ -158,14 +160,18 @@ export type FileEntry = z.infer<typeof FileEntry>
 /** SSE ile istemcilere giden iş olayları. */
 export const JobEvent = z.discriminatedUnion('type', [
   z.object({ type: z.literal('status'), status: JobStatus }),
-  z.object({ type: z.literal('user_message'), content: z.string() }),
-  z.object({ type: z.literal('message'), role: z.enum(['assistant', 'tool']), content: z.string() }),
+  z.object({ type: z.literal('user_message'), content: z.string(), /** ISO zaman */ at: z.string().optional() }),
+  z.object({ type: z.literal('message'), role: z.enum(['assistant', 'tool']), content: z.string(), at: z.string().optional() }),
   z.object({ type: z.literal('tool_call'), tool: z.string(), input: z.unknown() }),
   z.object({ type: z.literal('plan'), items: z.array(PlanItem) }),
   z.object({ type: z.literal('file'), path: z.string(), version: z.number().int().positive(), bytes: z.number().int().nonnegative() }),
   z.object({ type: z.literal('approval'), request: ApprovalRequest }),
   z.object({ type: z.literal('usage'), usage: Usage }),
   z.object({ type: z.literal('error'), message: z.string() }),
+  /** Hafıza haritası değişti: eklenen ve silinen olgular (metin). */
+  z.object({ type: z.literal('memory'), added: z.array(z.string()), removed: z.array(z.string()) }),
+  /** Bağlam sıkıştırıldı: eski araç çıktıları kırpıldı ya da eski kısım durum özetine çevrildi (tahmini token). */
+  z.object({ type: z.literal('compacted'), mode: z.enum(['clipped', 'summarized']), before: z.number().int(), after: z.number().int() }),
   z.object({
     type: z.literal('browse'), url: z.string(), finalUrl: z.string(), status: z.number().int(), title: z.string(), text: z.string(),
     links: z.array(z.object({ text: z.string(), href: z.string() })),
@@ -189,6 +195,8 @@ export const Settings = z.object({
   models: TierModels,
   budgetUsd: z.number().positive().max(1000),
   maxSteps: z.number().int().min(1).max(200),
+  /** Görsel modeli: chatgpt (ChatGPT hesabı) ya da openai/<ad> (OpenAI API). */
+  imageModel: z.string().max(200),
 })
 export type Settings = z.infer<typeof Settings>
 
@@ -199,6 +207,7 @@ export const SettingsUpdate = z.object({
   models: TierModels.partial().optional(),
   budgetUsd: z.number().positive().max(1000).optional(),
   maxSteps: z.number().int().min(1).max(200).optional(),
+  imageModel: z.string().trim().max(200).regex(/^(chatgpt|openai\/\S+)$/, 'chatgpt ya da openai/<ad> olmalı').optional(),
 })
 export type SettingsUpdate = z.infer<typeof SettingsUpdate>
 
@@ -211,3 +220,53 @@ export const ConnectionTest = z.object({
   message: z.string(),
 })
 export type ConnectionTest = z.infer<typeof ConnectionTest>
+
+// --- Bilge (TÜBİTAK BİLGEM) çeviri modeli ve geri bildirim
+
+const BILGE_MAX_TEXT = 20_000
+export const BilgeTarget = z.enum(['tr', 'en'])
+export type BilgeTarget = z.infer<typeof BilgeTarget>
+
+export const BilgeTranslateRequest = z.object({
+  text: z.string().trim().min(1, 'Çevrilecek metin boş').max(BILGE_MAX_TEXT, `Metin en çok ${BILGE_MAX_TEXT} karakter olabilir`),
+  target: BilgeTarget,
+})
+export type BilgeTranslateRequest = z.infer<typeof BilgeTranslateRequest>
+
+export const BilgeTranslation = z.object({ model: z.string(), output: z.string(), ms: z.number().int() })
+export type BilgeTranslation = z.infer<typeof BilgeTranslation>
+
+/** Bilge'nin durumu: Gateway'de model yüklü mü. */
+export const BilgeStatus = z.object({ model: z.string(), available: z.boolean(), message: z.string() })
+export type BilgeStatus = z.infer<typeof BilgeStatus>
+
+export const BilgeFeedbackInput = z.object({
+  model: z.string().min(1).max(200),
+  target: BilgeTarget,
+  source: z.string().min(1).max(BILGE_MAX_TEXT),
+  output: z.string().max(BILGE_MAX_TEXT * 2),
+  rating: z.enum(['good', 'bad']),
+  correction: z.string().max(BILGE_MAX_TEXT * 2).optional(),
+  note: z.string().max(2000).optional(),
+})
+export type BilgeFeedbackInput = z.infer<typeof BilgeFeedbackInput>
+export const BilgeFeedback = BilgeFeedbackInput.extend({ id: z.string(), createdAt: z.string() })
+export type BilgeFeedback = z.infer<typeof BilgeFeedback>
+
+/** Hafıza haritası: sohbetler arası taşınan olgular. */
+export const MEMORY_CATEGORIES = ['kimlik', 'iş', 'marka', 'proje', 'tercih', 'ilgi', 'kişiler', 'diğer'] as const
+export type MemoryCategory = (typeof MEMORY_CATEGORIES)[number]
+export const MemoryFact = z.object({
+  id: z.string(),
+  text: z.string().min(1).max(300),
+  category: z.enum(MEMORY_CATEGORIES).default('diğer'),
+  /** 3: her konuşmada gerekli (ad, şirket); 2: sık işe yarar; 1: ayrıntı. */
+  importance: z.number().int().min(1).max(3).default(2),
+  /** İlgili varlıklar: kişi, marka, proje, takım adları. Haritayı bağlayan düğümler. */
+  related: z.array(z.string().max(80)).max(10).default([]),
+  createdAt: z.string(),
+  updatedAt: z.string().optional(),
+  /** Hangi işte öğrenildi. */
+  jobId: z.string().nullable(),
+})
+export type MemoryFact = z.infer<typeof MemoryFact>

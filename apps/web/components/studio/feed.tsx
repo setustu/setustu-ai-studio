@@ -3,7 +3,7 @@
 import { Markdown } from './markdown'
 import { useState } from 'react'
 import {
-  AlertTriangle, BookOpen, Check, CheckCircle2, ChevronRight, Circle, FileText, Loader2, ShieldAlert, ShieldCheck,
+  AlertTriangle, BookOpen, Brain, Check, CheckCircle2, ChevronRight, Circle, Copy, FileText, Loader2, Pencil, ShieldAlert, ShieldCheck,
   Sparkles, Terminal, X,
 } from 'lucide-react'
 import type { ApprovalRequest, PlanItem } from '@setustu/shared'
@@ -14,6 +14,7 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/component
 import { Progress } from '@/components/ui/progress'
 import { cn } from '@/lib/utils'
 import { describeTool, type FeedItem } from './job-view'
+import { stamp } from './time-stamp'
 
 export function PlanCard({ plan }: { plan: PlanItem[] }) {
   const [open, setOpen] = useState(true)
@@ -46,21 +47,57 @@ export function PlanCard({ plan }: { plan: PlanItem[] }) {
   )
 }
 
-export function UserMessage({ text }: { text: string }) {
+/** Mesajın altındaki işlem satırı: zaman, kopyala, düzenle. Fareyle üstüne gelince ya da odakta belirginleşir. */
+function MessageActions({ text, at, onEdit, align }: { text: string; at?: string; onEdit?: () => void; align: 'start' | 'end' }) {
+  const [copied, setCopied] = useState(false)
+  const t = at ? stamp(at) : null
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(text)
+      setCopied(true)
+      setTimeout(() => setCopied(false), 1500)
+    } catch { /* pano izni yoksa sessizce geç */ }
+  }
+  const btn = 'inline-flex size-7 items-center justify-center rounded-md text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50'
   return (
-    <div className="flex justify-end">
-      <div className="max-w-[85%] rounded-2xl rounded-br-md bg-secondary px-4 py-2.5 text-[15px] leading-relaxed whitespace-pre-wrap">{text}</div>
+    <div className={cn(
+      'mt-1 flex items-center gap-0.5 text-xs text-muted-foreground transition-opacity',
+      'opacity-60 group-hover/msg:opacity-100 group-focus-within/msg:opacity-100 [@media(hover:none)]:opacity-100',
+      align === 'end' && 'justify-end',
+    )}>
+      {t && <time dateTime={at} title={t.full} className="px-1 tabular-nums">{t.short}</time>}
+      <button type="button" className={btn} onClick={() => void copy()} aria-label={copied ? 'Kopyalandı' : 'Mesajı kopyala'} title={copied ? 'Kopyalandı' : 'Kopyala'}>
+        {copied ? <Check className="size-3.5" aria-hidden /> : <Copy className="size-3.5" aria-hidden />}
+      </button>
+      {onEdit && (
+        <button type="button" className={btn} onClick={onEdit} aria-label="Mesajı düzenleyip yeniden gönder" title="Düzenle">
+          <Pencil className="size-3.5" aria-hidden />
+        </button>
+      )}
+      <span className="sr-only" aria-live="polite">{copied ? 'Kopyalandı' : ''}</span>
     </div>
   )
 }
 
-export function AgentMessage({ text }: { text: string }) {
+export function UserMessage({ text, at, onEdit }: { text: string; at?: string; onEdit?: (text: string) => void }) {
   return (
-    <div className="flex gap-3">
+    <div className="group/msg flex flex-col items-end">
+      <div className="max-w-[85%] rounded-2xl rounded-br-md bg-secondary px-4 py-2.5 text-[15px] leading-relaxed whitespace-pre-wrap">{text}</div>
+      <MessageActions text={text} align="end" {...(at ? { at } : {})} {...(onEdit ? { onEdit: () => onEdit(text) } : {})} />
+    </div>
+  )
+}
+
+export function AgentMessage({ text, at }: { text: string; at?: string }) {
+  return (
+    <div className="group/msg flex gap-3">
       <div className="mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-md bg-primary/10 text-primary">
         <Sparkles className="size-3.5" aria-hidden />
       </div>
-      <Markdown text={text} className="min-w-0 flex-1" />
+      <div className="min-w-0 flex-1">
+        <Markdown text={text} />
+        <MessageActions text={text} align="start" {...(at ? { at } : {})} />
+      </div>
     </div>
   )
 }
@@ -140,8 +177,9 @@ export function DecisionRow({ action, approved }: { action: string; approved: bo
   )
 }
 
-export function Feed({ feed, onOpenFile, onDecide, deciding }: {
+export function Feed({ feed, onOpenFile, onDecide, deciding, onEdit }: {
   feed: FeedItem[]
+  onEdit?: (text: string) => void
   onOpenFile(path: string, version: number): void
   onDecide(id: string, approved: boolean): void
   deciding: boolean
@@ -158,8 +196,8 @@ export function Feed({ feed, onOpenFile, onDecide, deciding }: {
       continue
     }
     switch (it.k) {
-      case 'user': blocks.push({ key: it.id, node: <UserMessage text={it.text} /> }); break
-      case 'say': blocks.push({ key: it.id, node: <AgentMessage text={it.text} /> }); break
+      case 'user': blocks.push({ key: it.id, node: <UserMessage text={it.text} {...(it.at ? { at: it.at } : {})} {...(onEdit ? { onEdit } : {})} /> }); break
+      case 'say': blocks.push({ key: it.id, node: <AgentMessage text={it.text} {...(it.at ? { at: it.at } : {})} /> }); break
       case 'approval':
         blocks.push({
           key: it.id,
@@ -173,6 +211,27 @@ export function Feed({ feed, onOpenFile, onDecide, deciding }: {
           <div role="alert" className="ml-9 flex items-start gap-2.5 rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm">
             <AlertTriangle className="mt-0.5 size-4 shrink-0 text-destructive" aria-hidden />
             <span className="min-w-0 break-words">{it.message}</span>
+          </div>
+        ) })
+        break
+      case 'memory':
+        blocks.push({ key: it.id, node: (
+          <a href="/ayarlar#hafiza" className="ml-9 flex items-start gap-2 rounded-md text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50">
+            <Brain className="mt-0.5 size-3.5 shrink-0" aria-hidden />
+            <span className="min-w-0">
+              {it.added.length > 0 && <>Hafızaya eklendi: {it.added.join(' · ')}</>}
+              {it.added.length > 0 && it.removed.length > 0 && <br />}
+              {it.removed.length > 0 && <>Hafızadan silindi: {it.removed.join(' · ')}</>}
+            </span>
+          </a>
+        ) })
+        break
+      case 'compacted':
+        blocks.push({ key: it.id, node: (
+          <div className="flex items-center gap-3 text-xs text-muted-foreground" title={`Tahmini bağlam ${it.before.toLocaleString('tr-TR')} → ${it.after.toLocaleString('tr-TR')} token`}>
+            <span className="h-px flex-1 bg-border" />
+            {it.mode === 'summarized' ? 'Önceki kısım özetlendi; kaldığı yer korunuyor' : 'Eski araç çıktıları kısaltıldı'}
+            <span className="h-px flex-1 bg-border" />
           </div>
         ) })
         break

@@ -69,6 +69,15 @@ export class JobStore {
     return r.job
   }
 
+  /** Sohbet ↔ İş geçişi; sonraki çalıştırma yeni modun araçlarıyla başlar. */
+  setMode(id: string, mode: Job['mode']): Job | undefined {
+    const r = this.live.get(id)
+    if (!r) return undefined
+    r.job = { ...r.job, mode }
+    this.enqueue(r, (p) => p.saveJob({ ...r.job }))
+    return r.job
+  }
+
   /** Bellekteki iş; yoksa kalıcı kayıttan. */
   async get(id: string): Promise<Job | undefined> {
     return this.live.get(id)?.job ?? (await this.persist?.loadJob(id))
@@ -85,6 +94,8 @@ export class JobStore {
   emit(id: string, e: JobEvent): void {
     const r = this.live.get(id)
     if (!r) return
+    // Konuşma mesajlarına zaman damgası (arayüzde saat olarak görünür).
+    if ((e.type === 'user_message' || e.type === 'message') && !e.at) e = { ...e, at: new Date().toISOString() }
     if (e.type === 'status') r.job.status = e.status
     if (e.type === 'usage') r.job.usage = e.usage
     const seq = r.events.length

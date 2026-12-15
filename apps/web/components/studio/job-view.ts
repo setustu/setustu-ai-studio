@@ -2,13 +2,15 @@
 import type { ApprovalRequest, JobEvent, JobStatus, PlanItem } from '@setustu/shared'
 
 export type FeedItem =
-  | { k: 'user'; id: number; text: string }
-  | { k: 'say'; id: number; text: string }
+  | { k: 'user'; id: number; text: string; at?: string }
+  | { k: 'say'; id: number; text: string; at?: string }
   | { k: 'tool'; id: number; tool: string; input: Record<string, unknown>; output?: string; hidden: boolean }
   | { k: 'file'; id: number; path: string; version: number; bytes: number }
   | { k: 'approval'; id: number; request: ApprovalRequest; decided?: 'approved' | 'rejected' }
   | { k: 'error'; id: number; message: string }
   | { k: 'ended'; id: number; status: 'failed' | 'cancelled' }
+  | { k: 'memory'; id: number; added: string[]; removed: string[] }
+  | { k: 'compacted'; id: number; mode: 'clipped' | 'summarized'; before: number; after: number }
 
 export interface JobView {
   status: JobStatus | null
@@ -40,14 +42,18 @@ export function reduce(v: JobView, e: JobEvent): JobView {
   const add = (item: FeedItem): JobView => ({ ...v, feed: [...v.feed, item], nextId: id + 1 })
   switch (e.type) {
     case 'user_message':
-      return add({ k: 'user', id, text: e.content })
+      return add({ k: 'user', id, text: e.content, ...(e.at ? { at: e.at } : {}) })
     case 'message':
-      if (e.role === 'assistant') return add({ k: 'say', id, text: e.content })
+      if (e.role === 'assistant') return add({ k: 'say', id, text: e.content, ...(e.at ? { at: e.at } : {}) })
       return attachToolOutput(v, e.content)
     case 'tool_call': {
       const input = typeof e.input === 'object' && e.input !== null ? (e.input as Record<string, unknown>) : {}
       return add({ k: 'tool', id, tool: e.tool, input, hidden: HIDDEN_TOOLS.has(e.tool) })
     }
+    case 'memory':
+      return add({ k: 'memory', id, added: e.added, removed: e.removed })
+    case 'compacted':
+      return add({ k: 'compacted', id, mode: e.mode, before: e.before, after: e.after })
     case 'plan':
       return { ...v, plan: e.items }
     case 'file':

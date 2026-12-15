@@ -4,20 +4,23 @@ import { extname, join } from 'node:path'
 import { Hono } from 'hono'
 import { cors } from 'hono/cors'
 import { streamSSE } from 'hono/streaming'
-import { ApprovalDecision, BrowserAction, BrowseRequest, CreateJobRequest, SetPermission, CreateProject, SendMessageRequest, SettingsUpdate, UpdateProject, type JobEvent, type JobMode, type Tier } from '@setustu/shared'
+import { ApprovalDecision, BilgeFeedbackInput, BilgeTranslateRequest, BrowserAction, BrowseRequest, CreateJobRequest, SetPermission, CreateProject, SendMessageRequest, SettingsUpdate, UpdateProject, type JobEvent, type JobMode, type Tier } from '@setustu/shared'
 import type { Registry } from '@setustu/skills'
 import { getConnInfo } from '@hono/node-server/conninfo'
 import type { DesktopBrowsers } from './desktop.ts'
 import { BROWSER_WRITE_TOOLS, browserSession, browserTools } from './browser-tools.ts'
 import type { BrowserEvent, RemoteBrowsers } from './browser.ts'
 import { ProjectStore } from './projects.ts'
+import { BILGE_DEFAULT_MODEL, BilgeError, exportMarkdown, FeedbackStore, translate as bilgeTranslate } from './bilge.ts'
 import {
-  approvalTool, browseTool, chatPrompt, fileTools, visit, withProject, listFiles, planTool, readVersion, runAgent, scriptTool, skillTools, systemPrompt, terminalTool,
-  type ChatMessage, type ModelClient, type Sandbox,
+  approvalTool, browseTool, chatPrompt, fileTools, imageTool, visit, withProject, listFiles, planTool, readVersion, runAgent, scriptTool, skillTools, systemPrompt, terminalTool,
+  SUMMARY_MARK, type ChatMessage, type CompactOptions, type ModelClient, type Sandbox,
 } from '@setustu/agent'
+import { extractMemory, memoryPrompt, type MemoryStore } from './memory.ts'
+import { indexJob, recallBlock, type SearchIndex } from './recall.ts'
 import { JobStore, TERMINAL } from './jobs.ts'
 import type { Persistence } from './persistence.ts'
-import { merge, testConnection, type SettingsStore } from './settings.ts'
+import { merge, settingsImages, testConnection, type SettingsStore } from './settings.ts'
 
 export interface Deps {
   registry: Registry
@@ -28,6 +31,12 @@ export interface Deps {
   /** Her çalıştırma için bütçe tavanı (ABD doları). */
   budgetUsd?: number
   persistence?: Persistence
+  /** Sohbetler arası hafıza haritası. */
+  memory?: MemoryStore
+  /** Geçmiş konuşmalarda tam metin arama dizini. */
+  search?: SearchIndex
+  /** Bağlam sıkıştırma eşikleri; verilmezse COMPACT. */
+  compact?: CompactOptions
   /** Arayüzden değiştirilebilen ayarlar. Verilirse bütçe ve adım sınırı her çalıştırmada buradan okunur. */
   settings?: SettingsStore
   fetchImpl?: typeof fetch
@@ -36,6 +45,8 @@ export interface Deps {
   browsers?: RemoteBrowsers
   /** Masaüstü uygulamasının gömülü tarayıcısı; bağlıyken ajan onu kullanır. */
   desktop?: DesktopBrowsers
+  /** Bilge çeviri modeli (Gateway model kimliği) ve yerel değerlendirme kaydı. */
+  bilge?: { model?: string; feedback: FeedbackStore }
 }
 
 /** Çalışan işin bellekteki durumu. */
@@ -85,6 +96,7 @@ export function createApp(d: Deps) {
     return [
       ...skillTools(d.registry),
       ...fileTools(dir, (w) => store.emit(id, { type: 'file', ...w })),
+      ...(d.settings ? [imageTool(settingsImages(d.settings, d.fetchImpl), dir, (w) => store.emit(id, { type: 'file', ...w }))] : []),
       scriptTool(d.registry, d.sandbox, dir),
       ...(d.sandbox.exec ? [terminalTool(d.sandbox, dir, (r) => store.emit(id, { type: 'terminal', ...r }))] : []),
       browseTool((v) => store.emit(id, { type: 'browse', ...v }), d.fetchImpl ? { fetchImpl: d.fetchImpl } : {}),
@@ -95,7 +107,10 @@ export function createApp(d: Deps) {
   }
 
   // "Bana sor" düzeyinde ayrıca onay bekleyen araçlar (yazan ve çalıştıranlar; okuyanlar serbest).
-  const ASK_TOOLS = new Set(['write_file', 'run_command', 'run_script', ...BROWSER_WRITE_TOOLS])
+  /** Bağlam sıkıştırma eşikleri (tahmini token). Uzun konuşma her adımda baştan gönderilmez. */
+const COMPACT = { maxTokens: 48_000, keepTokens: 12_000, keepToolOutputs: 6, clipChars: 2_000 }
+
+const ASK_TOOLS = new Set(['write_file', 'generate_image', 'run_command', 'run_script', ...BROWSER_WRITE_TOOLS])
   function needsAsk(id: string, t: { name: string; needsApproval?: boolean }): boolean {
     const p = store.peek(id)?.permission ?? 'auto'
     if (p === 'full') return false
@@ -104,6 +119,7 @@ export function createApp(d: Deps) {
   function describeAsk(a: { action: string; reason: string; tool: string; input: Record<string, unknown> }): { action: string; reason: string } {
     const s = (v: unknown) => (typeof v === 'string' ? v : JSON.stringify(v ?? ''))
     if (a.tool === 'write_file') return { action: `Dosya yaz: ${s(a.input.path)}`, reason: `${s(a.input.content).length} karakter yazılacak.` }
+    if (a.tool === 'generate_image') return { action: `Görsel üret: ${s(a.input.path)}`, reason: `ChatGPT görsel modeline istem gönderilir: "${s(a.input.prompt).slice(0, 160)}"` }
     if (a.tool === 'run_command') return { action: `Komut çalıştır: ${s(a.input.command).slice(0, 200)}`, reason: 'Ağsız kum havuzunda, iş klasöründe çalışır.' }
     if (a.tool === 'browser_click') return { action: `Tarayıcıda tıkla: ${s(a.input.element)}`, reason: `Öğe ${s(a.input.ref)}` }
     if (a.tool === 'browser_type') return { action: `Tarayıcıda yaz: ${s(a.input.element)}`, reason: `"${s(a.input.text).slice(0, 200)}"${a.input.submit === true ? ' ve gönder' : ''}` }
@@ -111,6 +127,46 @@ export function createApp(d: Deps) {
     if (a.tool === 'browser_press') return { action: `Tarayıcıda tuşa bas: ${s(a.input.key)}`, reason: 'Sayfaya klavye girdisi.' }
     if (a.tool === 'run_script') return { action: `Betik çalıştır: ${s(a.input.skill)}/${s(a.input.script)}`, reason: 'Skill betiği kum havuzunda çalışır.' }
     return { action: a.action, reason: a.reason }
+  }
+
+  const MEM_MARK = '\n\n<!-- hafiza -->'
+  /** Sistem metnindeki hafıza bölümünü güncel haritayla yeniler (özet bölümü korunur). */
+  function withMemory(sys: string): string {
+    if (!d.memory) return sys
+    const i = sys.indexOf(SUMMARY_MARK)
+    const head = i === -1 ? sys : sys.slice(0, i)
+    const tail = i === -1 ? '' : sys.slice(i)
+    const j = head.indexOf(MEM_MARK)
+    return (j === -1 ? head : head.slice(0, j)) + MEM_MARK + memoryPrompt(d.memory.list()) + tail
+  }
+  const index = d.search
+  const recall = index ? async (q: string, id: string) => recallBlock(index.search(q, { exclude: id })) : undefined
+  /** İşin son hâlini arama dizinine yazar; hata işi etkilemez. */
+  async function reindex(id: string): Promise<void> {
+    if (!index) return
+    const job = store.peek(id) ?? (await store.get(id))
+    const sub = await store.subscribe(id, () => {})
+    if (!job || !sub) return
+    sub.unsubscribe()
+    await indexJob(index, d.persistence, job, sub.past)
+  }
+
+  /** Asistan yanıtındaki hafıza etiketlerini işler; kullanıcıya etiketsiz metin gider. */
+  function emitWithMemory(id: string, e: JobEvent): void {
+    if (e.type === 'message' && e.role === 'assistant' && d.memory) {
+      const m = extractMemory(e.content)
+      if (m.remember.length || m.forget.length) {
+        const mem = d.memory
+        void (async () => {
+          const removed = m.forget.length ? await mem.forget(m.forget) : []
+          const added = m.remember.length ? await mem.add(m.remember, id) : []
+          if (added.length || removed.length) store.emit(id, { type: 'memory', added: added.map((f) => f.text), removed: removed.map((f) => f.text) })
+        })().catch(() => {})
+        if (!m.clean) return
+        e = { ...e, content: m.clean }
+      }
+    }
+    store.emit(id, e)
   }
 
   /** system: yalnız ilk çalıştırmada kullanılır; sürdürmede konuşma geçmişindeki sistem metni geçerlidir. */
@@ -125,10 +181,12 @@ export function createApp(d: Deps) {
       try {
         await mkdir(dir, { recursive: true })
         const history = s.history ?? (await d.persistence?.loadHistory(id))
+        if (history?.[0]?.role === 'system') history[0] = { role: 'system', content: withMemory(history[0].content) }
         const r = await runAgent({
           task,
           tier,
-          system: system ?? (mode === 'chat' ? chatPrompt() : systemPrompt(d.registry.list())),
+          system: withMemory(system ?? (mode === 'chat' ? chatPrompt() : systemPrompt(d.registry.list()))),
+          ...(recall ? { recall: (q: string) => recall(q, id) } : {}),
           ...(history?.length ? { history } : {}),
           model: d.model,
           tools: toolsFor(id, mode, dir),
@@ -137,9 +195,15 @@ export function createApp(d: Deps) {
             const { action, reason } = describeAsk(a)
             return store.askApproval(id, action, reason)
           },
-          onEvent: (e) => store.emit(id, e),
+          onEvent: (e) => emitWithMemory(id, e),
           drainInbox: () => s.inbox.splice(0),
           signal: s.controller!.signal,
+          compact: d.compact ?? COMPACT,
+          // Her adımda kayıt: iş yarıda kesilse de kaldığı yer bilinir.
+          onHistory: (m) => {
+            s.history = m
+            void d.persistence?.saveHistory(id, [...m]).catch(() => {})
+          },
           ...budget(),
         })
         s.history = r.messages
@@ -152,6 +216,7 @@ export function createApp(d: Deps) {
         s.running = false
         s.controller = undefined
       }
+      void reindex(id).catch(() => {})
       // Döngü bittikten hemen sonra gelen mesaj kaybolmasın.
       const late = s.inbox.splice(0)
       if (late.length) run(id, late.join('\n\n'), tier, mode)
@@ -315,6 +380,14 @@ export function createApp(d: Deps) {
     const p = await projects.update(c.req.param('id'), parsed.data)
     return p ? c.json(p) : c.json({ error: 'Bulunamadı' }, 404)
   })
+  app.get('/api/memory', (c) => c.json(d.memory?.list() ?? []))
+  app.delete('/api/memory/:id', async (c) =>
+    (await d.memory?.remove(c.req.param('id'))) ? c.json({ ok: true as const }) : c.json({ error: 'Bulunamadı' }, 404))
+  app.delete('/api/memory', async (c) => {
+    await d.memory?.clear()
+    return c.json({ ok: true as const })
+  })
+
   app.delete('/api/projects/:id', async (c) =>
     (await projects.remove(c.req.param('id'))) ? c.json({ ok: true as const }) : c.json({ error: 'Bulunamadı' }, 404))
 
@@ -336,7 +409,20 @@ export function createApp(d: Deps) {
       s.inbox.push(parsed.data.content)
       return c.json({ mode: 'steered' as const })
     }
-    run(id, parsed.data.content, parsed.data.tier ?? job.tier, job.mode)
+    let mode = job.mode
+    const want = parsed.data.mode
+    if (want && want !== job.mode) {
+      // Mod değişince konuşmanın sistem metni yeni moda göre yenilenir; geçmiş korunur.
+      const history = s.history ?? (await d.persistence?.loadHistory(id)) ?? []
+      const project = job.projectId ? projects.get(job.projectId) : undefined
+      const system = withProject(want === 'chat' ? chatPrompt() : systemPrompt(d.registry.list()), project)
+      if (history[0]?.role === 'system') history[0] = { role: 'system', content: system }
+      else history.unshift({ role: 'system', content: system })
+      s.history = history
+      store.setMode(id, want)
+      mode = want
+    }
+    run(id, parsed.data.content, parsed.data.tier ?? job.tier, mode)
     return c.json({ mode: 'continued' as const })
   })
 
@@ -436,6 +522,53 @@ export function createApp(d: Deps) {
     const u = parsed.data
     const trial = merge(d.settings.get(), { ...u, gatewayKey: u.gatewayKey || undefined })
     return c.json(await testConnection(trial, d.fetchImpl))
+  })
+
+  // Bilge (TÜBİTAK BİLGEM) çevirisi. Model Gateway üzerinden, yerel Ollama'da çalışır.
+  const bilgeModel = d.bilge?.model ?? BILGE_DEFAULT_MODEL
+  const bilgeFeedback = d.bilge?.feedback ?? FeedbackStore.memory()
+  app.get('/api/bilge', async (c) => {
+    if (!d.settings) return c.json({ model: bilgeModel, available: false, message: 'Ayarlar bu sunucuda kapalı' })
+    const s = d.settings.get()
+    try {
+      const r = await (d.fetchImpl ?? fetch)(`${s.gatewayUrl.replace(/\/$/, '')}/models`, {
+        headers: { authorization: `Bearer ${s.gatewayKey}` }, signal: AbortSignal.timeout(5000),
+      })
+      if (!r.ok) return c.json({ model: bilgeModel, available: false, message: `Gateway yanıtı: HTTP ${r.status}` })
+      const ids = (((await r.json()) as { data?: Array<{ id?: unknown }> }).data ?? []).map((m) => m.id)
+      return ids.includes(bilgeModel)
+        ? c.json({ model: bilgeModel, available: true, message: 'Hazır' })
+        : c.json({ model: bilgeModel, available: false, message: 'Model Ollama\'da yüklü değil' })
+    } catch {
+      return c.json({ model: bilgeModel, available: false, message: 'Gateway\'e ulaşılamadı' })
+    }
+  })
+  app.post('/api/bilge/translate', async (c) => {
+    if (!d.settings) return c.json({ error: 'Ayarlar bu sunucuda kapalı' }, 404)
+    const parsed = BilgeTranslateRequest.safeParse(await c.req.json().catch(() => null))
+    if (!parsed.success) return c.json({ error: parsed.error.issues[0]?.message ?? 'Geçersiz istek' }, 400)
+    const started = Date.now()
+    try {
+      const output = await bilgeTranslate(d.settings.get(), bilgeModel, parsed.data.text, parsed.data.target, {
+        ...(d.fetchImpl ? { fetchImpl: d.fetchImpl } : {}), signal: c.req.raw.signal,
+      })
+      return c.json({ model: bilgeModel, output, ms: Date.now() - started })
+    } catch (e) {
+      const status = e instanceof BilgeError ? e.status : 502
+      const code = status === 429 ? 429 : status === 503 ? 503 : status === 499 ? 400 : 502
+      return c.json({ error: e instanceof BilgeError ? e.message : 'Çeviri başarısız' }, code)
+    }
+  })
+  app.get('/api/bilge/feedback', (c) => c.json(bilgeFeedback.list()))
+  app.post('/api/bilge/feedback', async (c) => {
+    const parsed = BilgeFeedbackInput.safeParse(await c.req.json().catch(() => null))
+    if (!parsed.success) return c.json({ error: parsed.error.issues[0]?.message ?? 'Geçersiz değerlendirme' }, 400)
+    return c.json(await bilgeFeedback.add(parsed.data), 201)
+  })
+  // Maskeli rapor; kullanıcı kendisi paylaşır. Varsayılan yalnız hatalı bulunanlar.
+  app.get('/api/bilge/feedback/export', (c) => {
+    const md = exportMarkdown(bilgeFeedback.list().reverse(), c.req.query('all') !== '1')
+    return c.body(md, 200, { 'content-type': 'text/markdown; charset=utf-8', 'content-disposition': 'attachment; filename="bilge-geri-bildirim.md"' })
   })
 
   return { app, store }

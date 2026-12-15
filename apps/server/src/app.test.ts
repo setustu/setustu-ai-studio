@@ -290,3 +290,94 @@ test('masaüstü kaydı yalnız yerel uygulamadan kabul edilir', async () => {
   const events = await app.request('/api/desktop/events', { headers: { origin: 'http://localhost:3300' } })
   assert.equal(events.status, 403)
 })
+
+test('Bilge: durum, çeviri, değerlendirme ve maskeli rapor', async () => {
+  const { SettingsStore } = await import('./settings.ts')
+  const { FeedbackStore } = await import('./bilge.ts')
+  const settings = new SettingsStore({ gatewayUrl: 'http://127.0.0.1:18317/v1', gatewayKey: 'k', models: { e: '', d: '', g: '' }, budgetUsd: 1, maxSteps: 10 })
+  const seen: string[] = []
+  const fetchImpl = (async (url: string | URL | Request, init?: RequestInit) => {
+    seen.push(String(url))
+    if (String(url).endsWith('/models')) return Response.json({ data: [{ id: 'ollama/bilge-translate:latest' }] })
+    const body = JSON.parse(String(init?.body)) as { messages: Array<{ content: string }> }
+    return Response.json({ choices: [{ message: { content: `TR(${body.messages[1]!.content.split('\n\n')[1]})` } }] })
+  }) as typeof fetch
+  const { app } = createApp({ registry, model: model([]), sandbox, jobsDir: await mkdtemp(join(tmpdir(), 'jobs-')), allowedOrigins: [], fetchImpl, settings, bilge: { feedback: FeedbackStore.memory() } })
+  const json = (body: object) => ({ method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+
+  assert.deepEqual(await (await app.request('/api/bilge')).json(), { model: 'ollama/bilge-translate:latest', available: true, message: 'Hazır' })
+  assert.equal((await app.request('/api/bilge/translate', json({ text: '  ', target: 'tr' }))).status, 400)
+  const tr = await app.request('/api/bilge/translate', json({ text: 'Hello.', target: 'tr' }))
+  assert.equal(tr.status, 200)
+  assert.equal(((await tr.json()) as { output: string }).output, 'TR(Hello.)')
+
+  assert.equal((await app.request('/api/bilge/feedback', json({ rating: 'meh' }))).status, 400)
+  const fb = await app.request('/api/bilge/feedback', json({ model: 'ollama/bilge-translate:latest', target: 'tr', source: 'Write to me@x.io', output: 'Bana yaz', rating: 'bad', correction: 'me@x.io adresine yaz' }))
+  assert.equal(fb.status, 201)
+  assert.equal(((await (await app.request('/api/bilge/feedback')).json()) as unknown[]).length, 1)
+  const md = await app.request('/api/bilge/feedback/export')
+  assert.match(md.headers.get('content-type') ?? '', /text\/markdown/)
+  const text = await md.text()
+  assert.match(text, /Kayıt sayısı: 1/)
+  assert.ok(!text.includes('me@x.io'))
+})
+
+test('sohbet ↔ iş geçişi: mod değişir, sistem metni yenilenir, geçmiş korunur, iş araçları gelir', async () => {
+  const calls: { system: string; tools: string[]; users: string[] }[] = []
+  const m: ModelClient = {
+    async chat(req) {
+      const msgs = req.messages as { role: string; content: string | null }[]
+      calls.push({ system: String(msgs[0]?.content ?? ''), tools: (req.tools ?? []).map((t) => t.name), users: msgs.filter((x) => x.role === 'user').map((x) => String(x.content)) })
+      return { content: 'tamam', toolCalls: [], promptTokens: 1, completionTokens: 1, costUsd: 0 }
+    },
+  }
+  const { app, store } = await setup(m)
+  const { id } = (await (await app.request('/api/jobs', post({ task: 'merhaba', mode: 'chat' }))).json()) as { id: string }
+  await until(async () => (await store.get(id))?.status === 'done')
+  assert.equal(calls[0]!.tools.length, 0)
+
+  const r = await app.request(`/api/jobs/${id}/messages`, post({ content: 'şimdi dosya yaz', mode: 'work' }))
+  assert.equal(r.status, 200)
+  await until(async () => calls.length === 2 && (await store.get(id))?.status === 'done')
+  assert.equal((await store.get(id))?.mode, 'work')
+  assert.ok(calls[1]!.tools.includes('write_file'))
+  assert.notEqual(calls[1]!.system, calls[0]!.system)
+  assert.deepEqual(calls[1]!.users.slice(-2), ['merhaba', 'şimdi dosya yaz'])
+})
+
+test('hafıza: etiket ayıklanır, kaydedilir, yeni sohbette bilinir; geçmiş konuşma aranır', async () => {
+  const { MemoryStore } = await import('./memory.ts')
+  const { filePersistence } = await import('./file-persistence.ts')
+  const calls: { system: string; all: string }[] = []
+  const m: ModelClient = {
+    async chat(req) {
+      const msgs = req.messages as { role: string; content: string | null }[]
+      calls.push({ system: String(msgs[0]?.content), all: msgs.map((x) => x.content ?? '').join('\n') })
+      const last = String(msgs.at(-1)?.content)
+      const content = last.includes('Koray')
+        ? 'Memnun oldum Koray!\n<hafiza>\n- [kimlik/3] Kullanıcının adı Koray. {ilgili: Koray}\n- [ilgi/2] Kullanıcı Fenerbahçe taraftarı. {ilgili: Fenerbahçe, Koray}\n</hafiza>'
+        : 'Fenerbahçe.'
+      return { content, toolCalls: [], promptTokens: 1, completionTokens: 1, costUsd: 0 }
+    },
+  }
+  const memory = MemoryStore.memory()
+  const { SearchIndex } = await import('./recall.ts')
+  const persistence = await filePersistence(await mkdtemp(join(tmpdir(), 'state-')))
+  const search = SearchIndex.open()
+  const { app, store } = await (async () => createApp({ registry, model: m, sandbox, memory, persistence, search, jobsDir: await mkdtemp(join(tmpdir(), 'jobs-')), allowedOrigins: [] }))()
+  const a = (await (await app.request('/api/jobs', post({ task: 'Merhaba, adım Koray ve Fenerbahçe takımını tutuyorum.', mode: 'chat' }))).json()) as { id: string }
+  await until(async () => (await store.get(a.id))?.status === 'done' && memory.list().length === 2 && search.has(a.id))
+  assert.deepEqual(memory.list().map((f) => f.text), ['Kullanıcının adı Koray.', 'Kullanıcı Fenerbahçe taraftarı.'])
+  const mem = await (await app.request('/api/memory')).json() as { text: string }[]
+  assert.equal(mem.length, 2)
+
+  const b = (await (await app.request('/api/jobs', post({ task: 'Hangi takımı tutuyordum?', mode: 'chat' }))).json()) as { id: string }
+  await until(async () => (await store.get(b.id))?.status === 'done')
+  const second = calls.at(-1)!
+  assert.match(second.system, /★★★ Kullanıcının adı Koray\./)
+  assert.match(second.all, /Önceki konuşmalardan ilgili parçalar[\s\S]*Fenerbahçe takımını tutuyorum/)
+
+  const del = await app.request(`/api/memory/${memory.list()[1]!.id}`, { method: 'DELETE' })
+  assert.equal(del.status, 200)
+  assert.equal(memory.list().length, 1)
+})

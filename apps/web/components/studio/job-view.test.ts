@@ -75,3 +75,10 @@ test('tarayıcı ve terminal olayları ayrı listelerde toplanır', () => {
   assert.ok(tool && tool.k === 'tool')
   assert.equal(describeTool(tool).title, 'b.test sayfası açıldı')
 })
+
+test('mesajlar zaman damgasını taşır; eski olaylarda damga yok', () => {
+  let v = reduce(EMPTY, { type: 'user_message', content: 'selam', at: '2026-12-16T09:05:00.000Z' })
+  v = reduce(v, { type: 'message', role: 'assistant', content: 'merhaba' })
+  assert.deepEqual(v.feed[0], { k: 'user', id: 0, text: 'selam', at: '2026-12-16T09:05:00.000Z' })
+  assert.deepEqual(v.feed[1], { k: 'say', id: 1, text: 'merhaba' })
+})

@@ -21,7 +21,7 @@ import { Composer } from './composer'
 import { ModeSwitch } from './mode-switch'
 import { TerminalPanel } from './terminal-panel'
 import { buildDistribution, deptName, Distribution } from './distribution'
-import { Feed, PlanCard } from './feed'
+import { Feed, PlanCard, UserMessage } from './feed'
 import { EMPTY, lastScript, pendingApproval, reduce, type JobView } from './job-view'
 import { OutputPanel } from './output-panel'
 import { PANEL_WIDTH, ResizableSidebarProvider, ResizeHandle, useStoredWidth } from './resize'
@@ -46,6 +46,10 @@ export function StudioApp() {
   const [skills, setSkills] = useState<SkillSummary[]>([])
   const [offline, setOffline] = useState(false)
   const [activeId, setActiveId] = useState<string | null>(null)
+  const [switchTo, setSwitchTo] = useState<JobMode | null>(null)
+  const [draft, setDraft] = useState<{ text: string; n: number } | undefined>()
+  const editMessage = useCallback((text: string) => setDraft((d) => ({ text, n: (d?.n ?? 0) + 1 })), [])
+  useEffect(() => setSwitchTo(null), [activeId])
   const [task, setTask] = useState<string>('')
   const [view, dispatch] = useReducer((v: JobView, a: Action) => (a.type === 'reset' ? EMPTY : reduce(v, a.e)), EMPTY)
   const [files, setFiles] = useState<FileEntry[]>([])
@@ -161,7 +165,14 @@ export function StudioApp() {
     else url.searchParams.delete('job')
     window.history.replaceState(null, '', url)
     if (!activeId) { setTask(''); return }
-    api.job(activeId).then((j) => setTask(j.task)).catch(() => setNotice('İş bulunamadı ya da sunucuya ulaşılamıyor.'))
+    api.job(activeId).then((j) => setTask(j.task)).catch((e) => {
+      // Sunucu yeniden başlayınca bellekteki iş silinmiş olabilir: yeni işe dön, nedenini söyle.
+      if (/: 404$/.test(String(e))) {
+        setJobs((list) => list?.filter((j) => j.id !== activeId) ?? list)
+        setActiveId(null)
+        setNotice('Bu iş artık sunucuda yok (sunucu yeniden başlamış olabilir). Yeni bir iş başlatabilirsin.')
+      } else setNotice('Sunucuya ulaşılamıyor.')
+    })
     connect(activeId)
     return () => source.current?.close()
   }, [activeId, connect])
@@ -209,10 +220,9 @@ export function StudioApp() {
     if (add.length) setOpenPanes((o) => (add.every((a) => o.includes(a)) ? o : [...o, ...add.filter((a) => !o.includes(a))]))
   }, [view.visits.length, view.commands.length])
 
-  // Kısayollar: ⌘⇧O yeni iş.
+  // Kısayollar (⌘⇧O yeni iş kenar çubuğunda, her sayfada çalışır).
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === 'o') { e.preventDefault(); setActiveId(null) }
       // ⌥1–4: panel aç. Tuş yerleşiminden bağımsız olsun diye fiziksel tuş kodu okunur.
       if (e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey) {
         const pane = PANES.find((p) => e.code === `Digit${p.key}`)
@@ -227,7 +237,9 @@ export function StudioApp() {
   const running = view.status === 'running' || view.status === 'queued'
   const team = useMemo(() => buildDistribution(view.feed, skills).lanes, [view.feed, skills])
   const mode = !activeId ? 'new' : isBusy(view.status) ? 'steer' : 'continue'
-  const activeMode: JobMode = activeId ? (jobs?.find((j) => j.id === activeId)?.mode ?? 'work') : newMode
+  const jobMode: JobMode = jobs?.find((j) => j.id === activeId)?.mode ?? 'work'
+  // Açık işte seçilen mod bir sonraki mesajla sunucuya gider; konuşma geçmişi korunur.
+  const activeMode: JobMode = activeId ? (switchTo ?? jobMode) : newMode
   const isChat = activeMode === 'chat'
   const activeJob = activeId ? jobs?.find((j) => j.id === activeId) : undefined
   const activePermission: Permission = activeJob?.permission ?? newPermission
@@ -253,7 +265,13 @@ export function StudioApp() {
         void refreshJobs()
         return true
       }
-      const r = await api.send(activeId, { content: text, ...(mode === 'continue' ? { tier: opts.tier } : {}) })
+      const changeMode = mode === 'continue' && switchTo && switchTo !== jobMode ? switchTo : undefined
+      const r = await api.send(activeId, { content: text, ...(mode === 'continue' ? { tier: opts.tier } : {}), ...(changeMode ? { mode: changeMode } : {}) })
+      if (changeMode) {
+        const id = activeId
+        setJobs((list) => list?.map((j) => (j.id === id ? { ...j, mode: changeMode } : j)) ?? list)
+        setSwitchTo(null)
+      }
       if (r.mode === 'continued') connect(activeId)
       void refreshJobs()
       return true
@@ -443,7 +461,7 @@ export function StudioApp() {
           <h1 className={cn('min-w-0 truncate text-sm font-medium', !activeId && 'max-md:sr-only')}>{activeId ? task || 'İş' : 'Yeni iş'}</h1>
           {activeId
             ? <>
-                <ModeSwitch value={activeMode} />
+                <ModeSwitch value={activeMode} onChange={running ? undefined : (m) => setSwitchTo(m === jobMode ? null : m)} />
                 {activeProject && (
                   <Link href={`/projeler?id=${activeProject.id}`} className="hidden h-6 max-w-40 shrink-0 items-center gap-1 rounded-md px-2 text-xs text-muted-foreground hover:bg-accent hover:text-foreground sm:inline-flex">
                     <FolderKanban className="size-3.5 shrink-0" aria-hidden /><span className="truncate">{activeProject.name}</span>
@@ -496,9 +514,9 @@ export function StudioApp() {
             <div ref={scroller} className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto">
               {activeId ? (
                 <div className="mx-auto grid w-full max-w-3xl grid-cols-[minmax(0,1fr)] gap-5 px-4 pt-6 pb-8 md:px-8">
-                  {task && <div className="flex justify-end"><div className="max-w-[85%] rounded-2xl rounded-br-md bg-secondary px-4 py-2.5 text-[15px] leading-relaxed whitespace-pre-wrap">{task}</div></div>}
+                  {task && <UserMessage text={task} onEdit={editMessage} {...(firstAt(view.feed, task) ? { at: firstAt(view.feed, task)! } : {})} />}
                   {view.plan.length > 0 && <PlanCard plan={view.plan} />}
-                  <Feed feed={dropFirstUser(view.feed, task)} onOpenFile={openFile} onDecide={(id, a) => void decide(id, a)} deciding={deciding} />
+                  <Feed feed={dropFirstUser(view.feed, task)} onEdit={editMessage} onOpenFile={openFile} onDecide={(id, a) => void decide(id, a)} deciding={deciding} />
                   {running && !approval && (
                     <div className="flex items-center gap-2 pl-9 text-sm text-muted-foreground" role="status">
                       <span className="flex gap-1" aria-hidden>
@@ -526,7 +544,7 @@ export function StudioApp() {
                     </span>
                   </div>
                 )}
-                <Composer mode={mode} kind={activeMode} initialSkill={presetSkill} skills={skills} busy={offline || !!approval} canStop={running} onSubmit={submit} onStop={() => void stop()}
+                <Composer draft={draft} mode={mode} kind={activeMode} initialSkill={presetSkill} skills={skills} busy={offline || !!approval} canStop={running} onSubmit={submit} onStop={() => void stop()}
                   permission={activePermission} onPermission={(p) => void changePermission(p)} />
                 <p className="mt-2 flex items-center justify-center gap-1.5 text-center text-xs text-muted-foreground">
                   <ShieldCheck className="size-3.5 shrink-0" aria-hidden />
@@ -559,6 +577,11 @@ export function StudioApp() {
       </Sheet>
     </ResizableSidebarProvider>
   )
+}
+
+function firstAt(feed: JobView['feed'], task: string): string | undefined {
+  const f = feed.find((x) => x.k === 'user')
+  return f && f.k === 'user' && f.text === task ? f.at : undefined
 }
 
 /** İlk kullanıcı mesajı görevin kendisidir; başlıkta ayrıca gösterildiği için akıştan düşülür. */

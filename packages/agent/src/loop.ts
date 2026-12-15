@@ -2,6 +2,7 @@
 // approve() true dönmeden çalışmaz.
 import type { JobEvent, Tier, Usage } from '@setustu/shared'
 import type { ChatMessage, ModelClient, ToolSpec } from './model.ts'
+import { compactHistory, type CompactOptions } from './compact.ts'
 
 export interface Tool extends ToolSpec {
   /** true ise araç çalışmadan önce kullanıcı onayı istenir. */
@@ -35,6 +36,12 @@ export interface RunOptions {
   maxSteps?: number
   /** Bu çalıştırmanın maliyeti bu tavanı aşarsa iş durur (ABD doları). */
   budgetUsd?: number
+  /** Verilirse her adımdan önce bağlam gerekirse sıkıştırılır. */
+  compact?: CompactOptions
+  /** Her adımdan sonra güncel konuşma (kalıcı kayıt için; iş yarıda kesilse de kaldığı yer bilinir). */
+  onHistory?: (messages: ChatMessage[]) => void
+  /** Kullanıcı mesajına göre geçmiş konuşmalardan ilgili notlar; varsa mesajdan hemen önce sistem notu olarak eklenir. */
+  recall?: (text: string) => Promise<string | null>
 }
 
 export interface RunResult {
@@ -48,9 +55,16 @@ export interface RunResult {
 }
 
 export async function runAgent(o: RunOptions): Promise<RunResult> {
-  const messages: ChatMessage[] = o.history?.length
-    ? [...o.history, { role: 'user', content: o.task }]
-    : [{ role: 'system', content: o.system }, { role: 'user', content: o.task }]
+  const recalled = async (text: string): Promise<ChatMessage[]> => {
+    if (!o.recall) return []
+    try {
+      const note = await o.recall(text)
+      return note ? [{ role: 'system', content: note }] : []
+    } catch { return [] }
+  }
+  let messages: ChatMessage[] = o.history?.length
+    ? [...o.history, ...(await recalled(o.task)), { role: 'user', content: o.task }]
+    : [{ role: 'system', content: o.system }, ...(await recalled(o.task)), { role: 'user', content: o.task }]
   const byName = new Map(o.tools.map((t) => [t.name, t]))
   const specs: ToolSpec[] = o.tools.map(({ name, description, parameters }) => ({ name, description, parameters }))
   const usage: Usage = { promptTokens: 0, completionTokens: 0, costUsd: 0 }
@@ -59,15 +73,34 @@ export async function runAgent(o: RunOptions): Promise<RunResult> {
   const report = (): Usage => ({ ...usage, costUsd: costKnown ? usage.costUsd : null })
   const end = (status: RunResult['status'], answer: string | null, steps: number): RunResult =>
     ({ status, answer, usage: report(), steps, messages })
-  const takeInbox = () => {
+  const takeInbox = async () => {
     const incoming = o.drainInbox?.() ?? []
-    for (const content of incoming) messages.push({ role: 'user', content })
+    for (const content of incoming) messages.push(...(await recalled(content)), { role: 'user', content })
     return incoming.length
   }
 
+  let measured = 0
   for (let step = 1; step <= maxSteps; step++) {
     if (o.signal?.aborted) return end('cancelled', null, step - 1)
-    takeInbox()
+    await takeInbox()
+    if (o.compact) {
+      try {
+        const c = await compactHistory(messages, { ...o.compact, model: o.model, tier: o.tier, measured, ...(o.signal ? { signal: o.signal } : {}) })
+        if (c.changed !== 'none') {
+          messages = c.messages
+          measured = 0
+          usage.promptTokens += c.promptTokens
+          usage.completionTokens += c.completionTokens
+          if (c.costUsd === null) costKnown = false
+          else usage.costUsd = (usage.costUsd ?? 0) + c.costUsd
+          o.onEvent({ type: 'compacted', mode: c.changed, before: c.before, after: c.after })
+          o.onHistory?.(messages)
+        }
+      } catch (e) {
+        if (o.signal?.aborted) return end('cancelled', null, step - 1)
+        throw e
+      }
+    }
     let r
     try {
       r = await o.model.chat({ tier: o.tier, messages, tools: specs, ...(o.signal ? { signal: o.signal } : {}) })
@@ -77,6 +110,7 @@ export async function runAgent(o: RunOptions): Promise<RunResult> {
     }
     usage.promptTokens += r.promptTokens
     usage.completionTokens += r.completionTokens
+    measured = r.promptTokens + r.completionTokens
     if (r.costUsd === null) costKnown = false
     else usage.costUsd = (usage.costUsd ?? 0) + r.costUsd
     o.onEvent({ type: 'usage', usage: report() })
@@ -84,8 +118,9 @@ export async function runAgent(o: RunOptions): Promise<RunResult> {
     messages.push({ role: 'assistant', content: r.content, ...(r.toolCalls.length ? { tool_calls: r.toolCalls } : {}) })
     if (r.content) o.onEvent({ type: 'message', role: 'assistant', content: r.content })
     if (!r.toolCalls.length) {
+      o.onHistory?.(messages)
       // Model bitirdi ama bu arada kullanıcı yazdıysa konuşma sürer.
-      if (takeInbox()) continue
+      if (await takeInbox()) continue
       return end('done', r.content, step)
     }
 
@@ -102,6 +137,7 @@ export async function runAgent(o: RunOptions): Promise<RunResult> {
       messages.push({ role: 'tool', tool_call_id: call.id, content })
       o.onEvent({ type: 'message', role: 'tool', content: content.slice(0, 4000) })
     }
+    o.onHistory?.(messages)
   }
   o.onEvent({ type: 'error', message: `Adım sınırı (${maxSteps}) doldu` })
   return end('failed', null, maxSteps)

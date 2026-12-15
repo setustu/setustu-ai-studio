@@ -2,7 +2,8 @@
 import { Fragment, type ReactNode } from 'react'
 import { cn } from '@/lib/utils'
 
-import { parseBlocks } from './markdown-parse'
+import { parseBlocks, svgSource } from './markdown-parse'
+import { SvgBlock } from './svg-block'
 
 /** Satır içi biçim: `kod`, **kalın**, *eğik*, [bağlantı](https://...). */
 export function inline(text: string): ReactNode[] {
@@ -39,13 +40,16 @@ export function Markdown({ text, className }: { text: string; className?: string
             return <p key={i} role="heading" aria-level={Math.min(6, b.level + 2)} className={cn('font-heading font-semibold', b.level <= 2 ? 'mt-1 text-lg' : 'text-base')}>{inline(b.text)}</p>
           case 'p':
             return <p key={i}>{withBreaks(b.text)}</p>
-          case 'code':
+          case 'code': {
+            const svg = svgSource(b.lang, b.text)
+            if (svg) return <SvgBlock key={i} svg={svg} />
             return (
               <pre key={i} className="overflow-x-auto rounded-lg border bg-muted/50 p-3 font-mono text-[13px] leading-5">
                 {b.lang && <span className="mb-1 block text-[11px] text-muted-foreground">{b.lang}</span>}
                 <code>{b.text}</code>
               </pre>
             )
+          }
           case 'ul':
             return <ul key={i} className="ml-5 flex list-disc flex-col gap-1 marker:text-muted-foreground">{b.items.map((it, j) => <li key={j}>{inline(it)}</li>)}</ul>
           case 'ol':

@@ -31,7 +31,8 @@ Kurallar:
 - Türkçe yaz, kullanıcı başka dilde yazarsa o dilde yanıt ver.
 - Kısa ve net ol; gerekirse başlık ve madde kullan.
 - Sayı, kaynak veya iddia uydurma; bilmediğini ya da emin olmadığını söyle.
-- Dosya üretmek, web'e bakmak, komut çalıştırmak gibi işler gerekiyorsa bunu İş modunda yapabileceğini söyle.`
+- Dosya üretmek, web'e bakmak, komut çalıştırmak gibi işler gerekiyorsa bunu İş modunda yapabileceğini söyle.
+- Çizim, ikon, logo taslağı veya şema istenirse SVG yazabilirsin: \`\`\`svg kod bloğundaki tam <svg> öğesi arayüzde çizim olarak gösterilir ve indirilebilir. Kullanıcıya dosyayı kaydetmesini söyleme. Betik, dış bağlantı veya dış yazı tipi kullanma. Fotoğraf veya gerçekçi görseli bu sohbette üretemezsin: İş modunda ChatGPT görsel modeliyle üretilir (arka planlı .jpg, saydam .png). İstenirse ayrıntılı bir görsel istemi yaz ve İş modunu öner.`
 
 /** Proje talimatını sistem metninin sonuna ekler (sabit kısım önde kalır: istem önbelleği). */
 export function withProject(system: string, project?: { name: string; instructions: string }): string {

@@ -27,7 +27,7 @@ async function versionsOf(root: string, rel: string): Promise<number[]> {
   }
 }
 
-export async function writeVersioned(root: string, p: string, content: string): Promise<{ path: string; version: number; bytes: number }> {
+export async function writeVersioned(root: string, p: string, content: string | Uint8Array): Promise<{ path: string; version: number; bytes: number }> {
   const full = inside(root, p)
   const rel = relative(root, full).split(sep).join('/')
   const prev = await versionsOf(root, rel)
@@ -35,9 +35,9 @@ export async function writeVersioned(root: string, p: string, content: string): 
   const vdir = join(root, VERSIONS, rel)
   await mkdir(dirname(full), { recursive: true })
   await mkdir(vdir, { recursive: true })
-  await writeFile(join(vdir, String(version)), content, 'utf8')
-  await writeFile(full, content, 'utf8')
-  return { path: rel, version, bytes: Buffer.byteLength(content) }
+  await writeFile(join(vdir, String(version)), content)
+  await writeFile(full, content)
+  return { path: rel, version, bytes: typeof content === 'string' ? Buffer.byteLength(content) : content.byteLength }
 }
 
 /** İş klasöründeki dosyalar (iç kayıt klasörü hariç). Betiklerin ürettiği dosyalar sürüm 1 sayılır. */

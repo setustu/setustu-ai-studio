@@ -1,7 +1,7 @@
 // Üç istemcinin de kullandığı API istemcisi. Yalnız fetch kullanır (tarayıcı, React Native, Node).
 import { z } from 'zod'
 import {
-  ApprovalDecision, BrowsePage, type Permission, BrowseRequest, ConnectionTest, CreateJobRequest, CreateProject, FileEntry, Job, Project, SendMessageRequest, SendMessageResult, Settings, SettingsUpdate, SkillDetail, SkillSummary, UpdateProject,
+  ApprovalDecision, BilgeFeedback, BilgeFeedbackInput, BilgeStatus, BilgeTranslateRequest, BilgeTranslation, type BilgeTarget, MemoryFact, BrowsePage, type Permission, BrowseRequest, ConnectionTest, CreateJobRequest, CreateProject, FileEntry, Job, Project, SendMessageRequest, SendMessageResult, Settings, SettingsUpdate, SkillDetail, SkillSummary, UpdateProject,
 } from './schemas.ts'
 
 export interface StudioClient {
@@ -29,6 +29,17 @@ export interface StudioClient {
   updateSettings(u: SettingsUpdate): Promise<Settings>
   /** Kaydedilmiş ayarları, verilen değişikliklerle birlikte (kaydetmeden) dener. */
   testConnection(u?: SettingsUpdate): Promise<ConnectionTest>
+  bilgeStatus(): Promise<BilgeStatus>
+  /** Hafıza haritası: önem sırasına göre. */
+  memory(): Promise<MemoryFact[]>
+  deleteMemory(id: string): Promise<void>
+  clearMemory(): Promise<void>
+  /** Hata durumunda sunucunun mesajını taşıyan Error fırlatır. */
+  bilgeTranslate(text: string, target: BilgeTarget, signal?: AbortSignal): Promise<BilgeTranslation>
+  bilgeFeedback(): Promise<BilgeFeedback[]>
+  addBilgeFeedback(f: BilgeFeedbackInput): Promise<BilgeFeedback>
+  /** Maskeli Markdown rapor adresi; all: iyi bulunanlar da. */
+  bilgeExportUrl(all?: boolean): string
 }
 
 const Ok = z.object({ ok: z.literal(true) })
@@ -79,5 +90,21 @@ export function createClient(baseUrl: string, fetchImpl: typeof fetch = fetch): 
     settings: () => call('/api/settings', Settings),
     updateSettings: (u) => call('/api/settings', Settings, { method: 'PUT', body: JSON.stringify(SettingsUpdate.parse(u)) }),
     testConnection: (u) => call('/api/settings/test', ConnectionTest, post(SettingsUpdate.parse(u ?? {}))),
+    bilgeStatus: () => call('/api/bilge', BilgeStatus),
+    memory: () => call('/api/memory', z.array(MemoryFact)),
+    deleteMemory: async (id) => { await call(`/api/memory/${encodeURIComponent(id)}`, Ok, { method: 'DELETE' }) },
+    clearMemory: async () => { await call('/api/memory', Ok, { method: 'DELETE' }) },
+    bilgeTranslate: async (text, target, signal) => {
+      const res = await fetchImpl(`${base}/api/bilge/translate`, {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(BilgeTranslateRequest.parse({ text, target })), ...(signal ? { signal } : {}),
+      })
+      const data: unknown = await res.json().catch(() => null)
+      if (!res.ok) throw new Error((data as { error?: string } | null)?.error ?? `Çeviri başarısız (${res.status})`)
+      return BilgeTranslation.parse(data)
+    },
+    bilgeFeedback: () => call('/api/bilge/feedback', z.array(BilgeFeedback)),
+    addBilgeFeedback: (f) => call('/api/bilge/feedback', BilgeFeedback, post(BilgeFeedbackInput.parse(f))),
+    bilgeExportUrl: (all) => `${base}/api/bilge/feedback/export${all ? '?all=1' : ''}`,
   }
 }

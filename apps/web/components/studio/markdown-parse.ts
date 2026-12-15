@@ -66,3 +66,21 @@ export function parseBlocks(src: string): Block[] {
   }
   return out
 }
+
+/**
+ * Kod bloğu bir SVG çizimiyse çizimin kaynağını döndürür, değilse null.
+ * Dil etiketi `svg`/`xml` olabilir ya da hiç olmayabilir; etiketin ayrı satıra düştüğü yapıştırmalar da tanınır.
+ */
+export function svgSource(lang: string, text: string): string | null {
+  let body = text.trim()
+  if (/^(svg|xml)\s*\n/i.test(body)) body = body.replace(/^\w+\s*\n/, '')
+  if (lang && !/^(svg|xml|html)$/i.test(lang)) return null
+  const start = body.search(/<svg[\s>]/i)
+  const end = body.toLowerCase().lastIndexOf('</svg>')
+  if (start < 0 || end < start) return null
+  if (body.slice(0, start).replace(/<\?xml[^>]*\?>|<!--[\s\S]*?-->|<!DOCTYPE[^>]*>/gi, '').trim()) return null
+  let svg = body.slice(start, end + 6)
+  // img içinde çizilmesi için ad alanı şart.
+  if (!/<svg[^>]*\sxmlns=/i.test(svg)) svg = svg.replace(/<svg/i, '<svg xmlns="http://www.w3.org/2000/svg"')
+  return svg
+}

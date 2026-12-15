@@ -1,5 +1,5 @@
 'use client'
-// Sohbet / İş seçici. Yeni işte değiştirilebilir; açık işte yalnız işin modunu gösterir.
+// Sohbet / İş seçici. Her zaman görünür; iş çalışırken yalnız modu gösterir, durunca değiştirilebilir.
 import { Briefcase, MessageCircle } from 'lucide-react'
 import type { JobMode } from '@setustu/shared'
 import { cn } from '@/lib/utils'

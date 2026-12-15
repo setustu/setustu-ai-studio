@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { parseBlocks } from './markdown-parse.ts'
+import { parseBlocks, svgSource } from './markdown-parse.ts'
 
 test('markdown bloklara ayrılır', () => {
   const b = parseBlocks('# Başlık\n\nBir paragraf\nikinci satır.\n\n- bir\n- iki\n  devamı\n\n2. ikinci\n3. üçüncü\n\n```ts\nconst a = 1\n```\n\n> alıntı\n\n---')
@@ -19,4 +19,15 @@ test('tablo ayrıştırılır', () => {
     { t: 'table', head: ['a', 'b'], rows: [['1', '2']] },
     { t: 'p', text: 'sonra' },
   ])
+})
+
+test('SVG kod bloğu tanınır; başka kodlar ve yarım SVG tanınmaz', () => {
+  const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="5" height="5"/></svg>'
+  assert.equal(svgSource('svg', svg), svg)
+  assert.equal(svgSource('', 'svg\n' + svg), svg)
+  assert.equal(svgSource('xml', '<?xml version="1.0"?>\n' + svg), svg)
+  assert.match(svgSource('', '<svg viewBox="0 0 1 1"></svg>')!, /xmlns="http:\/\/www.w3.org\/2000\/svg"/)
+  assert.equal(svgSource('ts', svg), null)
+  assert.equal(svgSource('svg', '<svg viewBox="0 0 1 1">'), null)
+  assert.equal(svgSource('', 'const x = 1; ' + svg), null)
 })

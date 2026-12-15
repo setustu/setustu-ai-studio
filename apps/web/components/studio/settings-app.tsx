@@ -19,6 +19,7 @@ import { cn } from '@/lib/utils'
 import { getTheme, setTheme, type ThemeMode } from '@/lib/theme'
 import { desktopBridge, type GatewayBridge } from '@/lib/desktop'
 import { GatewaySettings } from './gateway-settings'
+import { MemoryPanel } from './memory-panel'
 import { ResizableSidebarProvider } from './resize'
 import { AppSidebar } from './sidebar'
 
@@ -26,6 +27,7 @@ const SECTIONS = [
   { id: 'baglanti', label: 'Model bağlantısı' },
   { id: 'katmanlar', label: 'Model katmanları' },
   { id: 'sinirlar', label: 'Çalışma sınırları' },
+  { id: 'hafiza', label: 'Hafıza' },
   { id: 'gorunum', label: 'Görünüm' },
   { id: 'sunucu', label: 'Sunucu' },
 ] as const
@@ -44,10 +46,11 @@ interface Form {
   models: TierModels
   budgetUsd: string
   maxSteps: string
+  imageModel: string
 }
 
 const toForm = (s: Settings): Form => ({
-  gatewayUrl: s.gatewayUrl, gatewayKey: '', models: { ...s.models }, budgetUsd: String(s.budgetUsd), maxSteps: String(s.maxSteps),
+  gatewayUrl: s.gatewayUrl, gatewayKey: '', models: { ...s.models }, budgetUsd: String(s.budgetUsd), maxSteps: String(s.maxSteps), imageModel: s.imageModel,
 })
 
 /** Formu, kayıtlı ayarlardan farklı olan alanlarla bir güncellemeye çevirir. */
@@ -62,6 +65,8 @@ function diff(saved: Settings, f: Form): SettingsUpdate {
   if (f.budgetUsd !== '' && b !== saved.budgetUsd) u.budgetUsd = b
   const st = Number(f.maxSteps)
   if (f.maxSteps !== '' && st !== saved.maxSteps) u.maxSteps = st
+  const im = f.imageModel.trim() || 'chatgpt'
+  if (im !== saved.imageModel) u.imageModel = im
   return u
 }
 
@@ -72,6 +77,7 @@ function validate(f: Form): Partial<Record<keyof Form, string>> {
   if (f.budgetUsd === '' || !Number.isFinite(b) || b <= 0 || b > 1000) e.budgetUsd = '0 ile 1000 arasında bir tutar girin.'
   const s = Number(f.maxSteps)
   if (f.maxSteps === '' || !Number.isInteger(s) || s < 1 || s > 200) e.maxSteps = '1 ile 200 arasında tam sayı girin.'
+  if (f.imageModel.trim() && !/^(chatgpt|openai\/\S+)$/.test(f.imageModel.trim())) e.imageModel = 'chatgpt ya da openai/<model adı> yazın.'
   return e
 }
 
@@ -332,6 +338,22 @@ export function SettingsApp() {
                         </div>
                       </div>
                     ))}
+                    <div className="flex flex-col gap-2 p-3 sm:flex-row sm:items-start sm:gap-4">
+                      <div className="min-w-0 sm:w-40">
+                        <label htmlFor="image-model" className="text-sm font-medium">Görsel</label>
+                        <p className="text-xs text-muted-foreground">Fotoğraf ve görsel üretimi</p>
+                      </div>
+                      <div className="grid min-w-0 flex-1 gap-1.5">
+                        <Input
+                          id="image-model" value={form.imageModel} onChange={(e) => patch({ imageModel: e.target.value })}
+                          placeholder="chatgpt" spellCheck={false} autoComplete="off" className="font-mono text-[13px]"
+                          aria-invalid={!!errors.imageModel} {...(errors.imageModel ? { 'aria-describedby': 'image-model-error' } : {})}
+                        />
+                        {errors.imageModel
+                          ? <p id="image-model-error" className="text-xs text-destructive">{errors.imageModel}</p>
+                          : <p className="text-xs text-muted-foreground"><code className="font-mono">chatgpt</code>: ChatGPT hesabınla, abonelik içinde. <code className="font-mono">openai/gpt-image-2</code> gibi bir ad: OpenAI API anahtarıyla, ayrı ücretlendirilir. Arka planlı fotoğraf .jpg, saydam arka planlı görsel .png olarak kaydedilir.</p>}
+                      </div>
+                    </div>
                   </div>
                   <p className="text-xs text-muted-foreground">
                     {models.length > 0
@@ -368,6 +390,10 @@ export function SettingsApp() {
                     <AlertTriangle className="mt-px size-3.5 shrink-0" aria-hidden />
                     Bütçe tavanı, ağ geçidi istek maliyetini bildirdiğinde çalışır. Bildirmeyen geçitte işi adım sınırı durdurur.
                   </p>
+                </Section>
+
+                <Section id="hafiza" title="Hafıza" description="Studio'nun sohbetler arasında hatırladıkları. Her yeni konuşmada önemliler başta olmak üzere modele verilir. Yanlış ya da istemediğin bilgiyi buradan sil.">
+                  <MemoryPanel />
                 </Section>
 
                 <Section id="gorunum" title="Görünüm" description="Bu tarayıcıya kaydedilir; anında uygulanır.">

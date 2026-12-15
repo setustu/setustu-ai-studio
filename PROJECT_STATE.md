@@ -4,6 +4,126 @@
 
 - Faz 3 (MVP), Claude Code, dal `feat/faz3`. Kalıcılık, konuşma ve UX brief commit edildi (bu dosyayı içeren commit); arayüz ve uçtan uca deneme sürüyor.
 
+## Sohbetler arası hafıza haritası ve geçmiş konuşma araması (2026-12-16) · commit edildi (feat/faz3, push yok)
+- Yapılanlar:
+  - Hafıza haritası (`apps/server/src/memory.ts`, şema `packages/shared` içinde `MemoryFact`). Her olgunun kategorisi (kimlik, iş, marka, proje, tercih, ilgi, kişiler, diğer), önemi (1–3) ve ilgili varlıkları (kişi, marka, takım) var. Model yanıtın sonuna `<hafiza>- [kategori/önem] olgu {ilgili: A, B}</hafiza>` ya da `<unut>…</unut>` ekliyor. Sunucu bu etiketleri ayıklıyor, kaydediyor ve kullanıcıya etiketsiz metni gösteriyor. Aynı olgu tekrar gelirse yeni kayıt açılmıyor, önemi ve ilişkileri güncelleniyor. Dosya: `.data/memory.json` (`MEMORY_FILE` ile değiştirilebilir).
+  - Harita her çalıştırmada sistem metnine kategori sırasıyla ve önemli olgular başta olacak şekilde giriyor. Sürdürülen işlerde `<!-- hafiza -->` işaretli bölüm güncelleniyor, durum özeti korunuyor.
+  - Geçmiş konuşma araması (`apps/server/src/recall.ts`) Node'un içindeki SQLite FTS5 ile yapılıyor: trigram ayrıştırıcı ve BM25 sıralama. Ek paket ya da sunucu gerekmiyor. Her kullanıcı mesajında, o anki iş dışındaki konuşmalar aranıyor ve ilgili parçalar kullanıcı mesajından hemen önce sistem notu olarak ekleniyor (`RunOptions.recall`, `packages/agent/src/loop.ts`). Her çalıştırmanın sonunda dizin güncelleniyor. Açılışta dizinde olmayan eski işler ekleniyor. Dosya: `.data/search.db` (`SEARCH_DB`).
+  - API: `GET /api/memory`, `DELETE /api/memory/:id`, `DELETE /api/memory`. Akış olayı `memory {added, removed}`. Akışta "Hafızaya eklendi: …" satırı Ayarlar'a bağlanıyor.
+  - Ayarlar'a "Hafıza" bölümü eklendi (`memory-panel.tsx`): olgular kategoriye göre gruplu; önem, ilişkiler ve tarih görünüyor; birden çok olguya bağlı konular ayrıca listeleniyor. Her olgu tek tek ya da onayla toptan silinebiliyor.
+- Doğrulamalar:
+  - Tüm paketlerde tip denetimi temiz. Testler: desktop 11, shared 4, gateway 18, web 14, skills 3, agent 28, server 38.
+  - Canlı deneme, normal eşiklerle ve üç ayrı yeni sohbetle yapıldı. Sohbet 1'den 6 olgu kaydedildi. Sohbet 2 adı ve fırını hafızadan bildi. Takım konusunda eski bir konuşmadaki çelişkiyi (Beşiktaş) fark edip kullanıcıya sordu. Sohbet 3 atölye ücretini (450 TL) ve kontenjanı (12) önceki konuşmadan aramayla buldu.
+  - Arayüzdeki Hafıza bölümü tarayıcıda açılıp görülmedi.
+- Açık riskler:
+  - Model bazen yalnızca o konuşmaya ait ayrıntıları da kalıcı olgu olarak kaydediyor (örn. kampanya ölçüleri). Bunlar Ayarlar'dan silinebiliyor.
+  - Hafıza projeye değil kullanıcıya bağlı (genel kapsam).
+  - Arama kelime tabanlı; anlamca yakın ama farklı kelimelerle sorulan soruyu bulamayabilir.
+- Sıradaki adım:
+  - Hafıza bölümünü arayüzde gözden geçir.
+  - Anlamsal arama (yerel embedding, örn. Ollama) için model indirmeye karar ver.
+
+## Bağlam sıkıştırma ve adım adım geçmiş kaydı (2026-12-16) · commit edildi (feat/faz3, push yok)
+
+- `packages/agent/src/compact.ts`: her adımdan önce tahmini bağlam (`estimateTokens`, ya da modelin bildirdiği token)
+  `maxTokens`'ı aşarsa: (1) son `keepToolOutputs` dışındaki uzun araç çıktıları kırpılır; (2) yetmezse eski kısım
+  yapılandırılmış durum özetine çevrilir (Hedef, tercihler/kararlar, dosyalar, yapılanlar, açık konular/sıradaki adım,
+  aynen korunacak ayrıntılar). Özet sistem mesajında `SUMMARY_MARK` sonrası durur; sonraki sıkıştırmada önceki özetle
+  birleştirilir. Kesme noktası araç sonucuyla başlamaz (çağrı/sonuç ayrılmaz). Özetleme hata verirse kırpılmış hâlle sürer.
+- `runAgent`: `compact`, `onHistory` (her adımda geçmiş). Sunucu `COMPACT = {48k, keep 12k, 6 çıktı, 2000 karakter}`;
+  geçmiş her adımda `.data/state/<id>/history.json`'a sıralı yazılıyor (önceki açık risk kapandı).
+- Yeni olay `compacted` → akışta ayraç ("Önceki kısım özetlendi; kaldığı yer korunuyor").
+- Doğrulama: agent 28 test (6 yeni), tüm paketler typecheck temiz, verify-ui temiz.
+- Açık: özet kalitesi gerçek modelle canlı denenmedi; eşikler sabit (ayarlara taşınabilir). Sonraki adım: not hafızası.
+
+## Dosya tabanlı iş kalıcılığı (2026-12-16) · commit edildi (feat/faz3, push yok)
+
+- DATABASE_URL yokken `filePersistence` (`apps/server/src/file-persistence.ts`): `.data/state/<id>/job.json`, `events.jsonl`,
+  `history.json`, `approvals.jsonl`. Yarım işler açılışta `failed` + açıklayıcı hata olayı; mesajla sürdürülebilir.
+  `STATE_DIR` ile yer değiştirilebilir. Zaman damgası: Bugün/Dün/tarih (`time-stamp.ts`, test).
+- Doğrulama: verify-ui temiz; canlı: chat işi oluşturuldu, sunucu yeniden başlatıldı, iş ve olaylar geri geldi.
+- Açık: yarıda kalan çalıştırmanın model geçmişi kaydedilmez (history yalnız çalıştırma sonunda yazılıyor).
+- Sıradaki büyük konu (kullanıcı sordu): uygulama hafızası (konuşmalar arası kalıcı bilgi). Tasarım kararı bekliyor.
+
+## Sohbet/İş geçişi, mesaj işlemleri, Bilge canlı, kum havuzu imajı (2026-12-16) · commit edildi (feat/faz3, push yok)
+
+- Açık konuşmada Sohbet ↔ İş seçici tıklanabilir (iş çalışmıyorken). `SendMessageRequest.mode`; sunucu `store.setMode`,
+  sistem metnini yeni moda göre yeniler, geçmişi korur; persistence `mode` güncelliyor. Test: app.test (17→ toplam 31).
+- Mesajlar: `user_message`/`message` olaylarında `at` (JobStore.emit ekler). Akışta saat, Kopyala, kullanıcı mesajında
+  Düzenle (metni yazı kutusuna koyar, yeniden gönderilir; geçmişi yeniden yazmaz). Tarayıcıda görüldü.
+- Silinmiş işe açılan ekran 404'te yeni işe döner ve nedenini söyler.
+- Bilge: Ollama'da `bilge-translate:latest`; canlı tr→en (131 sn ilk yükleme) ve en→tr (6 sn) doğru. Kaynak GGUF silindi,
+  lisans/README/SHA256SUMS `/Volumes/Dev/AI-Models/gguf/bilge/` altında duruyor.
+- Kullanıcı onayıyla `docker pull python:3.12-alpine` yapıldı; shot_calc.py kum havuzunda çalışıyor. İmaj yoksa
+  sandbox artık anlaşılır mesaj veriyor.
+- Doğrulama: verify-ui temiz (web 13, server 31, gateway 18, agent 22).
+- Açık: `generate_image` Studio'dan uçtan uca henüz tamamlanmadı (kullanıcının simit işi, sunucu dosya değişikliğiyle
+  yeniden başlayınca silindi). DATABASE_URL yokken işler bellekte; geliştirmede her sunucu dosyası değişikliği açık işleri
+  siler. Gateway 429 hata metni ham JSON olarak görünüyor.
+
+## Görsel üretimi: ChatGPT hesabıyla, İş modunda (2026-12-16) · commit edildi (feat/faz3, push yok)
+
+- Kullanıcı kararı: varsayılan ChatGPT görsel modeli. Codex CLI 0.144.1 `image_generation` özelliğiyle ChatGPT hesabından
+  görsel üretiyor (canlı denendi: Türk kahvesi fotoğrafı, 1536×1024). Kullanıcının `~/.codex/config.toml` modeli
+  (`gpt-6.3-astra`) ChatGPT hesabında desteklenmiyor; Gateway bu yüzden `--ignore-user-config` kullanıyor.
+- Gateway: `POST /v1/images/generations` (`validateImage`, `codexImage`, `openaiImage`, `toJpeg` → `sips`, `pngHasAlpha`).
+  Ajan: `generate_image` aracı (`imageTool`); `.jpg/.jpeg` → arka planlı JPEG, `.png` → saydam PNG; dosya sürümlenip çıktı
+  panelinde açılıyor. `writeVersioned` ikili veri kabul ediyor. "Bana sor"da onay istiyor.
+- Sunucu: `settingsImages`, ayarlarda `imageModel` (varsayılan `chatgpt`, ya da `openai/<ad>`); Ayarlar > Model katmanları >
+  Görsel alanı. Sohbet istemi: fotoğraf İş modunda üretilir.
+- Doğrulama: verify-ui temiz (gateway 18, agent 22). Gateway Electron'da yeniden başlatıldı. Studio'dan uçtan uca
+  `generate_image` denemesi henüz yapılmadı. Saydam PNG'nin ChatGPT'den gerçekten alfa kanalıyla gelip gelmediği denenmedi.
+- Açık: ajan kum havuzu `python:3.12-alpine` imajını bulamıyor (`--pull never`); skill betikleri (ör. shot_calc.py)
+  çalışmıyor. `docker pull python:3.12-alpine` kullanıcı onayı bekliyor. DATABASE_URL yokken işler bellekte; sunucu
+  `--watch` ile yeniden başlayınca açık işler kayboluyor (kullanıcı 404 gördü).
+
+## Sohbette SVG çizimi (2026-12-16) · commit edildi (feat/faz3, push yok)
+
+- Sohbet yanıtındaki ```svg (ya da etiketsiz, tam <svg>) kod bloğu artık çizim olarak gösteriliyor: `svgSource`
+  (`markdown-parse.ts`, testli) + `components/studio/svg-block.tsx` (çizim/kod geçişi, kopyala, indir). Güvenlik: yalnız
+  `<img src="data:image/svg+xml">`; betik çalışmaz, dış kaynak yüklenmez. Sohbet istemine (`packages/agent/src/prompt.ts`)
+  SVG'nin çizileceği bilgisi eklendi.
+- İş modunda .svg/.png/.jpg dosyaları çıktı panelinde zaten resim olarak gösteriliyordu (sandbox CSP ile); değişmedi.
+- Doğrulama: verify-ui temiz (web 12 test). Electron'da gerçek bir SVG yanıtıyla görsel kontrol yapılmadı.
+- Bekleyen karar: fotoğraf üretimi için hangi model (OpenAI gpt-image API, yerel Flux/SDXL, Higgsfield/Kling).
+  Kullanıcı şartı: arka planlı fotoğraf .jpg/.jpeg, saydam arka planlı .png.
+
+## Gateway'e araç çağrısı desteği (2026-12-15) · commit edildi (feat/faz3, push yok)
+
+- Sorun: Studio işleri `Ağ geçidi 400: Desteklenmeyen alan: tools` ile düşüyordu; Gateway yalnız metin kabul ediyordu,
+  ajan ise araç tanımı gönderiyor. Ayarlar'daki bağlantı testi de `max_tokens` yüzünden araç desteğini "yok" gösteriyordu.
+- Çözüm (`packages/gateway/src/gateway.ts`): `tools`, `tool_choice`, `max_tokens`, `tool` mesajları ve
+  `assistant.tool_calls` kabul ediliyor. Yerel/OpenAI'a olduğu gibi gidiyor; Claude/ChatGPT CLI için araçlar isteme
+  yazılıyor, JSON yanıt `tool_calls`'a çevriliyor (`toolProtocol`, `parseToolReply`). Gövde sınırı 2.000.000 karakter.
+- Doğrulama: gateway testleri 15/15 (3 yeni). Electron'da Gateway yeniden başlatıldı, Ayarlar > "Bağlantıyı dene":
+  "claude-sonnet araç çağrısını kabul ediyor". Ajan işinin uçtan uca denemesi yapılmadı.
+- Ek düzeltme: Claude bazen JSON yerine kendi `<invoke name=…>` XML biçimini yazıyordu; Studio'da çiğ metin olarak
+  görünüyordu. `parseToolReply` artık bunu da araç çağrısına çeviriyor (testli). Bu düzeltme için Gateway'in
+  yeniden başlatılması gerekiyor.
+- Risk: CLI modelleri araçları istemle çağırdığı için yerel araç desteğine göre daha az güvenilir; büyük işlerde
+  her turda tüm konuşma yeniden gönderiliyor (180 sn sınırı).
+
+## Bilge çeviri ve geri bildirim; kenar çubuğu düzeltmeleri (2026-12-15) · commit edildi (feat/faz3, push yok)
+
+- Karar: `docs/adr/0004-bilge-ceviri.md`. TÜBİTAK BİLGEM Bilge-gemma3-27b-translate, topluluk GGUF
+  (OrkhonAI Q4_K_M, 16.6 GB, SHA256 doğrulamalı) → Ollama `bilge-translate` → Gateway `ollama/bilge-translate:latest`.
+  Dosyalar Dev diskinde: GGUF `/Volumes/Dev/AI-Models/gguf/bilge`, Ollama `OLLAMA_MODELS=/Volumes/Dev/ollama/models`
+  (kullanıcının mevcut ayarı, değiştirilmedi). Ekleme betiği `scripts/bilge-ollama.sh <gguf>`.
+- Sunucu: `src/bilge.ts` (parçalama, model kartındaki istem, Gateway çağrısı, JSONL değerlendirme kaydı,
+  maskeli Markdown rapor) + `bilge.test.ts` (6) + app testi; uçlar `/api/bilge`, `/api/bilge/translate`,
+  `/api/bilge/feedback`, `/api/bilge/feedback/export`. Kayıt `.data/bilge-feedback.jsonl` (`BILGE_FEEDBACK_FILE`,
+  model `BILGE_MODEL`). Şemalar ve istemci `@setustu/shared`.
+- Web: `/bilge` sayfası (`components/studio/bilge-app.tsx`), menüde "Bilge çeviri". "Bilge ile geliştirilmiştir"
+  ibaresi sayfada.
+- Kenar çubuğu: "S" yerine uygulama ikonu (`public/brand/icon-128.png`, favicon `app/icon.png`). ⌘⇧O kısayolu
+  "Yeni iş" düğmesinin içinde ve artık her sayfada çalışıyor (önce yalnız ana sayfa). Next.js geliştirme
+  göstergesi sağ alta alındı.
+- Doğrulama: verify-ui temiz (server 30 test dahil). Bilge sayfası Electron'da açıldı, "model yüklü değil"
+  durumunu doğru gösterdi. Canlı çeviri: model indirmesi bitince yapılacak.
+- Bilge-9B-base arşivi (`/Volumes/Dev/ollama/models/Bilge-9B-base.gz`, 14.5 GB, taban model) kullanıcı isteğiyle
+  silindi; gerekirse Hugging Face'ten (BILGEM-AI/Bilge-9B-base) yeniden indirilir.
+- Açık: Ollama `OLLAMA_HOST=0.0.0.0` ile tüm ağ arayüzlerinde dinliyor (kullanıcı ayarı).
+
 ## Setüstü AI Gateway Studio'nun içinde (2026-12-15) · commit edildi (bu dosyayı içeren commit)
 
 - Karar: `docs/adr/0003-gateway-studio-icinde.md`. Ayrı SwiftUI uygulaması yerine `packages/gateway`

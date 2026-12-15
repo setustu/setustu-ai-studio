@@ -17,6 +17,8 @@ export const TIERS: { value: Tier; label: string; hint: string }[] = [
 ]
 
 interface Props {
+  /** Dışarıdan kutuya konacak metin (mesaj düzenleme); n her istekte değişir. */
+  draft?: { text: string; n: number }
   mode: 'new' | 'steer' | 'continue'
   skills: SkillSummary[]
   busy: boolean
@@ -46,8 +48,19 @@ const PLACEHOLDER: Record<JobMode, Record<Props['mode'], string>> = {
   },
 }
 
-export function Composer({ mode, kind, initialSkill, skills, busy, canStop, onSubmit, onStop, permission, onPermission }: Props) {
+export function Composer({ mode, kind, initialSkill, skills, busy, canStop, onSubmit, onStop, permission, onPermission, draft }: Props) {
   const [text, setText] = useState('')
+  // "Düzenle": mesaj metni kutuya gelir, imleç sona konur.
+  useEffect(() => {
+    if (!draft) return
+    setText(draft.text)
+    requestAnimationFrame(() => {
+      const el = area.current
+      if (!el) return
+      el.focus()
+      el.setSelectionRange(draft.text.length, draft.text.length)
+    })
+  }, [draft])
   const [tier, setTier] = useState<Tier>('d')
   const [skill, setSkill] = useState<string>('auto')
   useEffect(() => { if (initialSkill) setSkill(initialSkill) }, [initialSkill])

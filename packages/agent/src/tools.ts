@@ -45,6 +45,42 @@ export function fileTools(jobDir: string, onWrite?: (f: { path: string; version:
   ]
 }
 
+export interface ImageJob { prompt: string; background: 'opaque' | 'transparent'; format: 'jpeg' | 'png'; size: string }
+export type ImageGenerator = (job: ImageJob, signal?: AbortSignal) => Promise<{ bytes: Uint8Array; warning?: string }>
+
+/**
+ * Görsel üretir ve iş klasörüne yazar. Dosya uzantısı kuralı belirler:
+ * .jpg/.jpeg arka planlı fotoğraf, .png saydam arka planlı görsel.
+ */
+export function imageTool(generate: ImageGenerator, jobDir: string, onWrite?: (f: { path: string; version: number; bytes: number }) => void): Tool {
+  return {
+    name: 'generate_image',
+    description: 'Fotoğraf veya görsel üretir (ChatGPT görsel modeli) ve iş klasörüne kaydeder. Arka planlı fotoğraf için path .jpg, '
+      + 'saydam arka planlı görsel (logo, ürün kesimi, ikon) için .png ver. prompt ayrıntılı olsun: konu, kompozisyon, ışık, '
+      + 'lens ve stil. Her çağrı tek görsel üretir ve uzun sürebilir.',
+    parameters: {
+      type: 'object',
+      properties: {
+        prompt: { type: 'string' },
+        path: { type: 'string', description: 'ör. gorseller/kahve.jpg ya da logo.png' },
+        size: { type: 'string', enum: ['auto', '1024x1024', '1536x1024', '1024x1536'] },
+      },
+      required: ['prompt', 'path'],
+    },
+    run: async (i) => {
+      const path = str(i.path, 'path')
+      const ext = path.toLowerCase().match(/\.(jpe?g|png)$/)?.[1]
+      if (!ext) throw new Error('path .jpg, .jpeg ya da .png ile bitmeli')
+      const transparent = ext === 'png'
+      const size = typeof i.size === 'string' && ['auto', '1024x1024', '1536x1024', '1024x1536'].includes(i.size) ? i.size : 'auto'
+      const out = await generate({ prompt: str(i.prompt, 'prompt'), background: transparent ? 'transparent' : 'opaque', format: transparent ? 'png' : 'jpeg', size })
+      const w = await writeVersioned(jobDir, path, out.bytes)
+      onWrite?.(w)
+      return `Görsel kaydedildi: ${w.path} (sürüm ${w.version}, ${w.bytes} bayt)${out.warning ? `. Uyarı: ${out.warning}` : ''}`
+    },
+  }
+}
+
 const PLAN_STATUS = new Set(['pending', 'in_progress', 'completed'])
 
 /** Ajanın adım listesi; istemcide plan şeridi olarak görünür. */

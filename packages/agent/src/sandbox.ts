@@ -49,7 +49,11 @@ function spawnRun(o: DockerSandboxOptions, args: string[], jobDir: string): Prom
     child.on('error', (e) => { clearTimeout(timer); reject(e) })
     child.on('close', (code, signal) => {
       clearTimeout(timer)
-      resolve({ exitCode: code ?? (signal ? 137 : 1), stdout, stderr: signal ? `${stderr}\n(süre doldu, durduruldu)` : stderr })
+      const missing = /No such image/i.test(stderr)
+        ? `\nKum havuzu imajı (${o.image}) bu makinede yok; betik çalıştırılamadı. Kullanıcı bir kez \`docker pull ${o.image}\` çalıştırmalı. `
+          + 'Bu arada hesabı betiksiz, kendi bilginle yap ve bunu yanıtında belirt.'
+        : ''
+      resolve({ exitCode: code ?? (signal ? 137 : 1), stdout, stderr: signal ? `${stderr}\n(süre doldu, durduruldu)` : stderr + missing })
     })
   })
 }
