@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { JobEvent } from '@setustu/shared'
-import { EMPTY, lastScript, pendingApproval, reduce, totalCost } from './job-view.ts'
+import { describeTool, EMPTY, lastScript, pendingApproval, reduce, totalCost } from './job-view.ts'
 
 const run = (events: JobEvent[]) => events.reduce(reduce, EMPTY)
 const approval = { id: 'a1', jobId: 'j', action: 'Yükle', reason: 'gerekçe' }
@@ -62,4 +62,16 @@ test('son betik sonucu denetim rozeti için çözülür', () => {
     { type: 'message', role: 'tool', content: 'çıkış kodu: 1\n--- stdout ---\n2 uyarı\nayrıntı\n--- stderr ---\n' },
   ])
   assert.deepEqual(lastScript(v), { script: 'check.py', ok: false, summary: '2 uyarı' })
+})
+
+test('tarayıcı ve terminal olayları ayrı listelerde toplanır', () => {
+  let v = EMPTY
+  v = reduce(v, { type: 'browse', url: 'https://a.test', finalUrl: 'https://a.test/', status: 200, title: 'A', text: 'metin', links: [] })
+  v = reduce(v, { type: 'terminal', command: 'ls', exitCode: 0, stdout: 'x', stderr: '', ms: 12 })
+  v = reduce(v, { type: 'tool_call', tool: 'open_url', input: { url: 'https://b.test/yol' } })
+  assert.equal(v.visits[0]?.title, 'A')
+  assert.equal(v.commands[0]?.command, 'ls')
+  const tool = v.feed.find((f) => f.k === 'tool')
+  assert.ok(tool && tool.k === 'tool')
+  assert.equal(describeTool(tool).title, 'b.test sayfası açıldı')
 })

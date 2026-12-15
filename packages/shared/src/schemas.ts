@@ -12,10 +12,45 @@ export const SkillSummary = z.object({
 })
 export type SkillSummary = z.infer<typeof SkillSummary>
 
+/** Skill ayrıntısı: SKILL.md gövdesi (frontmatter hariç). */
+export const SkillDetail = SkillSummary.extend({ body: z.string() })
+export type SkillDetail = z.infer<typeof SkillDetail>
+
+/** Proje: işleri gruplar; talimatı projedeki her işin sistem metnine eklenir. */
+export const Project = z.object({
+  id: z.string(),
+  name: z.string(),
+  description: z.string(),
+  instructions: z.string(),
+  createdAt: z.string(),
+})
+export type Project = z.infer<typeof Project>
+
+export const CreateProject = z.object({
+  name: z.string().trim().min(1).max(80),
+  description: z.string().max(500).default(''),
+  instructions: z.string().max(8000).default(''),
+})
+export type CreateProject = z.infer<typeof CreateProject>
+
+// Varsayılansız: gönderilmeyen alan değişmez (partial() varsayılanları doldururdu).
+export const UpdateProject = z.object({
+  name: z.string().trim().min(1).max(80).optional(),
+  description: z.string().max(500).optional(),
+  instructions: z.string().max(8000).optional(),
+})
+export type UpdateProject = z.infer<typeof UpdateProject>
+
+/** Sohbet: araçsız konuşma. İş: plan, dosya, tarayıcı, terminal ve onaylarla çalışan ajan. */
+export const JobMode = z.enum(['chat', 'work'])
+export type JobMode = z.infer<typeof JobMode>
+
 export const CreateJobRequest = z.object({
   task: z.string().min(1).max(20_000),
   tier: Tier.default('d'),
   skill: z.string().optional(),
+  mode: JobMode.default('work'),
+  projectId: z.string().optional(),
 })
 export type CreateJobRequest = z.infer<typeof CreateJobRequest>
 
@@ -33,6 +68,9 @@ export const Job = z.object({
   id: z.string(),
   task: z.string(),
   tier: Tier,
+  /** Eski kayıtlarda alan yok: iş modu sayılır. */
+  mode: JobMode.default('work'),
+  projectId: z.string().nullable().default(null),
   status: JobStatus,
   createdAt: z.string(),
   usage: Usage,
@@ -88,6 +126,47 @@ export const JobEvent = z.discriminatedUnion('type', [
   z.object({ type: z.literal('approval'), request: ApprovalRequest }),
   z.object({ type: z.literal('usage'), usage: Usage }),
   z.object({ type: z.literal('error'), message: z.string() }),
+  z.object({
+    type: z.literal('browse'), url: z.string(), finalUrl: z.string(), status: z.number().int(), title: z.string(), text: z.string(),
+    links: z.array(z.object({ text: z.string(), href: z.string() })),
+  }),
+  z.object({ type: z.literal('terminal'), command: z.string(), exitCode: z.number().int(), stdout: z.string(), stderr: z.string(), ms: z.number().nonnegative() }),
 ])
 export type JobEvent = z.infer<typeof JobEvent>
 
+
+/** Katman → ağ geçidindeki model adı. Boş metin: `tier-<k>` takma adı gider. */
+export const TierModels = z.object({ e: z.string().max(200), d: z.string().max(200), g: z.string().max(200) })
+export type TierModels = z.infer<typeof TierModels>
+
+const HttpUrl = z.string().url().max(500).refine((u) => /^https?:\/\//.test(u), 'http veya https adresi olmalı')
+
+/** Sunucu ayarlarının istemciye giden hali. Anahtarın kendisi asla dönmez. */
+export const Settings = z.object({
+  gatewayUrl: HttpUrl,
+  hasKey: z.boolean(),
+  models: TierModels,
+  budgetUsd: z.number().positive().max(1000),
+  maxSteps: z.number().int().min(1).max(200),
+})
+export type Settings = z.infer<typeof Settings>
+
+/** Ayar güncellemesi. gatewayKey yalnız yazılır; boş metin anahtarı siler. */
+export const SettingsUpdate = z.object({
+  gatewayUrl: HttpUrl.optional(),
+  gatewayKey: z.string().max(500).optional(),
+  models: TierModels.partial().optional(),
+  budgetUsd: z.number().positive().max(1000).optional(),
+  maxSteps: z.number().int().min(1).max(200).optional(),
+})
+export type SettingsUpdate = z.infer<typeof SettingsUpdate>
+
+/** Bağlantı denemesi sonucu. tools: ağ geçidinin araç çağrısını kabul edip etmediği. */
+export const ConnectionTest = z.object({
+  ok: z.boolean(),
+  status: z.number().int().nullable(),
+  models: z.array(z.string()),
+  tools: z.enum(['supported', 'unsupported', 'unknown']),
+  message: z.string(),
+})
+export type ConnectionTest = z.infer<typeof ConnectionTest>

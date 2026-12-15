@@ -2,18 +2,26 @@
 import { fileURLToPath } from 'node:url'
 import { serve } from '@hono/node-server'
 import { loadRegistry } from '@setustu/skills'
-import { dockerSandbox, gatewayClient } from '@setustu/agent'
+import { dockerSandbox } from '@setustu/agent'
 import postgres from 'postgres'
 import { createApp } from './app.ts'
 import { migrate, pgPersistence, type Persistence } from './persistence.ts'
+import { SettingsStore, settingsModel } from './settings.ts'
+import { ProjectStore } from './projects.ts'
 
 const here = (p: string) => fileURLToPath(new URL(p, import.meta.url))
 const env = process.env
 
-const gatewayKey = env.GATEWAY_KEY
-if (!gatewayKey) {
-  console.error('GATEWAY_KEY tanımlı değil (LiteLLM sanal anahtarı). Sunucu iş çalıştıramaz.')
-  process.exit(2)
+// Ayarlar .env ile başlar; arayüzden değiştirilenler ayar dosyasına (git dışı, yalnız sahibi okur) yazılır.
+const settings = await SettingsStore.load({
+  gatewayUrl: env.GATEWAY_URL ?? 'http://127.0.0.1:8317/v1',
+  gatewayKey: env.GATEWAY_KEY ?? '',
+  models: { e: env.MODEL_TIER_E ?? '', d: env.MODEL_TIER_D ?? '', g: env.MODEL_TIER_G ?? '' },
+  budgetUsd: Number(env.JOB_BUDGET_USD ?? 1),
+  maxSteps: Number(env.JOB_MAX_STEPS ?? 30),
+}, env.SETTINGS_FILE ?? here('../../../.data/settings.json'))
+if (!settings.get().gatewayKey) {
+  console.warn('Ağ geçidi anahtarı yok: işler çalışmaz. Arayüzde Ayarlar > Model bağlantısı ya da apps/server/.env içindeki GATEWAY_KEY.')
 }
 
 const registry = await loadRegistry(env.SKILLS_ROOT ?? here('../../../../'))
@@ -30,14 +38,17 @@ if (env.DATABASE_URL) {
   console.warn('DATABASE_URL yok: işler bellekte tutuluyor, yeniden başlatmada kaybolur.')
 }
 
+const projects = await ProjectStore.load(env.PROJECTS_FILE ?? here('../../../.data/projects.json'))
+
 const { app } = createApp({
+  projects,
   ...(persistence ? { persistence } : {}),
   registry,
-  model: gatewayClient({ baseUrl: env.GATEWAY_URL ?? 'http://127.0.0.1:4400/v1', apiKey: gatewayKey }),
+  model: settingsModel(settings),
+  settings,
   sandbox: dockerSandbox({ image: env.SANDBOX_IMAGE ?? 'python:3.12-alpine', timeoutMs: 60_000 }),
   jobsDir: env.JOBS_DIR ?? here('../../../.data/jobs'),
   allowedOrigins: (env.ALLOWED_ORIGINS ?? 'http://localhost:3000').split(','),
-  budgetUsd: Number(env.JOB_BUDGET_USD ?? 1),
 })
 
 const port = Number(env.PORT ?? 8787)

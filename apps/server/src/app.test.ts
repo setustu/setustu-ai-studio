@@ -167,3 +167,59 @@ test('iş listesi en yeniden eskiye döner', async () => {
   assert.deepEqual(list.map((j) => j.id), [b.id, a.id])
   assert.equal(((await (await app.request('/api/jobs?limit=1')).json()) as unknown[]).length, 1)
 })
+
+test('sohbet modu araçsız çalışır, skill talimatı sistem metnine girer', async () => {
+  const seen: { tools: number; system: string }[] = []
+  const m: ModelClient = {
+    async chat({ messages, tools }) {
+      seen.push({ tools: tools.length, system: messages[0]?.role === 'system' ? String(messages[0].content) : '' })
+      return { content: 'Merhaba!', toolCalls: [], promptTokens: 1, completionTokens: 1, costUsd: null }
+    },
+  }
+  const { app } = await setup(m)
+  const res = await app.request('/api/jobs', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ task: 'selam', mode: 'chat', skill: 'demo' }) })
+  assert.equal(res.status, 201)
+  const job = (await res.json()) as { id: string; mode: string }
+  assert.equal(job.mode, 'chat')
+  await until(async () => ((await (await app.request(`/api/jobs/${job.id}`)).json()) as { status: string }).status === 'done')
+  assert.equal(seen[0]?.tools, 0)
+  assert.match(seen[0]?.system ?? '', /sohbet asistanısın/)
+  assert.match(seen[0]?.system ?? '', /# demo/)
+
+  await app.request(`/api/jobs/${job.id}/messages`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ content: 'devam' }) })
+  await until(async () => seen.length === 2 && ((await (await app.request(`/api/jobs/${job.id}`)).json()) as { status: string }).status === 'done')
+  assert.equal(seen[1]?.tools, 0)
+})
+
+test('proje talimatı sistem metnine girer, işler projeye göre süzülür; skill ayrıntısı döner', async () => {
+  const systems: string[] = []
+  const m: ModelClient = {
+    async chat({ messages }) {
+      systems.push(String(messages[0]?.content ?? ''))
+      return { content: 'tamam', toolCalls: [], promptTokens: 1, completionTokens: 1, costUsd: null }
+    },
+  }
+  const { app } = await setup(m)
+  const json = (body: unknown) => ({ method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+  const p = (await (await app.request('/api/projects', json({ name: 'Kafe', instructions: 'Hep resmi yaz.' }))).json()) as { id: string }
+  assert.equal((await app.request('/api/jobs', json({ task: 'x', projectId: 'yok' }))).status, 400)
+  const inP = (await (await app.request('/api/jobs', json({ task: 'a', mode: 'chat', projectId: p.id }))).json()) as { id: string; projectId: string }
+  await app.request('/api/jobs', json({ task: 'b', mode: 'chat' }))
+  assert.equal(inP.projectId, p.id)
+  await until(async () => systems.length === 2)
+  assert.ok(systems.some((s) => s.includes('"Kafe" projesine ait') && s.includes('Hep resmi yaz.')))
+  const list = (await (await app.request(`/api/jobs?project=${p.id}`)).json()) as { id: string }[]
+  assert.deepEqual(list.map((j) => j.id), [inP.id])
+
+  const patched = (await (await app.request(`/api/projects/${p.id}`, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: 'Kafe 2' }) })).json()) as { name: string; instructions: string }
+  assert.equal(patched.name, 'Kafe 2')
+  assert.equal(patched.instructions, 'Hep resmi yaz.')
+  assert.equal((await app.request(`/api/projects/${p.id}`, { method: 'DELETE' })).status, 200)
+  assert.equal(((await (await app.request('/api/projects')).json()) as unknown[]).length, 0)
+
+  const sk = (await (await app.request('/api/skills/demo')).json()) as { name: string; body: string }
+  assert.equal(sk.name, 'demo')
+  assert.ok(sk.body.length > 0)
+  assert.ok(!sk.body.startsWith('---'))
+  assert.equal((await app.request('/api/skills/yok')).status, 404)
+})

@@ -19,10 +19,17 @@ export interface JobView {
   /** Dosya olayı sayacı: çıktı listesini yenilemek için. */
   fileTick: number
   lastFile: { path: string; version: number } | null
+  /** Ajanın açtığı sayfalar, açılış sırasıyla. */
+  visits: BrowseVisit[]
+  /** Ajanın terminalde çalıştırdığı komutlar. */
+  commands: TerminalCommand[]
   nextId: number
 }
 
-export const EMPTY: JobView = { status: null, feed: [], plan: [], runs: [], fileTick: 0, lastFile: null, nextId: 0 }
+export type BrowseVisit = Omit<Extract<JobEvent, { type: 'browse' }>, 'type'> & { id: number }
+export type TerminalCommand = Omit<Extract<JobEvent, { type: 'terminal' }>, 'type'> & { id: number }
+
+export const EMPTY: JobView = { status: null, feed: [], plan: [], runs: [], fileTick: 0, lastFile: null, visits: [], commands: [], nextId: 0 }
 
 const TERMINAL: JobStatus[] = ['done', 'failed', 'cancelled']
 /** Akışta ayrıca gösterilen araçlar: plan kartı, dosya satırı ve onay kartı bunları zaten anlatır. */
@@ -54,6 +61,14 @@ export function reduce(v: JobView, e: JobEvent): JobView {
     }
     case 'error':
       return add({ k: 'error', id, message: e.message })
+    case 'browse': {
+      const { type: _t, ...rest } = e
+      return { ...v, visits: [...v.visits, { ...rest, id }], nextId: id + 1 }
+    }
+    case 'terminal': {
+      const { type: _t, ...rest } = e
+      return { ...v, commands: [...v.commands, { ...rest, id }], nextId: id + 1 }
+    }
     case 'status': {
       // Onaydan dönüş (needs_approval → running) aynı çalıştırmadır; diğer her running yeni çalıştırma.
       const startsRun = e.status === 'running' && (v.status === null || v.status === 'queued' || TERMINAL.includes(v.status))
@@ -112,6 +127,17 @@ export function describeTool(it: Extract<FeedItem, { k: 'tool' }>): { title: str
       return { title: failed ? `${s('name')} skill'i yüklenemedi` : `${s('name')} skill'i yüklendi`, tone: failed ? 'error' : null }
     case 'read_file':
       return { title: `${s('path')} okundu`, tone: failed ? 'error' : null }
+    case 'open_url': {
+      let host = s('url')
+      try { host = new URL(host).host } catch { /* ham adres */ }
+      return { title: failed ? `${host} açılamadı` : `${host} sayfası açıldı`, tone: failed ? 'error' : null }
+    }
+    case 'run_command': {
+      const code = out?.match(/^çıkış kodu: (-?\d+)/)?.[1]
+      const cmd = s('command').split('\n')[0]!.slice(0, 60)
+      const tone = failed ? 'error' : code === undefined ? null : code === '0' ? 'ok' : 'warn'
+      return { title: `$ ${cmd}${code !== undefined && code !== '0' ? ` (çıkış ${code})` : ''}`, tone }
+    }
     case 'run_script': {
       const code = out?.match(/^çıkış kodu: (-?\d+)/)?.[1]
       const tone = failed ? 'error' : code === undefined ? null : code === '0' ? 'ok' : 'warn'

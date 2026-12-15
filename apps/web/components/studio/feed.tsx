@@ -1,5 +1,6 @@
 'use client'
 // İş akışı: mesajlar, gruplanmış araç adımları, onay kartı, plan kartı.
+import { Markdown } from './markdown'
 import { useState } from 'react'
 import {
   AlertTriangle, BookOpen, Check, CheckCircle2, ChevronRight, Circle, FileText, Loader2, ShieldAlert, ShieldCheck,
@@ -22,7 +23,7 @@ export function PlanCard({ plan }: { plan: PlanItem[] }) {
     <Collapsible open={open} onOpenChange={setOpen}>
       <Card className="gap-0 py-0 shadow-none">
         <CollapsibleTrigger className="flex w-full items-center gap-3 rounded-xl px-4 py-3 text-left outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50">
-          <span className="text-sm font-medium">Plan</span>
+          <span className="font-heading text-[15px] font-semibold">Plan</span>
           <span className="min-w-0 truncate text-sm text-muted-foreground">{current ? current.content : done === plan.length ? 'Tüm adımlar tamam' : 'Bekliyor'}</span>
           <span className="ml-auto font-mono text-xs tabular-nums text-muted-foreground">{done}/{plan.length}</span>
           <Progress value={(done / plan.length) * 100} className="h-1.5 w-16 shrink-0" aria-hidden />
@@ -59,7 +60,7 @@ export function AgentMessage({ text }: { text: string }) {
       <div className="mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-md bg-primary/10 text-primary">
         <Sparkles className="size-3.5" aria-hidden />
       </div>
-      <p className="min-w-0 flex-1 text-[15px] leading-relaxed whitespace-pre-wrap">{text}</p>
+      <Markdown text={text} className="min-w-0 flex-1" />
     </div>
   )
 }

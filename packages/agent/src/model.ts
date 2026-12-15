@@ -46,7 +46,8 @@ function toWire(m: ChatMessage): Record<string, unknown> {
   return { ...m }
 }
 
-export function gatewayClient(opts: { baseUrl: string; apiKey: string; fetchImpl?: typeof fetch }): ModelClient {
+/** models: katmanı ağ geçidindeki model adına çevirir; verilmeyen katman `tier-<k>` adıyla gider (LiteLLM yapılandırması). */
+export function gatewayClient(opts: { baseUrl: string; apiKey: string; models?: Partial<Record<Tier, string>>; fetchImpl?: typeof fetch }): ModelClient {
   const f = opts.fetchImpl ?? fetch
   const url = opts.baseUrl.replace(/\/$/, '') + '/chat/completions'
   return {
@@ -56,12 +57,15 @@ export function gatewayClient(opts: { baseUrl: string; apiKey: string; fetchImpl
         ...(signal ? { signal } : {}),
         headers: { authorization: `Bearer ${opts.apiKey}`, 'content-type': 'application/json' },
         body: JSON.stringify({
-          model: `tier-${tier}`,
+          model: opts.models?.[tier] || `tier-${tier}`,
           messages: messages.map(toWire),
           ...(tools.length ? { tools: tools.map((t) => ({ type: 'function', function: t })) } : {}),
         }),
       })
-      if (!res.ok) throw new Error(`Ağ geçidi ${res.status}: ${(await res.text()).slice(0, 300)}`)
+      if (!res.ok) {
+        const hint = opts.models?.[tier] ? '' : ` (Bu katmana model atanmamış; Ayarlar > Model katmanları'ndan seçin.)`
+        throw new Error(`Ağ geçidi ${res.status}: ${(await res.text()).slice(0, 300)}${hint}`)
+      }
       const data = (await res.json()) as {
         choices?: { message?: { content?: string | null; tool_calls?: WireToolCall[] } }[]
         usage?: { prompt_tokens?: number; completion_tokens?: number }

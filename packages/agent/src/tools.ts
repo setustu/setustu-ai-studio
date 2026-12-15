@@ -89,8 +89,40 @@ export interface ScriptRun {
   jobDir: string
 }
 
+export interface CommandRun {
+  jobDir: string
+  command: string
+}
+
+export interface SandboxResult { exitCode: number; stdout: string; stderr: string }
+
 export interface Sandbox {
-  run(r: ScriptRun): Promise<{ exitCode: number; stdout: string; stderr: string }>
+  run(r: ScriptRun): Promise<SandboxResult>
+  /** Kabuk komutu; yoksa terminal aracı kullanılamaz. */
+  exec?(r: CommandRun): Promise<SandboxResult>
+}
+
+export interface TerminalRun { command: string; exitCode: number; stdout: string; stderr: string; ms: number }
+
+/** Ajanın terminali: komutlar betiklerle aynı yalıtılmış ortamda, ağ kapalı çalışır. */
+export function terminalTool(sandbox: Sandbox, jobDir: string, onRun: (r: TerminalRun) => void): Tool {
+  return {
+    name: 'run_command',
+    description:
+      'Yalıtılmış bir Linux kabuğunda (sh) komut çalıştırır. Çalışma klasörü iş klasörüdür (/work); python3 vardır. ' +
+      'Ağ kapalıdır: paket indirme veya web isteği çalışmaz, web için open_url kullan. Uzun çıktıyı dosyaya yaz.',
+    parameters: { type: 'object', properties: { command: { type: 'string' } }, required: ['command'] },
+    run: async (i) => {
+      const command = str(i.command, 'command')
+      if (command.length > 4000) throw new Error('Komut çok uzun (en çok 4000 karakter)')
+      if (!sandbox.exec) throw new Error('Bu sunucuda terminal yok')
+      const t0 = Date.now()
+      const r = await sandbox.exec({ jobDir, command })
+      const out = { command, exitCode: r.exitCode, stdout: r.stdout.slice(0, 100_000), stderr: r.stderr.slice(0, 20_000), ms: Date.now() - t0 }
+      onRun(out)
+      return `çıkış kodu: ${r.exitCode}\n--- stdout ---\n${r.stdout.slice(0, 20_000)}\n--- stderr ---\n${r.stderr.slice(0, 5_000)}`
+    },
+  }
 }
 
 export function scriptTool(registry: Registry, sandbox: Sandbox, jobDir: string): Tool {

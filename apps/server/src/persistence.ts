@@ -50,6 +50,8 @@ create table if not exists approvals (
 );
 create index if not exists approvals_open on approvals (job_id) where decided_at is null;
 alter table jobs add column if not exists history jsonb;
+alter table jobs add column if not exists mode text not null default 'work' check (mode in ('chat','work'));
+alter table jobs add column if not exists project_id text;
 `
 
 export async function migrate(sql: postgres.Sql): Promise<void> {
@@ -60,6 +62,8 @@ interface JobRow {
   id: string
   task: string
   tier: Job['tier']
+  mode: Job['mode'] | null
+  project_id: string | null
   status: Job['status']
   created_at: Date
   prompt_tokens: number
@@ -71,8 +75,8 @@ export function pgPersistence(sql: postgres.Sql): Persistence {
   return {
     async saveJob(j) {
       await sql`
-        insert into jobs (id, task, tier, status, created_at, prompt_tokens, completion_tokens, cost_usd)
-        values (${j.id}, ${j.task}, ${j.tier}, ${j.status}, ${j.createdAt},
+        insert into jobs (id, task, tier, mode, project_id, status, created_at, prompt_tokens, completion_tokens, cost_usd)
+        values (${j.id}, ${j.task}, ${j.tier}, ${j.mode}, ${j.projectId}, ${j.status}, ${j.createdAt},
                 ${j.usage.promptTokens}, ${j.usage.completionTokens}, ${j.usage.costUsd})
         on conflict (id) do update set
           status = excluded.status, updated_at = now(),
@@ -125,6 +129,8 @@ function toJob(r: JobRow): Job {
     id: r.id,
     task: r.task,
     tier: r.tier,
+    mode: r.mode ?? 'work',
+    projectId: r.project_id ?? null,
     status: r.status,
     createdAt: r.created_at.toISOString(),
     usage: { promptTokens: r.prompt_tokens, completionTokens: r.completion_tokens, costUsd: r.cost_usd === null ? null : Number(r.cost_usd) },

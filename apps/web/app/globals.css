@@ -87,6 +87,7 @@
 @theme inline {
   --font-sans: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
   --font-mono: var(--font-geist-mono), ui-monospace, monospace;
+  --font-heading: var(--font-barlow), var(--font-geist-sans), ui-sans-serif, sans-serif;
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);
   --radius-lg: var(--radius);
@@ -132,4 +133,8 @@
 @layer base {
   * { @apply border-border outline-ring/50; }
   body { @apply bg-background text-foreground antialiased; font-feature-settings: 'cv11', 'ss01'; }
+  h1, h2, h3, h4, [data-slot='card-title'], [data-slot='sheet-title'] { @apply font-heading; font-feature-settings: normal; }
+  /* Genişlik sürüklenirken geçiş animasyonu ve metin seçimi kapalı. */
+  html[data-resizing] { cursor: col-resize; }
+  html[data-resizing] * { transition: none !important; user-select: none; }
 }

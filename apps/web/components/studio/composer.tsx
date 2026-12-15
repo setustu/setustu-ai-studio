@@ -1,8 +1,8 @@
 'use client'
 // Yazma alanı: yeni iş, yön verme ve sürdürme için tek kutu.
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { ArrowUp, Square } from 'lucide-react'
-import type { SkillSummary, Tier } from '@setustu/shared'
+import type { JobMode, SkillSummary, Tier } from '@setustu/shared'
 import { Button } from '@/components/ui/button'
 import { Kbd } from '@/components/ui/kbd'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectSeparator, SelectTrigger, SelectValue } from '@/components/ui/select'
@@ -20,20 +20,33 @@ interface Props {
   skills: SkillSummary[]
   busy: boolean
   canStop: boolean
+  /** Yeni işte seçilen, açık işte işin kendi modu. */
+  kind: JobMode
+  /** Katalogdan gelinirse önceden seçili skill. */
+  initialSkill?: string | null
   onSubmit(text: string, opts: { tier: Tier; skill: string | null }): Promise<boolean>
   onStop(): void
 }
 
-const PLACEHOLDER = {
-  new: 'Ne yaptırmak istersiniz? Örnek: "Ürün listemdeki başlıkları pazaryeri kurallarına göre denetle"',
-  steer: 'Çalışırken yön verin: "başlıkta marka adı geçmesin"',
-  continue: 'İşi sürdürün: bir düzeltme ya da sonraki adımı yazın',
+
+const PLACEHOLDER: Record<JobMode, Record<Props['mode'], string>> = {
+  work: {
+    new: 'Ne yaptırmak istersiniz? Örnek: "Ürün listemdeki başlıkları pazaryeri kurallarına göre denetle"',
+    steer: 'Çalışırken yön verin: "başlıkta marka adı geçmesin"',
+    continue: 'İşi sürdürün: bir düzeltme ya da sonraki adımı yazın',
+  },
+  chat: {
+    new: 'Bir şey sorun ya da fikir danışın',
+    steer: 'Yanıt yazılırken ekleyin',
+    continue: 'Yanıtlayın',
+  },
 }
 
-export function Composer({ mode, skills, busy, canStop, onSubmit, onStop }: Props) {
+export function Composer({ mode, kind, initialSkill, skills, busy, canStop, onSubmit, onStop }: Props) {
   const [text, setText] = useState('')
   const [tier, setTier] = useState<Tier>('d')
   const [skill, setSkill] = useState<string>('auto')
+  useEffect(() => { if (initialSkill) setSkill(initialSkill) }, [initialSkill])
   const [sending, setSending] = useState(false)
   const area = useRef<HTMLTextAreaElement>(null)
 
@@ -65,7 +78,7 @@ export function Composer({ mode, skills, busy, canStop, onSubmit, onStop }: Prop
           if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void submit() }
           if (e.key === 'Escape' && canStop) { e.preventDefault(); onStop() }
         }}
-        placeholder={PLACEHOLDER[mode]}
+        placeholder={PLACEHOLDER[kind][mode]}
         rows={mode === 'new' ? 3 : 2}
         maxLength={20_000}
         className="max-h-60 min-h-0 resize-none border-0 bg-transparent px-4 pt-3 text-[15px] shadow-none focus-visible:ring-0 dark:bg-transparent"
@@ -77,8 +90,11 @@ export function Composer({ mode, skills, busy, canStop, onSubmit, onStop }: Prop
               <SelectValue />
             </SelectTrigger>
             <SelectContent className="max-h-80">
-              <SelectItem value="auto">Skill'i ajan seçsin</SelectItem>
+              <SelectItem value="auto">{kind === 'chat' ? 'Skill yok' : "Skill'i ajan seçsin"}</SelectItem>
               <SelectSeparator />
+              {skills.length === 0 && (
+                <p className="px-2 py-1.5 text-xs text-muted-foreground">Skill listesi sunucudan gelir; sunucuya bağlanınca burada departmanlara göre görünür.</p>
+              )}
               {[...groups].map(([g, list]) => (
                 <SelectGroup key={g}>
                   <SelectLabel>{deptName(g)}</SelectLabel>
@@ -109,7 +125,7 @@ export function Composer({ mode, skills, busy, canStop, onSubmit, onStop }: Prop
             </Button>
           )}
           <Button type="submit" size="icon" className="size-8 rounded-full" disabled={!text.trim() || sending || busy}
-            aria-label={mode === 'new' ? 'İşi başlat' : mode === 'steer' ? 'Yön ver' : 'Gönder'}>
+            aria-label={mode === 'new' ? (kind === 'chat' ? 'Gönder' : 'İşi başlat') : mode === 'steer' ? 'Yön ver' : 'Gönder'}>
             <ArrowUp />
           </Button>
         </div>

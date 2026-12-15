@@ -1,25 +1,36 @@
 'use client'
-import { FolderKanban, Inbox, LayoutGrid, Plus, Wallet } from 'lucide-react'
+import Link from 'next/link'
+import { MessageCircle, FolderKanban, Inbox, LayoutGrid, Plus, Settings, Wallet } from 'lucide-react'
 import type { Job } from '@setustu/shared'
 import { Kbd } from '@/components/ui/kbd'
 import { Skeleton } from '@/components/ui/skeleton'
 import {
   Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupLabel, SidebarHeader, SidebarMenu,
-  SidebarMenuBadge, SidebarMenuButton, SidebarMenuItem, SidebarRail,
+  SidebarMenuBadge, SidebarMenuButton, SidebarMenuItem, SidebarRail, useSidebar,
 } from '@/components/ui/sidebar'
-import { money, StatusDot } from './status'
+import { SidebarResizeHandle } from './resize'
+import { StatusDot } from './status'
 
 interface Props {
   jobs: Job[] | null
   activeId: string | null
   onSelect(id: string): void
   onNew(): void
+  /** Bulunulan sayfa menüde işaretlenir. */
+  current?: NavPage
 }
 
-export function AppSidebar({ jobs, activeId, onSelect, onNew }: Props) {
+export type NavPage = 'settings' | 'projects' | 'catalog' | 'usage'
+
+const NAV: { id: NavPage; href: string; label: string; icon: typeof Settings }[] = [
+  { id: 'projects', href: '/projeler', label: 'Projeler', icon: FolderKanban },
+  { id: 'catalog', href: '/katalog', label: 'Skill kataloğu', icon: LayoutGrid },
+  { id: 'usage', href: '/kullanim', label: 'Kullanım', icon: Wallet },
+]
+
+export function AppSidebar({ jobs, activeId, onSelect, onNew, current }: Props) {
+  const { state } = useSidebar()
   const waiting = jobs?.filter((j) => j.status === 'needs_approval') ?? []
-  const costs = jobs?.map((j) => j.usage.costUsd) ?? []
-  const total = costs.some((c) => c === null) ? null : costs.reduce<number>((a, b) => a + (b ?? 0), 0)
 
   return (
     <Sidebar collapsible="icon">
@@ -58,6 +69,18 @@ export function AppSidebar({ jobs, activeId, onSelect, onNew }: Props) {
 
       <SidebarContent>
         <SidebarGroup>
+          <SidebarGroupLabel>Çalışma alanı</SidebarGroupLabel>
+          <SidebarMenu>
+            {NAV.map((n) => (
+              <SidebarMenuItem key={n.id}>
+                <SidebarMenuButton asChild tooltip={n.label} isActive={current === n.id} {...(current === n.id ? { 'aria-current': 'page' as const } : {})}>
+                  <Link href={n.href}><n.icon /><span>{n.label}</span></Link>
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+            ))}
+          </SidebarMenu>
+        </SidebarGroup>
+        <SidebarGroup>
           <SidebarGroupLabel>Son işler</SidebarGroupLabel>
           <SidebarMenu>
             {jobs === null && ['70%', '55%', '80%', '62%'].map((w) => (
@@ -69,29 +92,28 @@ export function AppSidebar({ jobs, activeId, onSelect, onNew }: Props) {
                 <SidebarMenuButton isActive={j.id === activeId} tooltip={j.task} onClick={() => onSelect(j.id)} {...(j.id === activeId ? { 'aria-current': 'page' as const } : {})}>
                   <span className="flex size-4 items-center justify-center"><StatusDot status={j.status} /></span>
                   <span className="truncate">{j.task}</span>
+                  {j.mode === 'chat' && <MessageCircle className="ml-auto size-3.5 shrink-0 text-muted-foreground" aria-label="Sohbet" />}
                 </SidebarMenuButton>
               </SidebarMenuItem>
             ))}
           </SidebarMenu>
         </SidebarGroup>
-        <SidebarGroup>
-          <SidebarGroupLabel>Yakında</SidebarGroupLabel>
-          <SidebarMenu>
-            <SidebarMenuItem><SidebarMenuButton disabled tooltip="Projeler"><FolderKanban /><span>Projeler</span></SidebarMenuButton></SidebarMenuItem>
-            <SidebarMenuItem><SidebarMenuButton disabled tooltip="Skill kataloğu"><LayoutGrid /><span>Skill kataloğu</span></SidebarMenuButton></SidebarMenuItem>
-            <SidebarMenuItem><SidebarMenuButton disabled tooltip="Kullanım"><Wallet /><span>Kullanım</span></SidebarMenuButton></SidebarMenuItem>
-          </SidebarMenu>
-        </SidebarGroup>
       </SidebarContent>
 
-      <SidebarFooter className="group-data-[collapsible=icon]:hidden">
-        <div className="flex items-baseline justify-between rounded-lg border bg-background px-3 py-2 text-xs">
-          <span className="text-muted-foreground">Listelenen işlerin maliyeti</span>
-          <span className="font-mono tabular-nums">{jobs ? money(total) : '…'}</span>
-        </div>
+      <SidebarFooter>
+        <SidebarMenu>
+          <SidebarMenuItem>
+            <SidebarMenuButton asChild tooltip="Ayarlar" isActive={current === 'settings'} {...(current === 'settings' ? { 'aria-current': 'page' as const } : {})}>
+              <Link href="/ayarlar"><Settings /><span>Ayarlar</span></Link>
+            </SidebarMenuButton>
+          </SidebarMenuItem>
+        </SidebarMenu>
+        <div className="group-data-[collapsible=icon]:hidden flex flex-col gap-2">
         <p className="px-1 text-[11px] text-muted-foreground">Yeni iş <Kbd>⌘</Kbd><Kbd>⇧</Kbd><Kbd>O</Kbd></p>
+        </div>
       </SidebarFooter>
-      <SidebarRail />
+      {/* Açıkken kenar genişliği sürüklenir; kapalıyken ray açmak için kalır. */}
+      {state === 'expanded' ? <SidebarResizeHandle /> : <SidebarRail />}
     </Sidebar>
   )
 }

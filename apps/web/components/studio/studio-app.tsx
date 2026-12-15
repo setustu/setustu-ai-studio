@@ -1,30 +1,43 @@
 'use client'
+import Link from 'next/link'
 // Canlı stüdyo: sunucu API'sine bağlı iş ekranı.
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react'
-import { Moon, MoreHorizontal, PanelRight, RefreshCw, ShieldCheck, Sun, Users, WifiOff } from 'lucide-react'
-import { createClient, JobEvent, type FileEntry, type Job, type SkillSummary, type Tier } from '@setustu/shared'
+import { FileText, FolderKanban, Globe, Moon, MoreHorizontal, PanelRight, Plus, RefreshCw, ShieldCheck, Sun, TerminalSquare, Users, WifiOff, X } from 'lucide-react'
+import { JobEvent, type FileEntry, type Job, type JobMode, type Project, type SkillSummary, type Tier } from '@setustu/shared'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuShortcut, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Separator } from '@/components/ui/separator'
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet'
-import { SidebarInset, SidebarProvider, SidebarTrigger } from '@/components/ui/sidebar'
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { SidebarInset, SidebarTrigger } from '@/components/ui/sidebar'
+import { Tabs, TabsContent } from '@/components/ui/tabs'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { useIsMobile } from '@/hooks/use-mobile'
+import { API, api } from '@/lib/api'
+import { cn } from '@/lib/utils'
+import { setTheme } from '@/lib/theme'
+import { BrowserPanel } from './browser-panel'
 import { Composer } from './composer'
+import { ModeSwitch } from './mode-switch'
+import { TerminalPanel } from './terminal-panel'
 import { buildDistribution, deptName, Distribution } from './distribution'
 import { Feed, PlanCard } from './feed'
-import { EMPTY, lastScript, pendingApproval, reduce, totalCost, type JobView } from './job-view'
+import { EMPTY, lastScript, pendingApproval, reduce, type JobView } from './job-view'
 import { OutputPanel } from './output-panel'
+import { PANEL_WIDTH, ResizableSidebarProvider, ResizeHandle, useStoredWidth } from './resize'
 import { AppSidebar } from './sidebar'
-import { isBusy, money, StatusBadge } from './status'
+import { isBusy, StatusBadge } from './status'
 
-const API = process.env.NEXT_PUBLIC_STUDIO_API ?? 'http://127.0.0.1:8787'
-const api = createClient(API)
 const EVENT_TYPES = JobEvent.options.map((o) => o.shape.type.value)
 const TERMINAL = new Set(['done', 'failed', 'cancelled'])
 
+type Panel = 'output' | 'team' | 'browser' | 'terminal'
+const PANES: { id: Panel; label: string; icon: typeof FileText; key: string }[] = [
+  { id: 'output', label: 'Çıktı', icon: FileText, key: '1' },
+  { id: 'team', label: 'İş dağılımı', icon: Users, key: '2' },
+  { id: 'browser', label: 'Tarayıcı', icon: Globe, key: '3' },
+  { id: 'terminal', label: 'Terminal', icon: TerminalSquare, key: '4' },
+]
 type Action = { type: 'reset' } | { type: 'event'; e: JobEvent }
 
 export function StudioApp() {
@@ -36,13 +49,31 @@ export function StudioApp() {
   const [view, dispatch] = useReducer((v: JobView, a: Action) => (a.type === 'reset' ? EMPTY : reduce(v, a.e)), EMPTY)
   const [files, setFiles] = useState<FileEntry[]>([])
   const [selected, setSelected] = useState<{ path: string; version: number } | null>(null)
-  const [panel, setPanel] = useState<'output' | 'team'>('output')
+  const [panel, setPanel] = useState<Panel>('output')
+  const [openPanes, setOpenPanes] = useState<Panel[]>(['output', 'team'])
   const [panelOpen, setPanelOpen] = useState(true)
   const [sheetOpen, setSheetOpen] = useState(false)
   const [deciding, setDeciding] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
   const [dark, setDark] = useState(false)
   const isMobile = useIsMobile()
+  // Yeni iş için seçilen mod; son seçim hatırlanır.
+  const [newMode, setNewMode] = useState<JobMode>('work')
+  useEffect(() => {
+    const m = localStorage.getItem('setustu-mode')
+    if (m === 'chat' || m === 'work') setNewMode(m)
+  }, [])
+  // Projeler ve adresten gelen ön seçimler (katalog: ?skill=&mode=, proje sayfası: ?project=).
+  const [projects, setProjects] = useState<Project[]>([])
+  const [newProject, setNewProject] = useState<string | null>(null)
+  const [presetSkill, setPresetSkill] = useState<string | null>(null)
+  const chooseMode = useCallback((m: JobMode) => { setNewMode(m); localStorage.setItem('setustu-mode', m) }, [])
+  const panelWidth = useStoredWidth(PANEL_WIDTH)
+  // Panel, ana alana en az 420 px bırakır.
+  const panelLimit = useCallback(() => {
+    const gap = document.querySelector('[data-slot="sidebar-gap"]')?.getBoundingClientRect().width ?? 0
+    return window.innerWidth - gap - 420
+  }, [])
   const source = useRef<EventSource | null>(null)
   const scroller = useRef<HTMLDivElement>(null)
   const lastStatus = useRef<string | null>(null)
@@ -62,10 +93,23 @@ export function StudioApp() {
   useEffect(() => {
     void refreshJobs()
     api.skills().then(setSkills).catch(() => setOffline(true))
-    const id = new URLSearchParams(window.location.search).get('job')
+    api.projects().then(setProjects).catch(() => {})
+    const params = new URLSearchParams(window.location.search)
+    const id = params.get('job')
     if (id) setActiveId(id)
+    const m = params.get('mode')
+    // Saklanan son seçimin de üstüne yazar (yükleme etkisi sonra çalışsa da aynı değeri okur).
+    if (m === 'chat' || m === 'work') chooseMode(m)
+    if (params.get('skill')) setPresetSkill(params.get('skill'))
+    if (params.get('project')) setNewProject(params.get('project'))
+    // Ön seçimler bir kez uygulanır; adreste kalmaz.
+    if (m || params.has('skill') || params.has('project')) {
+      const url = new URL(window.location.href)
+      for (const k of ['mode', 'skill', 'project']) url.searchParams.delete(k)
+      window.history.replaceState(null, '', url)
+    }
     setDark(document.documentElement.classList.contains('dark'))
-  }, [refreshJobs])
+  }, [refreshJobs, chooseMode])
 
   // Kenar çubuğundaki durumlar için seyrek yenileme.
   useEffect(() => {
@@ -124,26 +168,52 @@ export function StudioApp() {
     if (el) el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' })
   }, [view.feed.length, view.status])
 
+  /** Paneli açar (yoksa sekme ekler) ve öne getirir. */
+  const showPane = useCallback((p: Panel) => {
+    setOpenPanes((o) => (o.includes(p) ? o : [...o, p]))
+    setPanel(p)
+    if (isMobile) setSheetOpen(true)
+    else setPanelOpen(true)
+  }, [isMobile])
+
+  // Ajan tarayıcıyı ya da terminali kullanınca ilgili sekme eklenir (öne alınmaz).
+  useEffect(() => {
+    const add: Panel[] = []
+    if (view.visits.length) add.push('browser')
+    if (view.commands.length) add.push('terminal')
+    if (add.length) setOpenPanes((o) => (add.every((a) => o.includes(a)) ? o : [...o, ...add.filter((a) => !o.includes(a))]))
+  }, [view.visits.length, view.commands.length])
+
   // Kısayollar: ⌘⇧O yeni iş.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === 'o') { e.preventDefault(); setActiveId(null) }
+      // ⌥1–4: panel aç. Tuş yerleşiminden bağımsız olsun diye fiziksel tuş kodu okunur.
+      if (e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey) {
+        const pane = PANES.find((p) => e.code === `Digit${p.key}`)
+        if (pane) { e.preventDefault(); showPane(pane.id) }
+      }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [])
+  }, [showPane])
 
   const approval = pendingApproval(view)
-  const cost = totalCost(view.runs)
   const running = view.status === 'running' || view.status === 'queued'
   const team = useMemo(() => buildDistribution(view.feed, skills).lanes, [view.feed, skills])
   const mode = !activeId ? 'new' : isBusy(view.status) ? 'steer' : 'continue'
+  const activeMode: JobMode = activeId ? (jobs?.find((j) => j.id === activeId)?.mode ?? 'work') : newMode
+  const isChat = activeMode === 'chat'
+  const activeJob = activeId ? jobs?.find((j) => j.id === activeId) : undefined
+  const activeProject = activeJob?.projectId ? projects.find((p) => p.id === activeJob.projectId) : undefined
+  const pendingProject = newProject ? projects.find((p) => p.id === newProject) : undefined
 
   async function submit(text: string, opts: { tier: Tier; skill: string | null }): Promise<boolean> {
     setNotice(null)
     try {
       if (!activeId) {
-        const job = await api.createJob({ task: text, tier: opts.tier, ...(opts.skill ? { skill: opts.skill } : {}) })
+        const job = await api.createJob({ task: text, tier: opts.tier, mode: newMode, ...(opts.skill ? { skill: opts.skill } : {}), ...(newProject ? { projectId: newProject } : {}) })
+        setJobs((list) => [job, ...(list ?? []).filter((j) => j.id !== job.id)])
         setActiveId(job.id)
         void refreshJobs()
         return true
@@ -169,52 +239,128 @@ export function StudioApp() {
     setDeciding(false)
   }
 
+  function closePane(p: Panel) {
+    const rest = openPanes.filter((x) => x !== p)
+    if (!rest.length) {
+      setPanelOpen(false)
+      setSheetOpen(false)
+      setOpenPanes(['output'])
+      setPanel('output')
+      return
+    }
+    setOpenPanes(rest)
+    if (panel === p) setPanel(rest[Math.max(0, openPanes.indexOf(p) - 1)]!)
+  }
+
   function openFile(path: string, version: number) {
     setSelected({ path, version })
-    setPanel('output')
-    if (isMobile) setSheetOpen(true)
-    else setPanelOpen(true)
+    showPane('output')
   }
 
   function toggleDark() {
-    const next = !dark
-    document.documentElement.classList.toggle('dark', next)
-    setDark(next)
+    setDark(setTheme(dark ? 'light' : 'dark'))
   }
 
+  const counts: Record<Panel, number> = { output: files.length, team: team.length > 1 ? team.length : 0, browser: view.visits.length, terminal: view.commands.length }
+
   const side = (
-    <Tabs value={panel} onValueChange={(v) => setPanel(v as 'output' | 'team')} className="flex h-full min-h-0 flex-col gap-0">
-      <div className="flex h-12 shrink-0 items-center border-b px-3 pr-12 lg:pr-3">
-        <TabsList>
-          <TabsTrigger value="output">Çıktı{files.length > 0 && <Badge variant="secondary" className="ml-1 h-4 px-1 text-[10px]">{files.length}</Badge>}</TabsTrigger>
-          <TabsTrigger value="team">İş dağılımı</TabsTrigger>
-        </TabsList>
+    <Tabs value={panel} onValueChange={(v) => setPanel(v as Panel)} className="flex h-full min-h-0 flex-col gap-0">
+      <div className="flex h-12 shrink-0 items-center gap-1 border-b px-2 pr-12 lg:pr-2">
+        <div role="tablist" aria-label="Açık paneller" className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
+          {openPanes.map((id) => {
+            const meta = PANES.find((p) => p.id === id)!
+            const selected = panel === id
+            return (
+              <div key={id} className={cn('group/tab flex h-8 shrink-0 items-center rounded-md text-sm', selected ? 'bg-accent text-foreground' : 'text-muted-foreground hover:bg-accent/60')}>
+                <button
+                  type="button" role="tab" aria-selected={selected} aria-controls={`pane-${id}`} id={`tab-${id}`}
+                  onClick={() => setPanel(id)}
+                  className="flex h-full items-center gap-1.5 rounded-md pr-1 pl-2.5 outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                >
+                  <meta.icon className="size-3.5" aria-hidden />
+                  {meta.label}
+                  {counts[id] > 0 && <span className="font-mono text-[11px] tabular-nums text-muted-foreground">{counts[id]}</span>}
+                </button>
+                <button
+                  type="button" onClick={() => closePane(id)} aria-label={`${meta.label} panelini kapat`}
+                  className={cn('mr-1 flex size-5 items-center justify-center rounded-sm text-muted-foreground outline-none hover:bg-background hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50', !selected && 'opacity-0 group-hover/tab:opacity-100 focus-visible:opacity-100')}
+                >
+                  <X className="size-3" aria-hidden />
+                </button>
+              </div>
+            )
+          })}
+        </div>
+        <DropdownMenu>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <DropdownMenuTrigger asChild>
+                <Button variant="ghost" size="icon" className="size-8 shrink-0" aria-label="Panel ekle"><Plus /></Button>
+              </DropdownMenuTrigger>
+            </TooltipTrigger>
+            <TooltipContent>Panel ekle</TooltipContent>
+          </Tooltip>
+          <DropdownMenuContent align="end" className="w-60">
+            {PANES.map((p) => (
+              <DropdownMenuItem key={p.id} onSelect={() => showPane(p.id)} className="gap-2.5">
+                <p.icon className="size-4" aria-hidden />
+                <span className="flex-1">{p.label}</span>
+                {counts[p.id] > 0 && <span className="font-mono text-[11px] tabular-nums text-success">+{counts[p.id]}</span>}
+                <DropdownMenuShortcut>⌥{p.key}</DropdownMenuShortcut>
+              </DropdownMenuItem>
+            ))}
+          </DropdownMenuContent>
+        </DropdownMenu>
       </div>
-      <TabsContent value="output" className="min-h-0 flex-1">
-        <OutputPanel files={files} selected={selected} onSelect={(path, version) => setSelected({ path, version })}
-          fileUrl={(p, v) => api.fileUrl(activeId ?? '', p, v)} script={lastScript(view)} />
-      </TabsContent>
-      <TabsContent value="team" className="min-h-0 flex-1 overflow-y-auto">
-        <Distribution feed={view.feed} skills={skills} />
-      </TabsContent>
+      {openPanes.includes('output') && (
+        <TabsContent value="output" id="pane-output" aria-labelledby="tab-output" className="min-h-0 flex-1">
+          <OutputPanel files={files} selected={selected} onSelect={(path, version) => setSelected({ path, version })}
+            fileUrl={(p, v) => api.fileUrl(activeId ?? '', p, v)} script={lastScript(view)} />
+        </TabsContent>
+      )}
+      {openPanes.includes('team') && (
+        <TabsContent value="team" id="pane-team" aria-labelledby="tab-team" className="min-h-0 flex-1 overflow-y-auto">
+          <Distribution feed={view.feed} skills={skills} />
+        </TabsContent>
+      )}
+      {openPanes.includes('browser') && (
+        <TabsContent value="browser" id="pane-browser" aria-labelledby="tab-browser" className="min-h-0 flex-1">
+          <BrowserPanel visits={view.visits} />
+        </TabsContent>
+      )}
+      {openPanes.includes('terminal') && (
+        <TabsContent value="terminal" id="pane-terminal" aria-labelledby="tab-terminal" className="min-h-0 flex-1">
+          <TerminalPanel commands={view.commands} running={isBusy(view.status)} />
+        </TabsContent>
+      )}
     </Tabs>
   )
 
   return (
-    <SidebarProvider>
+    <ResizableSidebarProvider>
       <AppSidebar jobs={jobs} activeId={activeId} onSelect={setActiveId} onNew={() => setActiveId(null)} />
       <SidebarInset className="h-svh overflow-hidden">
-        <header className="flex h-12 shrink-0 items-center gap-2 border-b px-3">
+        <header className="relative flex h-12 shrink-0 items-center gap-2 border-b px-3">
           <SidebarTrigger aria-label="Kenar çubuğunu aç/kapat" />
           <Separator orientation="vertical" className="mr-1 data-[orientation=vertical]:h-4" />
-          <h1 className="min-w-0 truncate text-sm font-medium">{activeId ? task || 'İş' : 'Yeni iş'}</h1>
+          <h1 className={cn('min-w-0 truncate text-sm font-medium', !activeId && 'max-md:sr-only')}>{activeId ? task || 'İş' : 'Yeni iş'}</h1>
+          {activeId
+            ? <>
+                <ModeSwitch value={activeMode} />
+                {activeProject && (
+                  <Link href={`/projeler?id=${activeProject.id}`} className="hidden h-6 max-w-40 shrink-0 items-center gap-1 rounded-md px-2 text-xs text-muted-foreground hover:bg-accent hover:text-foreground sm:inline-flex">
+                    <FolderKanban className="size-3.5 shrink-0" aria-hidden /><span className="truncate">{activeProject.name}</span>
+                  </Link>
+                )}
+              </>
+            : <ModeSwitch value={newMode} onChange={chooseMode} className="md:absolute md:left-1/2 md:-translate-x-1/2" />}
           {view.status && <StatusBadge status={view.status} />}
           <div className="ml-auto flex items-center gap-1">
-            {activeId && team.length > 1 && (
+            {activeId && !isChat && team.length > 1 && (
               <Tooltip>
                 <TooltipTrigger asChild>
                   <Button variant="ghost" size="sm" className="h-8 gap-1.5 px-2"
-                    onClick={() => { setPanel('team'); if (isMobile) setSheetOpen(true); else setPanelOpen(true) }}>
+                    onClick={() => showPane('team')}>
                     <Users className="size-4" aria-hidden />
                     <span className="hidden text-xs sm:inline">{team.length} taraf</span>
                   </Button>
@@ -222,21 +368,13 @@ export function StudioApp() {
                 <TooltipContent>{team.map((t) => t.label).join(' · ')}</TooltipContent>
               </Tooltip>
             )}
-            {activeId && (
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <span className="hidden px-2 font-mono text-xs tabular-nums text-muted-foreground sm:inline" tabIndex={0}>{money(cost)}</span>
-                </TooltipTrigger>
-                <TooltipContent>Bu işin model maliyeti{view.runs.length > 1 ? `, ${view.runs.length} çalıştırma` : ''}</TooltipContent>
-              </Tooltip>
-            )}
             <Button variant="ghost" size="icon" className="size-8" onClick={toggleDark} aria-label={dark ? 'Açık tema' : 'Koyu tema'}>
               {dark ? <Sun /> : <Moon />}
             </Button>
-            <Button variant="ghost" size="icon" className="size-8" aria-label="Yan paneli aç/kapat" aria-pressed={isMobile ? sheetOpen : panelOpen}
+            {!isChat && <Button variant="ghost" size="icon" className="size-8" aria-label="Yan paneli aç/kapat" aria-pressed={isMobile ? sheetOpen : panelOpen}
               onClick={() => (isMobile ? setSheetOpen(true) : setPanelOpen((o) => !o))}>
               <PanelRight />
-            </Button>
+            </Button>}
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <Button variant="ghost" size="icon" className="size-8" aria-label="Diğer işlemler"><MoreHorizontal /></Button>
@@ -269,29 +407,48 @@ export function StudioApp() {
                       <span className="flex gap-1" aria-hidden>
                         {[0, 150, 300].map((d) => <span key={d} className="size-1.5 rounded-full bg-muted-foreground/60 motion-safe:animate-bounce" style={{ animationDelay: `${d}ms` }} />)}
                       </span>
-                      Ajan çalışıyor
+                      {isChat ? 'Yanıt yazılıyor' : 'Ajan çalışıyor'}
                     </div>
                   )}
                   {notice && <p role="alert" className="text-sm text-destructive">{notice}</p>}
                 </div>
               ) : (
-                <Welcome skills={skills} />
+                <Welcome skills={skills} mode={newMode} />
               )}
             </div>
             <div className="shrink-0 px-4 pb-3 md:px-8">
               <div className="mx-auto w-full max-w-3xl">
                 {!activeId && notice && <p role="alert" className="mb-2 text-sm text-destructive">{notice}</p>}
-                <Composer mode={mode} skills={skills} busy={offline || !!approval} canStop={running} onSubmit={submit} onStop={() => void stop()} />
+                {!activeId && pendingProject && (
+                  <div className="mb-2 flex">
+                    <span className="inline-flex h-7 items-center gap-1.5 rounded-full border bg-background pr-1 pl-2.5 text-xs">
+                      <FolderKanban className="size-3.5 text-muted-foreground" aria-hidden />
+                      <span className="text-muted-foreground">Proje:</span> {pendingProject.name}
+                      <button type="button" onClick={() => setNewProject(null)} aria-label="Projeden çıkar"
+                        className="flex size-5 items-center justify-center rounded-full text-muted-foreground hover:bg-accent hover:text-foreground"><X className="size-3" /></button>
+                    </span>
+                  </div>
+                )}
+                <Composer mode={mode} kind={activeMode} initialSkill={presetSkill} skills={skills} busy={offline || !!approval} canStop={running} onSubmit={submit} onStop={() => void stop()} />
                 <p className="mt-2 flex items-center justify-center gap-1.5 text-center text-xs text-muted-foreground">
                   <ShieldCheck className="size-3.5 shrink-0" aria-hidden />
-                  {approval ? 'Ajan onayınızı bekliyor; yukarıdaki kartı yanıtlayın.' : 'Para harcayan, gönderen ve yayınlayan her adım onayınızı bekler.'}
+                  {approval ? 'Ajan onayınızı bekliyor; yukarıdaki kartı yanıtlayın.'
+                    : isChat ? 'Sohbette model araç kullanmaz; dosya, web ve komut için İş modunu seçin.'
+                    : 'Para harcayan, gönderen ve yayınlayan her adım onayınızı bekler.'}
                 </p>
               </div>
             </div>
           </section>
 
-          {!isMobile && panelOpen && activeId && (
-            <aside className="hidden w-[42%] max-w-[640px] min-w-[360px] border-l lg:block" aria-label="Yan panel">{side}</aside>
+          {!isMobile && panelOpen && activeId && !isChat && (
+            <aside
+              className="relative hidden max-w-[calc(100vw-var(--sidebar-width)-420px)] shrink-0 border-l lg:block"
+              style={{ width: panelWidth.width }}
+              aria-label="Yan panel"
+            >
+              <ResizeHandle spec={PANEL_WIDTH} {...panelWidth} edge="start" label="Yan panel genişliği" limit={panelLimit} />
+              {side}
+            </aside>
           )}
         </div>
       </SidebarInset>
@@ -302,7 +459,7 @@ export function StudioApp() {
           {side}
         </SheetContent>
       </Sheet>
-    </SidebarProvider>
+    </ResizableSidebarProvider>
   )
 }
 
@@ -313,12 +470,22 @@ function dropFirstUser(feed: JobView['feed'], task: string) {
   return [...feed.slice(0, i), ...feed.slice(i + 1)]
 }
 
-function Welcome({ skills }: { skills: SkillSummary[] }) {
+function Welcome({ skills, mode }: { skills: SkillSummary[]; mode: JobMode }) {
+  if (mode === 'chat') {
+    return (
+      <div className="mx-auto flex w-full max-w-3xl flex-col gap-2 px-4 pt-[12vh] pb-8 md:px-8">
+        <h2 className="text-[28px] leading-tight font-semibold">Ne konuşalım?</h2>
+        <p className="text-muted-foreground">
+          Soru sorun, fikir danışın ya da bir metni birlikte düzeltin. Sohbette model dosya yazmaz, web'e bakmaz ve komut çalıştırmaz; bunlar için İş modunu seçin.
+        </p>
+      </div>
+    )
+  }
   const groups = [...new Set(skills.map((s) => s.group))]
   return (
     <div className="mx-auto flex w-full max-w-3xl flex-col gap-6 px-4 pt-[12vh] pb-8 md:px-8">
       <div className="grid gap-2">
-        <h2 className="text-2xl font-semibold tracking-tight">Ne yaptırmak istersiniz?</h2>
+        <h2 className="text-[28px] leading-tight font-semibold">Ne yaptırmak istersiniz?</h2>
         <p className="text-muted-foreground">
           Görevi yazın; ajan uygun departmanın skill'ini yükler, adımlarını gösterir ve geri alınamayan her işte size sorar.
         </p>

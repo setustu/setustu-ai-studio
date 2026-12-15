@@ -1,15 +1,20 @@
 // Üç istemcinin de kullandığı API istemcisi. Yalnız fetch kullanır (tarayıcı, React Native, Node).
 import { z } from 'zod'
 import {
-  ApprovalDecision, CreateJobRequest, FileEntry, Job, SendMessageRequest, SendMessageResult, SkillSummary,
+  ApprovalDecision, ConnectionTest, CreateJobRequest, CreateProject, FileEntry, Job, Project, SendMessageRequest, SendMessageResult, Settings, SettingsUpdate, SkillDetail, SkillSummary, UpdateProject,
 } from './schemas.ts'
 
 export interface StudioClient {
   skills(): Promise<SkillSummary[]>
+  skill(name: string): Promise<SkillDetail>
+  projects(): Promise<Project[]>
+  createProject(p: z.input<typeof CreateProject>): Promise<Project>
+  updateProject(id: string, p: UpdateProject): Promise<Project>
+  deleteProject(id: string): Promise<void>
   createJob(req: z.input<typeof CreateJobRequest>): Promise<Job>
   job(id: string): Promise<Job>
-  /** En yeni işler. */
-  jobs(limit?: number): Promise<Job[]>
+  /** En yeni işler; project verilirse yalnız o projenin işleri. */
+  jobs(limit?: number, project?: string): Promise<Job[]>
   /** Çalışan işe yön verir ya da bitmiş işi sürdürür. */
   send(jobId: string, req: SendMessageRequest): Promise<SendMessageResult>
   stop(jobId: string): Promise<void>
@@ -17,6 +22,10 @@ export interface StudioClient {
   fileUrl(jobId: string, path: string, version?: number): string
   decide(approvalId: string, decision: ApprovalDecision): Promise<void>
   eventsUrl(jobId: string): string
+  settings(): Promise<Settings>
+  updateSettings(u: SettingsUpdate): Promise<Settings>
+  /** Kaydedilmiş ayarları, verilen değişikliklerle birlikte (kaydetmeden) dener. */
+  testConnection(u?: SettingsUpdate): Promise<ConnectionTest>
 }
 
 const Ok = z.object({ ok: z.literal(true) })
@@ -35,9 +44,19 @@ export function createClient(baseUrl: string, fetchImpl: typeof fetch = fetch): 
   const post = (body: unknown): RequestInit => ({ method: 'POST', body: JSON.stringify(body) })
   return {
     skills: () => call('/api/skills', z.array(SkillSummary)),
+    skill: (name) => call(`/api/skills/${encodeURIComponent(name)}`, SkillDetail),
+    projects: () => call('/api/projects', z.array(Project)),
+    createProject: (p) => call('/api/projects', Project, post(CreateProject.parse(p))),
+    updateProject: (id, p) => call(`/api/projects/${encodeURIComponent(id)}`, Project, { method: 'PATCH', body: JSON.stringify(UpdateProject.parse(p)) }),
+    deleteProject: async (id) => { await call(`/api/projects/${encodeURIComponent(id)}`, Ok, { method: 'DELETE' }) },
     createJob: (req) => call('/api/jobs', Job, post(CreateJobRequest.parse(req))),
     job: (id) => call(job(id), Job),
-    jobs: (limit) => call(`/api/jobs${limit ? `?limit=${limit}` : ''}`, z.array(Job)),
+    jobs: (limit, project) => {
+      const q = new URLSearchParams()
+      if (limit) q.set('limit', String(limit))
+      if (project) q.set('project', project)
+      return call(`/api/jobs${q.size ? `?${q}` : ''}`, z.array(Job))
+    },
     send: (id, req) => call(`${job(id)}/messages`, SendMessageResult, post(SendMessageRequest.parse(req))),
     stop: async (id) => { await call(`${job(id)}/stop`, Ok, post({})) },
     files: (id) => call(`${job(id)}/files`, z.array(FileEntry)),
@@ -47,5 +66,8 @@ export function createClient(baseUrl: string, fetchImpl: typeof fetch = fetch): 
       await call(`/api/approvals/${encodeURIComponent(approvalId)}`, Ok, post(ApprovalDecision.parse(decision)))
     },
     eventsUrl: (id) => `${base}${job(id)}/events`,
+    settings: () => call('/api/settings', Settings),
+    updateSettings: (u) => call('/api/settings', Settings, { method: 'PUT', body: JSON.stringify(SettingsUpdate.parse(u)) }),
+    testConnection: (u) => call('/api/settings/test', ConnectionTest, post(SettingsUpdate.parse(u ?? {}))),
   }
 }

@@ -101,7 +101,8 @@ setustu-ai-studio/
     shared/      zod şemaları, tipler, API istemcisi
     agent/       ajan döngüsü ve araçlar
     skills/      skill kayıt defteri
-  infra/         LiteLLM ve Postgres (Faz 0 pilotundan taşınır)
+  infra/         LiteLLM ve Postgres (Faz 0 pilotu 2026-12-15'te silindi; compose ve LiteLLM
+                 yapılandırması 2b81652 commit'inden alınabilir)
   docs/adr/
 ```
 

@@ -4,6 +4,147 @@
 
 - Faz 3 (MVP), Claude Code, dal `feat/faz3`. Kalıcılık, konuşma ve UX brief commit edildi (bu dosyayı içeren commit); arayüz ve uçtan uca deneme sürüyor.
 
+## Projeler, Skill kataloğu, Kullanım; maliyetler gizlendi (2026-12-15) · commit edilmedi
+
+- Kenar çubuğundaki "Yakında" grubu "Çalışma alanı" gezinmesi oldu: `/projeler`, `/katalog`,
+  `/kullanim`. Ortak iskelet `components/studio/page-shell.tsx`.
+- Projeler: `Project` şeması, `apps/server/src/projects.ts` (`.data/projects.json`, geçici dosya +
+  rename), `GET/POST /api/projects`, `PATCH/DELETE /api/projects/:id`, `GET /api/jobs?project=`.
+  İşte `projectId` (Postgres: `jobs.project_id`). Proje talimatı `withProject` ile sistem metninin
+  sonuna eklenir (Studio kuralları önce gelir). Proje silinince işleri projesiz kalır.
+  `UpdateProject` bilerek varsayılansız: zod 4'te `.partial()` varsayılanları doldurup alanları siliyordu.
+- Skill kataloğu: arama (Türkçe harf/aksan duyarsız, `/` kısayolu), departman süzgeci, sağ panelde
+  SKILL.md (`GET /api/skills/:name`, frontmatter ayıklanır), "İş modunda başlat" ve "Sohbette kullan".
+  Ana ekran `?skill=`, `?mode=`, `?project=` ön seçimlerini bir kez uygulayıp adresten siler.
+- Kullanım: iş/token özeti, son 14 gün grafiği (ekran okuyucu için tablo), katman ve projeye göre
+  dağılım, en çok token kullanan işler (`usage-stats.ts`, testli).
+- Maliyet arayüzden kaldırıldı (üst çubuk, kenar çubuğu); uygulama yalnız Setüstü içi. Ayarlar'daki
+  bütçe tavanı kaldı. `/prototip` sayfasındaki örnek maliyetlere dokunulmadı.
+- Sohbet/İş seçicisi üst çubuğa taşındı (`mode-switch.tsx`); açık işte yalnız işin modu ve proje
+  bağlantısı görünür. Markdown görünümüne tablo desteği eklendi.
+- 8317 bulgusu: yanıtlarda `usage` alanı yok, token sayıları 0 kalıyor; Kullanım sayfası bunu not olarak söylüyor.
+- Doğrulamalar: typecheck 5 paket; testler web 11, server 14 (+5 DB atlandı), agent 21, shared 4,
+  skills 3; web build (yeni rotalar dahil). Tarayıcıda: katalog araması ve paneli, ön seçim, proje
+  oluşturma/talimat/projede sohbet (gerçek model talimata uydu)/silme, Kullanım sayfası, mobil üst çubuk.
+
+## Sohbet ve iş modu (2026-12-15) · commit edilmedi
+
+- `JobMode` (`chat` | `work`) şemaya, `CreateJobRequest`'e ve `jobs.mode` kolonuna eklendi (eski
+  kayıtlar `work`). Sohbet araçsız çalışır, kendi sistem metni vardır (`chatPrompt`); skill seçilirse
+  talimatı sistem metnine girer. Sürdürme ve iş sırasında gelen mesajlar işin modunu korur.
+- Arayüz: yazma kutusunda Sohbet/İş seçici (son seçim tarayıcıda saklanır), moda göre karşılama
+  ve yer tutucu metinleri. Sohbet işinde yan panel, panel düğmesi ve "taraf" sayacı gizli. Kenar
+  çubuğunda sohbet işleri simgeyle işaretli. Ajan yanıtları küçük bir markdown görünümüyle
+  gösteriliyor (`markdown.tsx` ve `markdown-parse.ts`; HTML üretmez, bağlantılar yalnız http(s)).
+- 8317 bulgusu: yalın sohbet çalışıyor. Katmana model atanmamışsa `tier-d` adı gidiyor ve ağ geçidi
+  400 dönüyor. Ayarlardan e/d/g = claude-haiku/claude-sonnet/claude-opus atandı
+  (`.data/settings.json`); hata mesajına "Ayarlar > Model katmanları" ipucu eklendi.
+- Doğrulamalar: typecheck 5 paket, testler (web 8, agent 21, server 13 + 5 DB atlandı, shared 4,
+  skills 3), web build. Tarayıcıda gerçek ağ geçidiyle sohbet ve devam mesajı denendi.
+- Açık: iş modu 8317'de hâlâ çalışmaz (araç desteği yok). Maliyet başlığı gelmediği için sohbet
+  maliyeti "bilinmiyor".
+
+## Ayarlanabilir genişlikler ve panel menüsü (2026-12-15) · commit edilmedi
+
+- `apps/web/components/studio/resize.tsx`: paket eklemeden sürükleme tutamacı (`role=separator`,
+  ok tuşları 16 px, Shift ile 64, Home/End, Enter ya da çift tıkla varsayılana dönüş). Genişlikler
+  tarayıcıda saklanır. Kenar çubuğu 200–420 px (açıkken tutamaç, kapalıyken ray), yan panel 320–960 px
+  ve ana alana en az 420 px bırakır. Sürüklerken geçişler kapalı (`html[data-resizing]`).
+- Yan panel: sabit sekmeler yerine kapatılabilir sekmeler ve "+" menüsü (simge, sayı, kısayol).
+  Kısayollar ⌥1 Çıktı, ⌥2 İş dağılımı, ⌥3 Tarayıcı, ⌥4 Terminal. Ajan tarayıcıyı ya da terminali
+  kullanınca o sekme kendiliğinden eklenir (öne alınmaz). Son sekme kapanınca panel gizlenir.
+- Doğrulamalar: typecheck 5 paket, tüm testler geçti, web build geçti. Tarayıcıda: iki tutamaç,
+  ekran sınırı, menüden ekleme, ⌥3, sekme kapatma, son sekmede panelin kapanması.
+- Bilinen: "N taraf" sayacı iş bulunamadığında da 2 gösteriyor (önceden vardı, dokunulmadı).
+
+## Ajan tarayıcısı ve terminali (2026-12-15) · commit edilmedi
+
+- Kullanıcı kararı: tarayıcıyı ve terminali ajan kullanır, kullanıcı panelden izler.
+- `packages/agent/src/web.ts`: `open_url` aracı. Sayfa sunucuda açılır, okunabilir metne ve
+  bağlantılara çevrilir. Yalnız http(s); localhost, .local ve özel, döngü ya da yerel ağa çözülen
+  adresler reddedilir, her yönlendirme yeniden denetlenir (en çok 5); 15 sn, 2 MB sınırı.
+- `run_command` aracı (`tools.ts`): `sh -c` Docker sandbox'ta; ağ kapalı, `/work` iş klasörü,
+  `.studio` sürüm kayıtları salt okunur bağlanır (run_script için de). Docker artık
+  `--pull never` ile çalışır: imaj yoksa hata verir, kendiliğinden indirmez.
+- Olaylar `browse` ve `terminal` (shared şeması). Web: yan panelde Tarayıcı (adres çubuğu, sayfalar
+  arası gezinme, okuma görünümü, bağlantılar) ve Terminal (komut, çıktı, çıkış kodu, süre) sekmeleri.
+  Sistem istemine iki araç için kural eklendi.
+- Doğrulamalar: typecheck 5 paket; testler shared 4, web 6, skills 3, agent 21, server 17 (12 geçti,
+  5 DB atlandı); web build geçti. Sahte modelle uçtan uca tarayıcı denemesi: example.com açıldı,
+  127.0.0.1:8317 engellendi, iki komut çalıştı, iki sekme doğru göründü.
+- Olay: deneme sırasında Docker `alpine:3.22` imajını Docker Hub'dan onaysız çekti (yaklaşık
+  3,6 MB). `--pull never` bununla eklendi.
+- Açık riskler: `python:3.12-alpine` makinede yok (run_script ve run_command çalışmaz, imaj bir
+  kez bilerek çekilmeli). Sayfa içeriği istem enjeksiyonu taşıyabilir; GET adresine veri koyarak
+  dışarı sızdırma tamamen engellenmiyor (yalnız istemle uyarılıyor). DNS yeniden bağlama
+  (rebinding) teorik açık. 8317 araç çağrısını desteklemediği için gerçek modelle çalışmıyor.
+- Sıradaki istekler: Projeler, Skill kataloğu, Kullanım sayfaları; sohbet ve iş modu.
+
+## Ayarlar sayfası (2026-12-15) · commit edilmedi
+
+- Sunucu: `apps/server/src/settings.ts` (`SettingsStore`, `settingsModel`, `testConnection`, `merge`).
+  Ayarlar .env ile başlar; arayüzden kaydedilenler `.data/settings.json` dosyasına 0600 izinle
+  yazılır (git dışı, anahtar dahil). Model istemcisi her istekte güncel ayarı okur, yeniden
+  başlatma gerekmez. Anahtar boşsa sunucu artık kapanmıyor, uyarı veriyor.
+- API: `GET/PUT /api/settings` (anahtar hiç dönmez, yalnız `hasKey`), `POST /api/settings/test`
+  (model listesi + araç desteği: supported/unsupported/unknown). Bütçe ve adım sınırı her
+  çalıştırmada ayarlardan okunur. Şemalar `packages/shared/src/schemas.ts`, istemci yöntemleri
+  `settings`, `updateSettings`, `testConnection`.
+- Web: `/ayarlar` (`components/studio/settings-app.tsx`). Bölümler: Model bağlantısı (adres,
+  yalnız yazılan anahtar, bağlantı denemesi), Model katmanları (denemeden gelen model listesiyle
+  seçim), Çalışma sınırları, Görünüm (açık/koyu/sistem, tarayıcıda saklanır, ilk boyamadan önce
+  uygulanır), Sunucu. Kaydedilmemiş değişiklik çubuğu, çıkışta uyarı, alan doğrulaması.
+  Kenar çubuğuna Ayarlar bağlantısı; `lib/api.ts`, `lib/theme.ts` ortak modüller.
+- Doğrulamalar: typecheck 5 paket; testler shared 4, web 5, skills 3, agent 14, server 17 (12
+  geçti, 5 DB testi atlandı); web build geçti (`/ayarlar` dahil). Tarayıcıda: sayfa, otomatik
+  bağlantı denemesi (araç desteklenmiyor doğru göründü), bütçe kaydetme, dosya izni 0600, tema
+  kalıcılığı, mobil görünüm. Denemede değişen bütçe ve tema geri alındı.
+- Bekleyen istekler: uygulama içi tarayıcı ve terminal (kapsam kullanıcıya soruldu).
+
+## Sunucu yapılandırması: .env ve 8317 ağ geçidi (2026-12-15) · commit edilmedi
+
+- Kullanıcı kararı: model için `http://127.0.0.1:8317/v1` ağ geçidi kullanılacak. Kısa süre
+  denenen Anthropic SDK yolu bırakıldı; paket kaldırıldı, kilit dosyası commit'teki haline döndü.
+- `apps/server/.env.example` (git'e girer) ve `apps/server/.env` (git dışı): `GATEWAY_URL`,
+  boş `GATEWAY_KEY`, `MODEL_TIER_E/D/G`, `PORT=8788`, `ALLOWED_ORIGINS`, `JOB_BUDGET_USD`.
+  Sunucu betikleri `node --env-file-if-exists=.env` ile okur. Varsayılan `GATEWAY_URL` 8317 oldu.
+- `apps/web/.env.example` ve `apps/web/.env.local`: `NEXT_PUBLIC_STUDIO_API=http://127.0.0.1:8788`.
+- `.gitignore` içindeki pilot satırları çıkarıldı.
+- Doğrulamalar: typecheck 5 paket, `pnpm test` hepsi geçti, web build geçti. Gerçek ağ geçidiyle
+  deneme yok (anahtar boş).
+- Açık risk: pilot notlarına göre 8317 araç çağrısını desteklemiyor; ajan her adımda araç
+  kullandığı için ilk istek hata verebilir.
+- Kullanıcı anahtarı girdi; `pnpm dev:server` 8788'de açıldı (88 skill). Yoklama (anahtar yazdırılmadan):
+  `/v1/models` 200, modeller `claude-sonnet`, `claude-haiku`, `claude-opus`. Araçsız istek 200.
+  Araçlı istek 400: "Expected model, text messages and optional stream only". Maliyet başlığı yok.
+- Sonuç: ajan bu ağ geçidiyle yerel araç çağrısı yapamaz. Seçenekler: metin tabanlı araç
+  protokolü (model eylemi metin içinde JSON olarak yazar, istemci ayrıştırır) ya da araç destekli
+  başka bir sağlayıcı. Karar kullanıcıda.
+
+## Faz 0 pilotu kaldırıldı (2026-12-15) · commit edilmedi
+
+- Kullanıcı kararıyla `pilot/` tamamen silindi: relay (8318 → 8317) durduruldu; `setustu-pilot`
+  konteynerleri, ağı ve `setustu-pilot_litellm-db` volume'u (`docker compose down -v`) kaldırıldı;
+  klasör `.env` dosyaları, OpenCode ikilisi ve deneme çıktılarıyla birlikte silindi.
+  İzlenen dosyalar (`docker-compose.yml`, `litellm/config.yaml`, `relay/gw-relay.mjs`,
+  OpenCode yapılandırması) `2b81652` commit'inde duruyor. LiteLLM Docker imajı silinmedi.
+- `AGENTS.md` pilot kuralı çıkarıldı; ADR'deki `infra/` notu güncellendi. Araştırma raporu
+  (`.setustu/research/2026-12-15-faz0-host-gateway/`) tarihî kayıt olarak değiştirilmedi.
+- Bulgu: 8317 (Setüstü AI Gateway) anahtarını kendi geçici dosyasında tutuyor ve araç çağrısını
+  desteklemiyor; Studio ajanı araç kullandığı için bu geçitle gerçek modelle çalışamaz.
+  Sunucunun varsayılan `GATEWAY_URL` değeri (4400, eski LiteLLM) artık boş bir porta bakıyor.
+- Sıradaki adım: araç çağrısını destekleyen bir sağlayıcı seçimi (kullanıcı kararı).
+
+## Faz 3, model eşlemesi (2026-12-15) · commit edilmedi
+
+- Kullanıcı yeni ağ geçidi adresi verdi: `http://127.0.0.1:8317/v1` (OpenAI uyumlu; anahtarsız
+  istek `401 Invalid local key` döndü).
+- `gatewayClient` artık `models` alır; sunucu `MODEL_TIER_E/D/G` ortam değişkenlerinden okur,
+  verilmezse eskisi gibi `tier-<k>` gönderir. Test: agent 14/14; typecheck agent ve server temiz.
+- Yazı tipi: başlıklar (h1–h4, kart ve çekmece başlıkları, `font-heading`) Barlow 500/600/700,
+  gövde Geist (kullanıcı isteği). Tarayıcıda hesaplanan fontla doğrulandı.
+- Sıradaki adım: kullanıcı anahtarı kendisi girip sunucuyu 8317'ye bağlar; gerçek modelle uçtan uca deneme.
+
 ## Faz 3, canlı arayüz ve iş dağılımı görünümü (2026-12-15) · feat/faz3 üzerinde commit edildi, push yok
 
 - Yapılanlar:

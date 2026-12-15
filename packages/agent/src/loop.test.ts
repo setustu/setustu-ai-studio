@@ -159,3 +159,16 @@ test('plan aracı adımları doğrular', async () => {
   await assert.rejects(tool.run({ items: [{ content: 'a', status: 'in_progress' }, { content: 'b', status: 'in_progress' }] }))
   await assert.rejects(tool.run({ items: [{ content: 'a', status: 'bitti' }] }))
 })
+
+test('ağ geçidi istemcisi katmanı verilen model adına çevirir', async () => {
+  const { gatewayClient } = await import('./model.ts')
+  const sent: string[] = []
+  const fetchImpl = (async (_u: unknown, init?: RequestInit) => {
+    sent.push((JSON.parse(String(init?.body)) as { model: string }).model)
+    return new Response(JSON.stringify({ choices: [{ message: { content: 'ok' } }] }), { status: 200 })
+  }) as typeof fetch
+  const c = gatewayClient({ baseUrl: 'http://x/v1', apiKey: 'k', models: { d: 'gercek-model' }, fetchImpl })
+  await c.chat({ tier: 'd', messages: [], tools: [] })
+  await c.chat({ tier: 'g', messages: [], tools: [] })
+  assert.deepEqual(sent, ['gercek-model', 'tier-g'])
+})

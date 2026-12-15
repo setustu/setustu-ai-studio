@@ -16,7 +16,6 @@ Bu proje farklı araçlarla (Claude Code, Codex, vb.) geliştirilebilir. Tek gü
 - Sır, anahtar ve `.env` değeri hiçbir dosyaya, çıktıya veya commit'e girmez.
 - Skill betikleri yalnız sandbox içinde çalışır; sunucu sürecinde doğrudan çalıştırılmaz.
 - Model adı, fiyat ve katman tablosu kodda değil, ağ geçidi yapılandırmasında durur.
-- `pilot/` Faz 0 denemesidir; ürün kodu oraya yazılmaz.
 
 ## Komutlar
 
