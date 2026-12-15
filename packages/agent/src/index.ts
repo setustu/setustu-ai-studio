@@ -1,5 +1,6 @@
 export * from './model.ts'
 export * from './loop.ts'
 export * from './tools.ts'
+export * from './files.ts'
 export * from './sandbox.ts'
 export { systemPrompt } from './prompt.ts'

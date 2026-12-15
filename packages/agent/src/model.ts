@@ -30,7 +30,7 @@ export interface ChatResult {
 }
 
 export interface ModelClient {
-  chat(req: { tier: Tier; messages: ChatMessage[]; tools: ToolSpec[] }): Promise<ChatResult>
+  chat(req: { tier: Tier; messages: ChatMessage[]; tools: ToolSpec[]; signal?: AbortSignal }): Promise<ChatResult>
 }
 
 interface WireToolCall { id: string; type: 'function'; function: { name: string; arguments: string } }
@@ -50,9 +50,10 @@ export function gatewayClient(opts: { baseUrl: string; apiKey: string; fetchImpl
   const f = opts.fetchImpl ?? fetch
   const url = opts.baseUrl.replace(/\/$/, '') + '/chat/completions'
   return {
-    async chat({ tier, messages, tools }) {
+    async chat({ tier, messages, tools, signal }) {
       const res = await f(url, {
         method: 'POST',
+        ...(signal ? { signal } : {}),
         headers: { authorization: `Bearer ${opts.apiKey}`, 'content-type': 'application/json' },
         body: JSON.stringify({
           model: `tier-${tier}`,

@@ -51,11 +51,40 @@ export type ApprovalRequest = z.infer<typeof ApprovalRequest>
 export const ApprovalDecision = z.object({ approved: z.boolean(), note: z.string().max(2000).optional() })
 export type ApprovalDecision = z.infer<typeof ApprovalDecision>
 
+/** İşe eklenen kullanıcı mesajı: iş çalışıyorsa ajana yön verir, bitmişse konuşmayı sürdürür. */
+export const SendMessageRequest = z.object({
+  content: z.string().min(1).max(20_000),
+  /** Bitmiş işi sürdürürken katmanı değiştirmek için. */
+  tier: Tier.optional(),
+})
+export type SendMessageRequest = z.infer<typeof SendMessageRequest>
+
+export const SendMessageResult = z.object({ mode: z.enum(['steered', 'continued']) })
+export type SendMessageResult = z.infer<typeof SendMessageResult>
+
+export const PlanItem = z.object({
+  content: z.string().min(1).max(300),
+  status: z.enum(['pending', 'in_progress', 'completed']),
+})
+export type PlanItem = z.infer<typeof PlanItem>
+
+/** İş klasöründeki bir çıktı dosyası. version: kaçıncı yazım (1'den başlar). */
+export const FileEntry = z.object({
+  path: z.string(),
+  version: z.number().int().positive(),
+  bytes: z.number().int().nonnegative(),
+  updatedAt: z.string(),
+})
+export type FileEntry = z.infer<typeof FileEntry>
+
 /** SSE ile istemcilere giden iş olayları. */
 export const JobEvent = z.discriminatedUnion('type', [
   z.object({ type: z.literal('status'), status: JobStatus }),
+  z.object({ type: z.literal('user_message'), content: z.string() }),
   z.object({ type: z.literal('message'), role: z.enum(['assistant', 'tool']), content: z.string() }),
   z.object({ type: z.literal('tool_call'), tool: z.string(), input: z.unknown() }),
+  z.object({ type: z.literal('plan'), items: z.array(PlanItem) }),
+  z.object({ type: z.literal('file'), path: z.string(), version: z.number().int().positive(), bytes: z.number().int().nonnegative() }),
   z.object({ type: z.literal('approval'), request: ApprovalRequest }),
   z.object({ type: z.literal('usage'), usage: Usage }),
   z.object({ type: z.literal('error'), message: z.string() }),

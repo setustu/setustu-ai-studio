@@ -1,10 +1,13 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
-import { JobEvent, createClient, type ApprovalRequest, type JobStatus, type SkillSummary, type Tier, type Usage } from '@setustu/shared'
+import { JobEvent, createClient, type ApprovalRequest, type FileEntry, type JobStatus, type PlanItem, type SkillSummary, type Tier, type Usage } from '@setustu/shared'
 
 const API = process.env.NEXT_PUBLIC_STUDIO_API ?? 'http://127.0.0.1:8787'
 const api = createClient(API)
+
+const EVENT_TYPES = ['status', 'user_message', 'message', 'tool_call', 'plan', 'file', 'approval', 'usage', 'error']
+const TERMINAL: JobStatus[] = ['done', 'failed', 'cancelled']
 
 const STATUS: Record<JobStatus, string> = {
   queued: 'Sırada', running: 'Çalışıyor', needs_approval: 'Onay bekliyor', done: 'Bitti', failed: 'Başarısız', cancelled: 'İptal',
@@ -20,6 +23,10 @@ export default function Home() {
   const [log, setLog] = useState<JobEvent[]>([])
   const [usage, setUsage] = useState<Usage | null>(null)
   const [pending, setPending] = useState<ApprovalRequest | null>(null)
+  const [jobId, setJobId] = useState<string | null>(null)
+  const [plan, setPlan] = useState<PlanItem[]>([])
+  const [files, setFiles] = useState<FileEntry[]>([])
+  const [followUp, setFollowUp] = useState('')
   const source = useRef<EventSource | null>(null)
 
   useEffect(() => {
@@ -27,13 +34,11 @@ export default function Home() {
     return () => source.current?.close()
   }, [])
 
-  async function start(e: React.FormEvent) {
-    e.preventDefault()
+  /** Olay akışını açar; sunucu geçmiş olayları baştan gönderdiği için kayıt sıfırlanır. */
+  function listen(id: string) {
     source.current?.close()
-    setLog([]); setUsage(null); setPending(null)
-    const job = await api.createJob({ task, tier, ...(skill ? { skill } : {}) })
-    setStatus(job.status)
-    const es = new EventSource(api.eventsUrl(job.id))
+    setLog([]); setUsage(null); setPending(null); setPlan([])
+    const es = new EventSource(api.eventsUrl(id))
     source.current = es
     const onEvent = (m: MessageEvent<string>) => {
       const parsed = JobEvent.safeParse(JSON.parse(m.data))
@@ -42,10 +47,35 @@ export default function Home() {
       if (ev.type === 'status') { setStatus(ev.status); if (ev.status !== 'needs_approval') setPending(null) }
       else if (ev.type === 'usage') setUsage(ev.usage)
       else if (ev.type === 'approval') setPending(ev.request)
-      setLog((l) => [...l, ev])
-      if (ev.type === 'status' && ['done', 'failed', 'cancelled'].includes(ev.status)) es.close()
+      else if (ev.type === 'plan') setPlan(ev.items)
+      if (ev.type !== 'plan' && ev.type !== 'usage') setLog((l) => [...l, ev])
+      if (ev.type === 'file' || (ev.type === 'status' && TERMINAL.includes(ev.status))) api.files(id).then(setFiles, () => {})
+      // Akış bitince EventSource kendiliğinden yeniden bağlanmasın.
+      if (ev.type === 'status' && TERMINAL.includes(ev.status)) es.close()
     }
-    for (const t of ['status', 'message', 'tool_call', 'approval', 'usage', 'error']) es.addEventListener(t, onEvent as EventListener)
+    for (const t of EVENT_TYPES) es.addEventListener(t, onEvent as EventListener)
+  }
+
+  async function start(e: React.FormEvent) {
+    e.preventDefault()
+    setFiles([])
+    const job = await api.createJob({ task, tier, ...(skill ? { skill } : {}) })
+    setJobId(job.id)
+    setStatus(job.status)
+    setTask('')
+    listen(job.id)
+  }
+
+  async function send(e: React.FormEvent) {
+    e.preventDefault()
+    if (!jobId || !followUp.trim()) return
+    const r = await api.send(jobId, { content: followUp })
+    setFollowUp('')
+    if (r.mode === 'continued') listen(jobId)
+  }
+
+  async function stop() {
+    if (jobId) await api.stop(jobId).catch(() => {})
   }
 
   async function decide(approved: boolean) {
@@ -96,7 +126,26 @@ export default function Home() {
               </div>
             </div>
           )}
+          {plan.length > 0 && (
+            <ol className="plan" aria-label="Plan">
+              {plan.map((p, i) => <li key={i} className={p.status}>{p.content}</li>)}
+            </ol>
+          )}
           {log.map((ev, i) => <EventLine key={i} ev={ev} />)}
+          {files.length > 0 && (
+            <ul className="files" aria-label="Çıktı dosyaları">
+              {files.map((f) => (
+                <li key={f.path}><a href={api.fileUrl(jobId!, f.path)} target="_blank" rel="noreferrer">{f.path}</a> · sürüm {f.version}</li>
+              ))}
+            </ul>
+          )}
+          <form onSubmit={send} className="row">
+            <label htmlFor="follow" className="sr-only">Mesaj</label>
+            <input id="follow" value={followUp} onChange={(e) => setFollowUp(e.target.value)}
+              placeholder={busy ? 'Yön ver (iş sürerken)…' : 'Devam et veya düzeltme iste…'} />
+            <button type="submit" disabled={!followUp.trim()}>Gönder</button>
+            {busy && <button type="button" className="secondary" onClick={stop}>Durdur</button>}
+          </form>
         </section>
       )}
     </main>
@@ -105,6 +154,8 @@ export default function Home() {
 
 function EventLine({ ev }: { ev: JobEvent }) {
   switch (ev.type) {
+    case 'user_message': return <div className="ev user">{ev.content}</div>
+    case 'file': return <div className="ev tool">✎ {ev.path} · sürüm {ev.version}</div>
     case 'message': return <div className={`ev ${ev.role === 'tool' ? 'tool' : ''}`}>{ev.content}</div>
     case 'tool_call': return <div className="ev tool">→ {ev.tool}</div>
     case 'error': return <div className="ev error">{ev.message}</div>

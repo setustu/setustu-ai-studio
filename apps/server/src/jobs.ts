@@ -1,13 +1,16 @@
-// Bellek içi iş deposu (MVP iskeleti). Postgres'e geçişte arayüz aynı kalır.
+// İş deposu. Canlı iş ve aboneler bellekte; kalıcılık verilirse her değişiklik sırayla yazılır.
 import { randomUUID } from 'node:crypto'
 import type { ApprovalRequest, Job, JobEvent, JobStatus } from '@setustu/shared'
+import type { Persistence } from './persistence.ts'
 
 type Listener = (e: JobEvent) => void
 
-interface Record_ {
+interface Live {
   job: Job
   events: JobEvent[]
   listeners: Set<Listener>
+  /** Bu işin yazma kuyruğu: olaylar veritabanına sırasıyla gider. */
+  writes: Promise<void>
 }
 
 interface Pending {
@@ -15,9 +18,24 @@ interface Pending {
   resolve(approved: boolean): void
 }
 
+export const TERMINAL: ReadonlySet<JobStatus> = new Set(['done', 'failed', 'cancelled'])
+
 export class JobStore {
-  private jobs = new Map<string, Record_>()
+  private live = new Map<string, Live>()
   private approvals = new Map<string, Pending>()
+  private readonly persist: Persistence | undefined
+  private readonly onWriteError: (e: unknown) => void
+
+  constructor(persist?: Persistence, onWriteError: (e: unknown) => void = (e) => console.error('Kalıcılık hatası:', e)) {
+    this.persist = persist
+    this.onWriteError = onWriteError
+  }
+
+  private enqueue(r: Live, write: (p: Persistence) => Promise<void>): void {
+    const p = this.persist
+    if (!p) return
+    r.writes = r.writes.then(() => write(p)).catch(this.onWriteError)
+  }
 
   create(task: string, tier: Job['tier']): Job {
     const job: Job = {
@@ -28,38 +46,59 @@ export class JobStore {
       createdAt: new Date().toISOString(),
       usage: { promptTokens: 0, completionTokens: 0, costUsd: 0 },
     }
-    this.jobs.set(job.id, { job, events: [], listeners: new Set() })
+    const r: Live = { job, events: [], listeners: new Set(), writes: Promise.resolve() }
+    this.live.set(job.id, r)
+    this.enqueue(r, (p) => p.saveJob({ ...job }))
     return job
   }
 
-  get(id: string): Job | undefined {
-    return this.jobs.get(id)?.job
+  /** Bellekteki iş; yoksa kalıcı kayıttan. */
+  async get(id: string): Promise<Job | undefined> {
+    return this.live.get(id)?.job ?? (await this.persist?.loadJob(id))
   }
 
   emit(id: string, e: JobEvent): void {
-    const r = this.jobs.get(id)
+    const r = this.live.get(id)
     if (!r) return
     if (e.type === 'status') r.job.status = e.status
     if (e.type === 'usage') r.job.usage = e.usage
+    const seq = r.events.length
     r.events.push(e)
+    this.enqueue(r, (p) => p.appendEvent(id, seq, e))
+    if (e.type === 'status' || e.type === 'usage') {
+      const snapshot = { ...r.job, usage: { ...r.job.usage } }
+      this.enqueue(r, (p) => p.saveJob(snapshot))
+    }
     for (const l of r.listeners) l(e)
+    if (e.type === 'status' && TERMINAL.has(e.status) && this.persist) {
+      // Bitmiş iş kalıcı kayıtta duruyor; yazmalar bitince bellekten çıkar.
+      void r.writes.then(() => {
+        // Bu arada iş sürdürüldüyse (yeni çalıştırma) bellekte kalır.
+        if (!r.listeners.size && TERMINAL.has(r.job.status) && this.live.get(id) === r) this.live.delete(id)
+      })
+    }
   }
 
   setStatus(id: string, status: JobStatus): void {
     this.emit(id, { type: 'status', status })
   }
 
-  /** Önceki olayları verir ve yenilerine abone eder. */
-  subscribe(id: string, l: Listener): { past: JobEvent[]; unsubscribe(): void } | undefined {
-    const r = this.jobs.get(id)
-    if (!r) return undefined
-    r.listeners.add(l)
-    return { past: [...r.events], unsubscribe: () => r.listeners.delete(l) }
+  /** Önceki olayları verir ve yenilerine abone eder. Bitmiş ve bellekte olmayan işte abonelik yoktur. */
+  async subscribe(id: string, l: Listener): Promise<{ past: JobEvent[]; live: boolean; unsubscribe(): void } | undefined> {
+    const r = this.live.get(id)
+    if (r) {
+      r.listeners.add(l)
+      return { past: [...r.events], live: true, unsubscribe: () => r.listeners.delete(l) }
+    }
+    if (!this.persist || !(await this.persist.loadJob(id))) return undefined
+    return { past: await this.persist.loadEvents(id), live: false, unsubscribe: () => {} }
   }
 
-  /** Onay isteği açar; karar gelene kadar bekler. */
+  /** Onay isteği açar ve kaydeder; karar gelene kadar bekler. */
   askApproval(jobId: string, action: string, reason: string): Promise<boolean> {
     const request: ApprovalRequest = { id: randomUUID(), jobId, action, reason }
+    const r = this.live.get(jobId)
+    if (r) this.enqueue(r, (p) => p.saveApproval(request))
     return new Promise((resolve) => {
       this.approvals.set(request.id, { request, resolve })
       this.setStatus(jobId, 'needs_approval')
@@ -71,8 +110,41 @@ export class JobStore {
     const p = this.approvals.get(approvalId)
     if (!p) return false
     this.approvals.delete(approvalId)
+    const r = this.live.get(p.request.jobId)
+    if (r) this.enqueue(r, (db) => db.decideApproval(approvalId, approved))
     this.setStatus(p.request.jobId, 'running')
     p.resolve(approved)
     return true
+  }
+
+  /** Bellekte olmayan (bitmiş) işi kayıttan geri yükler; olay sırası kaldığı yerden sürer. */
+  async revive(id: string): Promise<boolean> {
+    if (this.live.has(id)) return true
+    if (!this.persist) return false
+    const job = await this.persist.loadJob(id)
+    if (!job) return false
+    if (this.live.has(id)) return true
+    const events = await this.persist.loadEvents(id)
+    this.live.set(id, { job, events, listeners: new Set(), writes: Promise.resolve() })
+    return true
+  }
+
+  /** İş durdurulunca bekleyen onayları reddedilmiş sayar. */
+  cancelApprovals(jobId: string): number {
+    let n = 0
+    for (const [id, p] of this.approvals) {
+      if (p.request.jobId !== jobId) continue
+      this.approvals.delete(id)
+      const r = this.live.get(jobId)
+      if (r) this.enqueue(r, (db) => db.decideApproval(id, false))
+      p.resolve(false)
+      n++
+    }
+    return n
+  }
+
+  /** Testler ve kapanış için: işin bekleyen yazmalarını bitirir. */
+  async flush(id: string): Promise<void> {
+    await this.live.get(id)?.writes
   }
 }

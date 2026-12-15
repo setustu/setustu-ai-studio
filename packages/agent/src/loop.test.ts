@@ -3,8 +3,8 @@ import assert from 'node:assert/strict'
 import { mkdtemp, readFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { JobEvent } from '@setustu/shared'
-import { approvalTool, dockerArgs, fileTools, inside, runAgent, type ChatResult, type ModelClient } from './index.ts'
+import type { JobEvent, PlanItem } from '@setustu/shared'
+import { approvalTool, dockerArgs, fileTools, inside, listFiles, planTool, readVersion, runAgent, type ChatResult, type ModelClient } from './index.ts'
 
 /** Sırayla verilen yanıtları döndüren sahte model. */
 function scripted(replies: Partial<ChatResult>[]): ModelClient & { calls: number } {
@@ -83,4 +83,79 @@ test('sandbox ağsız, salt okunur skill ve sınırlarla çalışır', () => {
   for (const want of ['--network none', '--read-only', '--cap-drop ALL', '/s:/skill:ro', '/j:/work:rw', 'python3 /skill/scripts/x.py /work/a.json']) {
     assert.ok(s.includes(want), want)
   }
+})
+
+test('iş sürerken gelen mesaj sonraki adımda modele gider', async () => {
+  const inbox = ['başlığı kısalt']
+  const seen: string[] = []
+  const model: ModelClient = {
+    async chat({ messages }) {
+      seen.push(messages.map((m) => m.role).join(','))
+      return { content: 'tamam', toolCalls: [], promptTokens: 1, completionTokens: 1, costUsd: 0 }
+    },
+  }
+  let drained = false
+  const r = await runAgent({
+    task: 't', tier: 'd', system: 's', model, tools: [], approve: async () => true, onEvent: () => {},
+    drainInbox: () => (drained ? [] : ((drained = true), inbox)),
+  })
+  assert.equal(r.status, 'done')
+  assert.equal(seen[0], 'system,user,user')
+  assert.equal(r.messages.at(-1)?.role, 'assistant')
+})
+
+test('model bitirdikten sonra gelen mesaj konuşmayı sürdürür', async () => {
+  let calls = 0
+  const model: ModelClient = { async chat() { calls++; return { content: `y${calls}`, toolCalls: [], promptTokens: 1, completionTokens: 1, costUsd: 0 } } }
+  const queue = [[], ['bir şey daha']]
+  const r = await runAgent({
+    task: 't', tier: 'd', system: 's', model, tools: [], approve: async () => true, onEvent: () => {},
+    drainInbox: () => queue.shift() ?? [],
+  })
+  assert.equal(calls, 2)
+  assert.equal(r.answer, 'y2')
+})
+
+test('durdurulan iş cancelled döner ve araç çalışmaz', async () => {
+  const ac = new AbortController()
+  let ran = false
+  const tool = { name: 'x', description: '', parameters: {}, run: async () => { ran = true; return '' } }
+  const model: ModelClient = {
+    async chat() { ac.abort(); return { content: null, toolCalls: [call('x', {})], promptTokens: 1, completionTokens: 1, costUsd: 0 } },
+  }
+  const r = await runAgent({ task: 't', tier: 'd', system: 's', model, tools: [tool], signal: ac.signal, approve: async () => true, onEvent: () => {} })
+  assert.equal(r.status, 'cancelled')
+  assert.equal(ran, false)
+  assert.equal(r.messages.at(-1)?.role, 'tool')
+})
+
+test('geçmişle sürdürme sistem mesajını tekrarlamaz', async () => {
+  let roles = ''
+  const model: ModelClient = { async chat({ messages }) { roles = messages.map((m) => m.role).join(','); return { content: 'ok', toolCalls: [], promptTokens: 1, completionTokens: 1, costUsd: 0 } } }
+  const history = [{ role: 'system' as const, content: 's' }, { role: 'user' as const, content: 'a' }, { role: 'assistant' as const, content: 'b' }]
+  await runAgent({ task: 'c', tier: 'd', system: 'yok sayılır', history, model, tools: [], approve: async () => true, onEvent: () => {} })
+  assert.equal(roles, 'system,user,assistant,user')
+})
+
+test('dosya yazımı sürüm tutar, eski sürüm okunur', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'studio-'))
+  const writes: number[] = []
+  const [, write] = fileTools(dir, (w) => writes.push(w.version))
+  await write!.run({ path: 'a/x.md', content: 'bir' })
+  await write!.run({ path: 'a/x.md', content: 'iki' })
+  assert.deepEqual(writes, [1, 2])
+  assert.equal((await readVersion(dir, 'a/x.md', 1)).toString(), 'bir')
+  assert.equal((await readVersion(dir, 'a/x.md')).toString(), 'iki')
+  const files = await listFiles(dir)
+  assert.deepEqual(files.map((f) => [f.path, f.version]), [['a/x.md', 2]])
+  await assert.rejects(write!.run({ path: '.studio/versions/a/x.md/9', content: 'kötü' }))
+})
+
+test('plan aracı adımları doğrular', async () => {
+  const plans: PlanItem[][] = []
+  const tool = planTool((p) => plans.push(p))
+  await tool.run({ items: [{ content: 'a', status: 'completed' }, { content: 'b', status: 'in_progress' }] })
+  assert.equal(plans[0]?.length, 2)
+  await assert.rejects(tool.run({ items: [{ content: 'a', status: 'in_progress' }, { content: 'b', status: 'in_progress' }] }))
+  await assert.rejects(tool.run({ items: [{ content: 'a', status: 'bitti' }] }))
 })

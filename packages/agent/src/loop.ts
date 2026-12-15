@@ -18,59 +18,88 @@ export interface RunOptions {
   task: string
   tier: Tier
   system: string
+  /** Önceki konuşma (sistem mesajı dahil). Verilirse system yok sayılır ve task sona eklenir. */
+  history?: ChatMessage[]
   model: ModelClient
   tools: Tool[]
   approve(ask: ApprovalAsk): Promise<boolean>
   onEvent(e: JobEvent): void
+  /** İş çalışırken gelen kullanıcı mesajları; her adımın başında alınır. */
+  drainInbox?: () => string[]
+  signal?: AbortSignal
   maxSteps?: number
-  /** Toplam maliyet bu tavanı aşarsa iş durur (ABD doları). */
+  /** Bu çalıştırmanın maliyeti bu tavanı aşarsa iş durur (ABD doları). */
   budgetUsd?: number
 }
 
 export interface RunResult {
-  status: 'done' | 'failed'
+  status: 'done' | 'failed' | 'cancelled'
   answer: string | null
+  /** Bu çalıştırmanın kullanımı. */
   usage: Usage
   steps: number
+  /** Sürdürmek için tam konuşma. */
+  messages: ChatMessage[]
 }
 
 export async function runAgent(o: RunOptions): Promise<RunResult> {
-  const messages: ChatMessage[] = [
-    { role: 'system', content: o.system },
-    { role: 'user', content: o.task },
-  ]
+  const messages: ChatMessage[] = o.history?.length
+    ? [...o.history, { role: 'user', content: o.task }]
+    : [{ role: 'system', content: o.system }, { role: 'user', content: o.task }]
   const byName = new Map(o.tools.map((t) => [t.name, t]))
   const specs: ToolSpec[] = o.tools.map(({ name, description, parameters }) => ({ name, description, parameters }))
   const usage: Usage = { promptTokens: 0, completionTokens: 0, costUsd: 0 }
   const maxSteps = o.maxSteps ?? 30
   let costKnown = true
+  const report = (): Usage => ({ ...usage, costUsd: costKnown ? usage.costUsd : null })
+  const end = (status: RunResult['status'], answer: string | null, steps: number): RunResult =>
+    ({ status, answer, usage: report(), steps, messages })
+  const takeInbox = () => {
+    const incoming = o.drainInbox?.() ?? []
+    for (const content of incoming) messages.push({ role: 'user', content })
+    return incoming.length
+  }
 
   for (let step = 1; step <= maxSteps; step++) {
-    const r = await o.model.chat({ tier: o.tier, messages, tools: specs })
+    if (o.signal?.aborted) return end('cancelled', null, step - 1)
+    takeInbox()
+    let r
+    try {
+      r = await o.model.chat({ tier: o.tier, messages, tools: specs, ...(o.signal ? { signal: o.signal } : {}) })
+    } catch (e) {
+      if (o.signal?.aborted) return end('cancelled', null, step - 1)
+      throw e
+    }
     usage.promptTokens += r.promptTokens
     usage.completionTokens += r.completionTokens
     if (r.costUsd === null) costKnown = false
     else usage.costUsd = (usage.costUsd ?? 0) + r.costUsd
-    const reported: Usage = { ...usage, costUsd: costKnown ? usage.costUsd : null }
-    o.onEvent({ type: 'usage', usage: reported })
+    o.onEvent({ type: 'usage', usage: report() })
 
     messages.push({ role: 'assistant', content: r.content, ...(r.toolCalls.length ? { tool_calls: r.toolCalls } : {}) })
     if (r.content) o.onEvent({ type: 'message', role: 'assistant', content: r.content })
-    if (!r.toolCalls.length) return { status: 'done', answer: r.content, usage: reported, steps: step }
+    if (!r.toolCalls.length) {
+      // Model bitirdi ama bu arada kullanıcı yazdıysa konuşma sürer.
+      if (takeInbox()) continue
+      return end('done', r.content, step)
+    }
 
     if (o.budgetUsd !== undefined && costKnown && (usage.costUsd ?? 0) > o.budgetUsd) {
       o.onEvent({ type: 'error', message: `Bütçe tavanı aşıldı (${o.budgetUsd} $)` })
-      return { status: 'failed', answer: null, usage: reported, steps: step }
+      return end('failed', null, step)
     }
 
     for (const call of r.toolCalls) {
-      const content = await runTool(o, byName.get(call.name), call.name, call.arguments)
+      // Araç yanıtı her çağrı için zorunlu; durdurulduysa çalıştırmadan kapat.
+      const content = o.signal?.aborted
+        ? 'DURDURULDU: kullanıcı işi durdurdu.'
+        : await runTool(o, byName.get(call.name), call.name, call.arguments)
       messages.push({ role: 'tool', tool_call_id: call.id, content })
       o.onEvent({ type: 'message', role: 'tool', content: content.slice(0, 4000) })
     }
   }
   o.onEvent({ type: 'error', message: `Adım sınırı (${maxSteps}) doldu` })
-  return { status: 'failed', answer: null, usage: { ...usage, costUsd: costKnown ? usage.costUsd : null }, steps: maxSteps }
+  return end('failed', null, maxSteps)
 }
 
 async function runTool(o: RunOptions, tool: Tool | undefined, name: string, raw: string): Promise<string> {

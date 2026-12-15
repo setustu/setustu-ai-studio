@@ -2,9 +2,55 @@
 
 ## Aktif işler
 
-- Faz 2 (mimari ve iskelet), Claude Code, dal `feat/faz2`. Commit edildi (bu dosyayı içeren commit).
+- Faz 3 (MVP), Claude Code, dal `feat/faz3`. Kalıcılık, konuşma ve UX brief commit edildi (bu dosyayı içeren commit); arayüz ve uçtan uca deneme sürüyor.
 
-## Son oturum: 2026-12-15
+## Faz 3, arka uç: konuşma, durdurma, plan, dosyalar (2026-12-15)
+
+- Yapılanlar (brief §2 Kısıtlar'daki arka uç işi):
+  - İş artık konuşma: `POST /api/jobs/:id/messages` iş çalışıyorsa mesajı bir sonraki adımda
+    ajana verir (`steered`), bitmişse aynı geçmişle yeniden çalıştırır (`continued`). Geçmiş
+    `jobs.history` (jsonb) kolonunda; sunucu yeniden başlasa da sürdürülür.
+  - `POST /api/jobs/:id/stop`: model isteğini AbortSignal ile keser, bekleyen onayları reddeder;
+    iş `cancelled` olur.
+  - `update_plan` aracı ve `plan` olayı (plan şeridi için).
+  - Sürümlü dosyalar (`packages/agent/src/files.ts`): her yazım `.studio/versions/` altında
+    saklanır; `GET /api/jobs/:id/files` ve `GET /api/jobs/:id/files/<yol>?v=N`. Yanıt
+    `content-security-policy: sandbox` ve `nosniff` ile gider; `.studio` ve dışarı çıkan yollar reddedilir.
+  - Yeni olaylar: `user_message`, `plan`, `file`. İstemciye `send`, `stop`, `files`, `fileUrl` eklendi.
+  - Web sayfası: mesaj kutusu (yön ver / devam et), Durdur, plan listesi, dosya bağlantıları.
+    Tasarım değil; brief'teki arayüz ayrıca yapılacak.
+- Doğrulamalar: `pnpm typecheck` 5 paket geçti; `pnpm test` 32 test, 28 geçti, 4 Postgres testi
+  atlandı; `scripts/test-db.sh` sunucu 12/12 geçti; `pnpm --filter @setustu/web build` geçti.
+  Web arayüzü tarayıcıda denenmedi; gerçek modelle uçtan uca hâlâ ÇALIŞTIRILMADI.
+- Açık riskler: geçmiş her çalıştırma sonunda yazılır; çalıştırma ortasında sunucu çökerse o
+  çalıştırmanın mesajları kaybolur (olaylar kalır). Uzun konuşmada geçmiş sınırsız büyür
+  (sıkıştırma yok). Kimlik doğrulama yok.
+- Sıradaki adım: UX görsel yön ve iş görünümü prototipi; model erişimi gelince uçtan uca deneme.
+
+## Faz 3 başlangıcı: 2026-12-15
+
+- Yapılanlar:
+  - Postgres kalıcılığı: `apps/server/src/persistence.ts` (şema: `jobs`, `job_events`,
+    `approvals`; `migrate`, `failInterrupted`). `JobStore` her değişikliği iş başına sıralı
+    kuyrukla yazar; bitmiş iş bellekten düşer, kayıttan okunur. `DATABASE_URL` yoksa bellek içi.
+  - `scripts/test-db.sh`: geçici Postgres konteyneri açar, sunucu testlerini çalıştırır, siler.
+  - UX keşfi: `docs/design/DESIGN_BRIEF.md` (görevler, referans desenler, bilgi mimarisi,
+    iş görünümü anatomisi, kararlar, kısıtlar, açık sorular).
+- Doğrulamalar:
+  - `pnpm typecheck`: 5 paket geçti.
+  - `pnpm test`: 21 test; 18 geçti, 3 Postgres testi veritabanı olmadığı için atlandı.
+  - `scripts/test-db.sh` (postgres:17-alpine): sunucu testleri 7/7 geçti; geride konteyner kalmadı.
+  - Gerçek modelle uçtan uca iş ve gerçek sandbox: hâlâ ÇALIŞTIRILMADI. Yerel model yok
+    (Ollama boş), sandbox için Python imajı yok, API anahtarı yok.
+- Açık riskler: onaylayan kişi kaydı yok (kimlik doğrulama yok); sunucu yeniden başlarken bekleyen
+  onaylar kaybolur (iş başarısız işaretlenir).
+- Sıradaki adım:
+  1. UX: görsel yön alternatifleri ve iş görünümü prototipi (brief §3).
+  2. Arka uç: işi konuşma dizisine çevirmek (mesaj ekleme, durdurma), plan aracı, çıktı
+     dosyaları uç noktası (brief §2 Kısıtlar).
+  3. Uçtan uca deneme için model erişimi ve sandbox imajı.
+
+## Faz 2: 2026-12-15
 
 - Yapılanlar:
   - Faz 0: OpenCode ve LiteLLM araştırması (`.setustu/research/2026-12-15-faz0-host-gateway/`),

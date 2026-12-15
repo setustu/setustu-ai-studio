@@ -1,20 +1,12 @@
 // Ajanın araçları. Dosya araçları yalnız işin klasöründe çalışır; betikler yalnız sandbox'ta.
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
-import { dirname, isAbsolute, relative, resolve } from 'node:path'
+import type { PlanItem } from '@setustu/shared'
 import type { Registry } from '@setustu/skills'
 import type { Tool } from './loop.ts'
+import { readVersion, writeVersioned } from './files.ts'
 
 const str = (v: unknown, field: string): string => {
   if (typeof v !== 'string' || !v) throw new Error(`${field} gerekli`)
   return v
-}
-
-/** Yolu iş klasörünün içinde tutar; dışarı çıkan yol hata verir. */
-export function inside(root: string, p: string): string {
-  const full = resolve(root, p)
-  const rel = relative(root, full)
-  if (rel.startsWith('..') || isAbsolute(rel)) throw new Error(`İş klasörü dışında yol: ${p}`)
-  return full
 }
 
 export function skillTools(registry: Registry): Tool[] {
@@ -28,31 +20,66 @@ export function skillTools(registry: Registry): Tool[] {
   ]
 }
 
-export function fileTools(jobDir: string): Tool[] {
+export function fileTools(jobDir: string, onWrite?: (f: { path: string; version: number; bytes: number }) => void): Tool[] {
   return [
     {
       name: 'read_file',
       description: 'İş klasöründeki bir dosyayı okur.',
       parameters: { type: 'object', properties: { path: { type: 'string' } }, required: ['path'] },
-      run: async (i) => (await readFile(inside(jobDir, str(i.path, 'path')), 'utf8')).slice(0, 100_000),
+      run: async (i) => (await readVersion(jobDir, str(i.path, 'path'))).toString('utf8').slice(0, 100_000),
     },
     {
       name: 'write_file',
-      description: 'İş klasörüne dosya yazar (varsa üzerine yazar).',
+      description: 'İş klasörüne dosya yazar. Var olan dosyanın yeni sürümünü oluşturur; eski sürümler saklanır.',
       parameters: {
         type: 'object',
         properties: { path: { type: 'string' }, content: { type: 'string' } },
         required: ['path', 'content'],
       },
       run: async (i) => {
-        const full = inside(jobDir, str(i.path, 'path'))
-        const content = typeof i.content === 'string' ? i.content : ''
-        await mkdir(dirname(full), { recursive: true })
-        await writeFile(full, content, 'utf8')
-        return `Yazıldı: ${i.path} (${Buffer.byteLength(content)} bayt)`
+        const w = await writeVersioned(jobDir, str(i.path, 'path'), typeof i.content === 'string' ? i.content : '')
+        onWrite?.(w)
+        return `Yazıldı: ${w.path} (sürüm ${w.version}, ${w.bytes} bayt)`
       },
     },
   ]
+}
+
+const PLAN_STATUS = new Set(['pending', 'in_progress', 'completed'])
+
+/** Ajanın adım listesi; istemcide plan şeridi olarak görünür. */
+export function planTool(onPlan: (items: PlanItem[]) => void): Tool {
+  return {
+    name: 'update_plan',
+    description:
+      'Çok adımlı işte, başlarken adımları yaz; her adım bitince listeyi güncelle. Tam listeyi gönder; aynı anda en çok bir adım in_progress olur.',
+    parameters: {
+      type: 'object',
+      properties: {
+        items: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: { content: { type: 'string' }, status: { type: 'string', enum: ['pending', 'in_progress', 'completed'] } },
+            required: ['content', 'status'],
+          },
+        },
+      },
+      required: ['items'],
+    },
+    run: async (i) => {
+      if (!Array.isArray(i.items) || !i.items.length || i.items.length > 30) throw new Error('items 1-30 adım olmalı')
+      const items: PlanItem[] = i.items.map((x: unknown) => {
+        const o = (x ?? {}) as Record<string, unknown>
+        const status = String(o.status)
+        if (typeof o.content !== 'string' || !o.content.trim() || !PLAN_STATUS.has(status)) throw new Error('geçersiz adım')
+        return { content: o.content.trim().slice(0, 300), status: status as PlanItem['status'] }
+      })
+      if (items.filter((x) => x.status === 'in_progress').length > 1) throw new Error('en çok bir adım in_progress olabilir')
+      onPlan(items)
+      return `Plan güncellendi (${items.filter((x) => x.status === 'completed').length}/${items.length} tamam)`
+    },
+  }
 }
 
 export interface ScriptRun {

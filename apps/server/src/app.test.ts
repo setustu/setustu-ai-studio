@@ -30,7 +30,7 @@ async function setup(m: ModelClient) {
   return createApp({ registry, model: m, sandbox, jobsDir: await mkdtemp(join(tmpdir(), 'jobs-')), allowedOrigins: ['http://localhost:3000'] })
 }
 
-const until = async (f: () => boolean) => { for (let i = 0; i < 200 && !f(); i++) await new Promise((r) => setTimeout(r, 5)) }
+const until = async (f: () => Promise<boolean>) => { for (let i = 0; i < 200 && !(await f()); i++) await new Promise((r) => setTimeout(r, 5)) }
 
 test('skill listesi döner', async () => {
   const { app } = await setup(model([]))
@@ -50,25 +50,109 @@ test('iş onay kapısında durur, onaydan sonra biter', async () => {
   const res = await app.request('/api/jobs', { method: 'POST', body: JSON.stringify({ task: 'x', tier: 'e' }) })
   assert.equal(res.status, 201)
   const { id } = (await res.json()) as { id: string }
-  await until(() => store.get(id)?.status === 'needs_approval')
-  assert.equal(store.get(id)?.status, 'needs_approval')
+  await until(async () => (await store.get(id))?.status === 'needs_approval')
+  assert.equal((await store.get(id))?.status, 'needs_approval')
 
-  const events = store.subscribe(id, () => {})!
+  const events = (await store.subscribe(id, () => {}))!
   const approval = events.past.find((e) => e.type === 'approval')
   assert.ok(approval && approval.type === 'approval')
   const ok = await app.request(`/api/approvals/${approval.request.id}`, { method: 'POST', body: JSON.stringify({ approved: true }) })
   assert.equal(ok.status, 200)
-  await until(() => store.get(id)?.status === 'done')
-  assert.equal(store.get(id)?.status, 'done')
-  assert.ok((store.get(id)?.usage.costUsd ?? 0) > 0)
+  await until(async () => (await store.get(id))?.status === 'done')
+  const done = await store.get(id)
+  assert.equal(done?.status, 'done')
+  assert.ok((done?.usage.costUsd ?? 0) > 0)
 })
 
 test('SSE geçmiş olayları ve bitişi gönderir', async () => {
   const { app, store } = await setup(model([]))
   const res = await app.request('/api/jobs', { method: 'POST', body: JSON.stringify({ task: 'x' }) })
   const { id } = (await res.json()) as { id: string }
-  await until(() => store.get(id)?.status === 'done')
+  await until(async () => (await store.get(id))?.status === 'done')
   const text = await (await app.request(`/api/jobs/${id}/events`)).text()
   assert.match(text, /event: usage/)
   assert.match(text, /"status":"done"/)
+})
+
+/** İlk çağrıda serbest bırakılana kadar bekleyen model; gördüğü mesajları kaydeder. */
+function gated() {
+  let release!: () => void
+  const gate = new Promise<void>((r) => { release = r })
+  const seen: string[][] = []
+  const m: ModelClient = {
+    async chat({ messages, signal }) {
+      seen.push(messages.filter((x) => x.role === 'user').map((x) => (x as { content: string }).content))
+      if (seen.length === 1) {
+        await new Promise<void>((resolve, reject) => {
+          gate.then(resolve)
+          signal?.addEventListener('abort', () => reject(new Error('aborted')))
+        })
+      }
+      return { content: `yanıt ${seen.length}`, toolCalls: [], promptTokens: 1, completionTokens: 1, costUsd: 0.001 }
+    },
+  }
+  return { m, release, seen }
+}
+
+const post = (body: unknown) => ({ method: 'POST', body: JSON.stringify(body) })
+
+test('çalışan işe mesaj yön verir; bitmiş iş aynı konuşmada sürer', async () => {
+  const g = gated()
+  const { app, store } = await setup(g.m)
+  const { id } = (await (await app.request('/api/jobs', post({ task: 'ilk görev' }))).json()) as { id: string }
+  await until(async () => g.seen.length === 1)
+
+  const steer = await app.request(`/api/jobs/${id}/messages`, post({ content: 'kısa tut' }))
+  assert.deepEqual(await steer.json(), { mode: 'steered' })
+  g.release()
+  await until(async () => (await store.get(id))?.status === 'done')
+  assert.deepEqual(g.seen[1], ['ilk görev', 'kısa tut'])
+
+  const cont = await app.request(`/api/jobs/${id}/messages`, post({ content: 'şimdi İngilizcesi' }))
+  assert.deepEqual(await cont.json(), { mode: 'continued' })
+  await until(async () => g.seen.length === 3 && (await store.get(id))?.status === 'done')
+  assert.deepEqual(g.seen[2], ['ilk görev', 'kısa tut', 'şimdi İngilizcesi'])
+
+  const sse = await (await app.request(`/api/jobs/${id}/events`)).text()
+  assert.equal(sse.match(/event: user_message/g)?.length, 3)
+})
+
+test('durdurma çalışan işi iptal eder, bekleyen onayı reddeder', async () => {
+  const g = gated()
+  const { app, store } = await setup(g.m)
+  const { id } = (await (await app.request('/api/jobs', post({ task: 'x' }))).json()) as { id: string }
+  await until(async () => g.seen.length === 1)
+  assert.equal((await app.request(`/api/jobs/${id}/stop`, post({}))).status, 200)
+  await until(async () => (await store.get(id))?.status === 'cancelled')
+  assert.equal((await store.get(id))?.status, 'cancelled')
+  assert.equal((await app.request(`/api/jobs/${id}/stop`, post({}))).status, 409)
+})
+
+test('çıktı dosyaları listelenir, sürümle ve güvenli başlıkla verilir', async () => {
+  const { app, store } = await setup(model([
+    { name: 'update_plan', args: { items: [{ content: 'taslak', status: 'in_progress' }] } },
+    { name: 'write_file', args: { path: 'out/liste.md', content: 'v1' } },
+    { name: 'write_file', args: { path: 'out/liste.md', content: 'v2' } },
+  ]))
+  const { id } = (await (await app.request('/api/jobs', post({ task: 'x' }))).json()) as { id: string }
+  await until(async () => (await store.get(id))?.status === 'done')
+
+  const files = (await (await app.request(`/api/jobs/${id}/files`)).json()) as { path: string; version: number }[]
+  assert.deepEqual(files.map((f) => [f.path, f.version]), [['out/liste.md', 2]])
+  const cur = await app.request(`/api/jobs/${id}/files/out/liste.md`)
+  assert.equal(await cur.text(), 'v2')
+  assert.match(cur.headers.get('content-security-policy') ?? '', /sandbox/)
+  assert.equal(await (await app.request(`/api/jobs/${id}/files/out/liste.md?v=1`)).text(), 'v1')
+  assert.equal((await app.request(`/api/jobs/${id}/files/out/yok.md`)).status, 404)
+  assert.equal((await app.request(`/api/jobs/${id}/files/..%2F..%2Fetc%2Fpasswd`)).status, 400)
+  assert.equal((await app.request(`/api/jobs/${id}/files/.studio/versions/out/liste.md/1`)).status, 400)
+
+  const sse = await (await app.request(`/api/jobs/${id}/events`)).text()
+  assert.match(sse, /event: plan/)
+  assert.match(sse, /"type":"file","path":"out\/liste.md","version":2/)
+})
+
+test('bilinmeyen işe mesaj 404', async () => {
+  const { app } = await setup(model([]))
+  assert.equal((await app.request('/api/jobs/yok/messages', post({ content: 'a' }))).status, 404)
 })
