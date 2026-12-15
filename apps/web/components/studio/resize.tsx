@@ -7,7 +7,7 @@ import { cn } from '@/lib/utils'
 export interface WidthSpec { key: string; initial: number; min: number; max: number }
 
 export const SIDEBAR_WIDTH: WidthSpec = { key: 'setustu-w-sidebar', initial: 256, min: 200, max: 420 }
-export const PANEL_WIDTH: WidthSpec = { key: 'setustu-w-panel', initial: 480, min: 320, max: 960 }
+export const PANEL_WIDTH: WidthSpec = { key: 'setustu-w-panel', initial: 480, min: 320, max: 3000 }
 
 const clamp = (v: number, s: WidthSpec) => Math.round(Math.min(s.max, Math.max(s.min, v)))
 

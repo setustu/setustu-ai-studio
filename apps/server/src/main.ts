@@ -9,6 +9,7 @@ import { migrate, pgPersistence, type Persistence } from './persistence.ts'
 import { SettingsStore, settingsModel } from './settings.ts'
 import { ProjectStore } from './projects.ts'
 import { RemoteBrowsers } from './browser.ts'
+import { DesktopBrowsers } from './desktop.ts'
 
 const here = (p: string) => fileURLToPath(new URL(p, import.meta.url))
 const env = process.env
@@ -43,11 +44,13 @@ const projects = await ProjectStore.load(env.PROJECTS_FILE ?? here('../../../.da
 
 // Canlı tarayıcı: Chromium ilk kullanımda başlar (Playwright önbelleğindeki sürüm). BROWSER=off kapatır.
 const browsers = env.BROWSER === 'off' ? undefined : new RemoteBrowsers()
-for (const sig of ['SIGINT', 'SIGTERM'] as const) process.once(sig, () => { void browsers?.shutdown().finally(() => process.exit(0)) })
+const desktop = new DesktopBrowsers()
+for (const sig of ['SIGINT', 'SIGTERM'] as const) process.once(sig, () => { void Promise.all([browsers?.shutdown(), desktop.shutdown()]).finally(() => process.exit(0)) })
 
 const { app } = createApp({
   projects,
   ...(browsers ? { browsers } : {}),
+  desktop,
   ...(persistence ? { persistence } : {}),
   registry,
   model: settingsModel(settings),
@@ -59,5 +62,5 @@ const { app } = createApp({
 
 const port = Number(env.PORT ?? 8787)
 serve({ fetch: app.fetch, hostname: '127.0.0.1', port }, () => {
-  console.log(`Setüstü Studio sunucusu http://127.0.0.1:${port} (${registry.list().length} skill)`)
+  console.log(`Setüstü AI Studio sunucusu http://127.0.0.1:${port} (${registry.list().length} skill)`)
 })

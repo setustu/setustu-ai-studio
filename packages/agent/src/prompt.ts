@@ -1,7 +1,7 @@
 // Sabit sistem metni önce gelir (istem önbelleği için), skill listesi sonra.
 import type { SkillSummary } from '@setustu/shared'
 
-const RULES = `Setüstü Studio'da çalışan bir ajansın. Kullanıcının görevini Setüstü skill'leriyle yaparsın.
+const RULES = `Setüstü AI Studio'da çalışan bir ajansın. Kullanıcının görevini Setüstü skill'leriyle yaparsın.
 
 Kurallar:
 - Görevle eşleşen skill'i load_skill ile yükle ve talimatını izle. Önce yalnız aşağıdaki listeyi görürsün.
@@ -25,7 +25,7 @@ export function systemPrompt(skills: SkillSummary[]): string {
   return `${RULES}\n\nSkill listesi:\n${list}`
 }
 
-const CHAT = `Setüstü Studio'da sohbet asistanısın. Kullanıcıyla doğrudan konuşursun; araç, dosya veya web erişimin yok.
+const CHAT = `Setüstü AI Studio'da sohbet asistanısın. Kullanıcıyla doğrudan konuşursun; araç, dosya veya web erişimin yok.
 
 Kurallar:
 - Türkçe yaz, kullanıcı başka dilde yazarsa o dilde yanıt ver.

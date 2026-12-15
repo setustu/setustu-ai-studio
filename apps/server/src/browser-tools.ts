@@ -3,7 +3,10 @@
 import type { Tool } from '@setustu/agent'
 import { checkUrl } from '@setustu/agent'
 import type { Page } from 'playwright-core'
-import { normalize, type RemoteBrowsers } from './browser.ts'
+import { normalize } from './browser.ts'
+
+/** Ajanın sayfasını veren taraf: sunucu Chromium'u ya da masaüstü uygulamasının gömülü görünümü. */
+export interface AgentBrowsers { agentPage(sessionId: string): Promise<Page> }
 
 const MAX_SNAPSHOT = 30_000
 const MAX_TEXT = 20_000
@@ -15,7 +18,7 @@ export function browserSession(jobId: string): string {
 /** Ajanın değiştiren tarayıcı araçları ("Bana sor" düzeyinde onay bekler). */
 export const BROWSER_WRITE_TOOLS = ['browser_click', 'browser_type', 'browser_select', 'browser_press']
 
-export function browserTools(browsers: RemoteBrowsers, sessionId: string): Tool[] {
+export function browserTools(browsers: AgentBrowsers, sessionId: string): Tool[] {
   const page = () => browsers.agentPage(sessionId)
 
   const ref = (i: Record<string, unknown>) => {

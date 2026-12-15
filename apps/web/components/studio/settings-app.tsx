@@ -17,6 +17,8 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { API, api } from '@/lib/api'
 import { cn } from '@/lib/utils'
 import { getTheme, setTheme, type ThemeMode } from '@/lib/theme'
+import { desktopBridge, type GatewayBridge } from '@/lib/desktop'
+import { GatewaySettings } from './gateway-settings'
 import { ResizableSidebarProvider } from './resize'
 import { AppSidebar } from './sidebar'
 
@@ -87,6 +89,10 @@ export function SettingsApp() {
   const [skillCount, setSkillCount] = useState<number | null>(null)
   const [theme, setThemeState] = useState<ThemeMode>('system')
   const [active, setActive] = useState<string>(SECTIONS[0].id)
+  // Masaüstü uygulamasında Gateway bölümü görünür (köprü ilk boyamadan sonra okunur).
+  const [gateway, setGateway] = useState<GatewayBridge | null>(null)
+  useEffect(() => { setGateway(desktopBridge()?.gateway ?? null) }, [])
+  const sections = useMemo(() => (gateway ? [{ id: 'gateway', label: 'Setüstü AI Gateway' }, ...SECTIONS] : [...SECTIONS]), [gateway])
 
   const runTest = useCallback(async (u?: SettingsUpdate) => {
     setTesting(true)
@@ -117,14 +123,14 @@ export function SettingsApp() {
   // Kaydırırken soldaki bölüm menüsü etkin bölümü izler.
   useEffect(() => {
     if (!form) return
-    const els = SECTIONS.map((s) => document.getElementById(s.id)).filter((e): e is HTMLElement => !!e)
+    const els = sections.map((s) => document.getElementById(s.id)).filter((e): e is HTMLElement => !!e)
     const io = new IntersectionObserver((entries) => {
       const top = entries.filter((e) => e.isIntersecting).sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top)[0]
       if (top) setActive(top.target.id)
     }, { rootMargin: '-15% 0px -70% 0px' })
     els.forEach((e) => io.observe(e))
     return () => io.disconnect()
-  }, [form])
+  }, [form, sections])
 
   const errors = useMemo(() => (form ? validate(form) : {}), [form])
   const changes = useMemo(() => (saved && form ? diff(saved, form) : {}), [saved, form])
@@ -180,7 +186,7 @@ export function SettingsApp() {
         <div className="mx-auto flex w-full max-w-5xl gap-10 px-4 pb-32 pt-8 md:px-8">
           <nav aria-label="Ayar bölümleri" className="sticky top-20 hidden h-fit w-44 shrink-0 lg:block">
             <ul className="flex flex-col gap-0.5 text-sm">
-              {SECTIONS.map((s) => (
+              {sections.map((s) => (
                 <li key={s.id}>
                   <a
                     href={`#${s.id}`}
@@ -212,6 +218,8 @@ export function SettingsApp() {
                 </CardContent>
               </Card>
             )}
+
+            {gateway && <div className="mb-6"><GatewaySettings bridge={gateway} id="gateway" /></div>}
 
             {!form && !loadError && <LoadingCards />}
 

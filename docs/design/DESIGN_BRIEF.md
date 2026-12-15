@@ -1,4 +1,4 @@
-# Tasarım Brief'i: Setüstü Studio uygulama arayüzü
+# Tasarım Brief'i: Setüstü AI Studio uygulama arayüzü
 
 > 2026-12-15 · Aşama: keşif tamam, yön bekliyor · İlgili: `docs/adr/0001-yol-b-mimari.md`
 
@@ -188,7 +188,7 @@ Bu yalnız bölge yerleşimidir; görsel yön sonraki aşamada seçilir.
 | Hareket | Ölçülü: yalnız yeni adım girişi | Ölçülü: durum değişimi, ilerleme | Ölçülü: denetim sonucu belirişi |
 | Risk | Uzun işlerde ilerleme daha az göze çarpar | Teknik olmayan kullanıcıya ağır gelir | Denetim betiği olmayan skill'lerde kahraman alanı boş kalır |
 
-**Rakip testi:** üç cümlede de "Setüstü Studio" yerine genel bir sohbet aracının adı konunca
+**Rakip testi:** üç cümlede de "Setüstü AI Studio" yerine genel bir sohbet aracının adı konunca
 cümle doğru olmuyor: onlarda iş başına maliyet kaydı, modelden bağımsız onay kapısı ve skill
 denetim betiği yok. Geçti.
 

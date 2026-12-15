@@ -37,10 +37,10 @@ export function AppSidebar({ jobs, activeId, onSelect, onNew, current }: Props) 
       <SidebarHeader>
         <SidebarMenu>
           <SidebarMenuItem>
-            <SidebarMenuButton size="lg" onClick={onNew} aria-label="Setüstü Studio ana sayfa">
+            <SidebarMenuButton size="lg" onClick={onNew} aria-label="Setüstü AI Studio ana sayfa">
               <div className="flex aspect-square size-8 items-center justify-center rounded-md bg-primary text-sm font-semibold text-primary-foreground">S</div>
               <div className="grid flex-1 text-left leading-tight">
-                <span className="truncate text-sm font-semibold">Setüstü Studio</span>
+                <span className="truncate text-sm font-semibold">Setüstü AI Studio</span>
                 <span className="truncate text-xs text-muted-foreground">Çalışma alanı</span>
               </div>
             </SidebarMenuButton>

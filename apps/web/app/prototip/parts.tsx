@@ -72,7 +72,7 @@ export function AppSidebar({ state, approvals }: { state: RunState; approvals: n
             <SidebarMenuButton size="lg" className="data-[state=open]:bg-sidebar-accent">
               <div className="flex aspect-square size-8 items-center justify-center rounded-md bg-primary text-sm font-semibold text-primary-foreground">S</div>
               <div className="grid flex-1 text-left leading-tight">
-                <span className="truncate text-sm font-semibold">Setüstü Studio</span>
+                <span className="truncate text-sm font-semibold">Setüstü AI Studio</span>
                 <span className="truncate text-xs text-muted-foreground">E-ticaret projesi</span>
               </div>
             </SidebarMenuButton>

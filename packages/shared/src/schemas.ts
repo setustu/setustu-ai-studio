@@ -36,7 +36,7 @@ export const BrowserAction = z.discriminatedUnion('type', [
   z.object({ type: z.literal('wheel'), x: Coord, y: Coord, dx: z.number().min(-5000).max(5000), dy: z.number().min(-5000).max(5000) }),
   z.object({ type: z.literal('key'), key: z.string().min(1).max(32), mods: Mods }),
   z.object({ type: z.literal('text'), text: z.string().min(1).max(5000) }),
-  z.object({ type: z.literal('resize'), w: z.number().int().min(200).max(3000), h: z.number().int().min(200).max(3000) }),
+  z.object({ type: z.literal('resize'), w: z.number().int().min(200).max(3000), h: z.number().int().min(200).max(3000), mobile: z.boolean().default(false) }),
 ])
 export type BrowserAction = z.infer<typeof BrowserAction>
 export const BrowserState = z.object({

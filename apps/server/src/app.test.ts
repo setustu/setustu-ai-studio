@@ -279,3 +279,14 @@ test('canlı tarayıcı kapalıyken uçlar 503, geçersiz oturum ve eylem redded
   assert.equal((await app.request('/api/browser/abcdefgh-1234/stream')).status, 503)
   assert.equal((await app.request('/api/browser/abcdefgh-1234/action', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ type: 'navigate', url: 'x.com' }) })).status, 503)
 })
+
+test('masaüstü kaydı yalnız yerel uygulamadan kabul edilir', async () => {
+  const { DesktopBrowsers } = await import('./desktop.ts')
+  const { app } = createApp({ registry, model: model([]), sandbox, jobsDir: await mkdtemp(join(tmpdir(), 'jobs-')), allowedOrigins: ['http://localhost:3000'], desktop: new DesktopBrowsers() })
+  const fromPage = await app.request('/api/desktop/register', {
+    method: 'POST', headers: { 'content-type': 'application/json', origin: 'https://kotu.example' }, body: JSON.stringify({ port: 30000 }),
+  })
+  assert.equal(fromPage.status, 403)
+  const events = await app.request('/api/desktop/events', { headers: { origin: 'http://localhost:3300' } })
+  assert.equal(events.status, 403)
+})

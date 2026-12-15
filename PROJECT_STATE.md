@@ -4,6 +4,73 @@
 
 - Faz 3 (MVP), Claude Code, dal `feat/faz3`. Kalıcılık, konuşma ve UX brief commit edildi (bu dosyayı içeren commit); arayüz ve uçtan uca deneme sürüyor.
 
+## Setüstü AI Gateway Studio'nun içinde (2026-12-15) · commit edildi (bu dosyayı içeren commit)
+
+- Karar: `docs/adr/0003-gateway-studio-icinde.md`. Ayrı SwiftUI uygulaması yerine `packages/gateway`
+  (Node, belgedeki HTTP sözleşmesi) + masaüstü yöneticisi + Ayarlar bölümü. Eski uygulamaya
+  (`~/Desktop/yeni-setustu/ai-gateway`) dokunulmadı.
+- `packages/gateway`: `src/gateway.ts` (yönlendirme, güvenlik, SSE, Claude/Codex/HTTP sağlayıcıları),
+  `src/key.ts`, `src/main.ts` (hazır satırı, `GATEWAY_ERROR`), giriş betikleri, `README.md`, 12 test.
+- `apps/desktop/src/gateway-manager.ts` (+6 test): başlat/durdur, kapı dolu nedeni, durdurma bitmeden yeniden
+  başlatmama, oturumluk OpenAI anahtarı, bağlantı testi (190 sn). `main.mts`'de IPC `gateway:*` (yalnız ana
+  pencere), uygulama/pencere kapanınca Gateway kapanır; otomatik başlatma `userData/gateway.json`.
+  `preload.cts` → `setustuDesktop.gateway`. Gateway anahtarı arayüze gitmez (maskeli), kopyalama ana süreçte.
+- Web: `components/studio/gateway-settings.tsx`, Ayarlar'da yalnız masaüstünde görünen ilk bölüm.
+- Doğrulama: verify-ui (typecheck, testler: desktop 11, shared 4, gateway 12, web 11, skills 3, agent 21,
+  server 23, web build) temiz. Electron'da canlı: Gateway 8317'de başladı, `claude-opus` ve `chatgpt`
+  bağlantı testleri "OK" döndü. Local sekmesi ve OpenAI API kipi canlı denenmedi (yerel sunucu/anahtar yok).
+- Açık: eski Gateway uygulaması 8317'yi tutarsa Studio'nunki "kapı kullanımda" hatası verir (otomatik
+  sonlandırma yok). Gateway araç çağrısı desteklemez; Studio'nun iş kipi bu adresle araç kullanamaz.
+- Sıradaki: Local sekmesini Ollama/LM Studio açıkken denemek; paketlenmiş (.app) sürümde Gateway
+  yolunu (`SETUSTU_GATEWAY_DIR`) ele almak.
+
+## Masaüstü kabuğu: Electron ve gömülü tarayıcı (2026-12-15) · commit edildi (bu dosyayı içeren commit)
+
+- Karar: `docs/adr/0002-masaustu-electron.md` (ADR 0001'deki Tauri yerine Electron, kullanıcı onayıyla).
+- Yeni `apps/desktop` (Electron 45.7.0; `pnpm-workspace.yaml` içinde `allowBuilds: electron`). Çalıştırma:
+  sunucu ve web açıkken `pnpm dev:desktop`. Ortam: `STUDIO_URL` (varsayılan :3300), `STUDIO_API` (:8788).
+  - `src/main.mts`: pencere, sid başına WebContentsView (`persist:setustu-web`), adres/şema/özel ağ koruması,
+    cihaz ölçüsü (`enableDeviceEmulation`), IPC (yalnız Studio penceresinden), 127.0.0.1'de rastgele CDP kapısı,
+    sunucuya kayıt ve `/api/desktop/events` akışı.
+  - `src/preload.cts`: `window.setustuDesktop.browser` köprüsü. `src/policy.ts` + test.
+- Sunucu: `src/desktop.ts` (`DesktopBrowsers`, `connectOverCDP`, sayfa nesnesi hedef başına önbellekte),
+  `/api/desktop/register|views|events` (yalnız yerel, Origin'siz). Ajan araçları masaüstü bağlıysa gömülü
+  görünümü, değilse sunucu Chromium'unu kullanır (`AgentBrowsers` arayüzü).
+- Web: `lib/desktop.ts`; tarayıcı paneli masaüstünde akış yerine görünümü sahneye yerleştirir, menü/pencere
+  açıkken gizler. Cihaz ölçüleri masaüstünde görünüm ölçeklenerek uygulanır ("Gerçek boyut" kapalı).
+- Hata: aynı bağlantıda bir hedef için ikinci sayfa nesnesi dönebiliyordu, ajanın görüntü numaraları ([ref])
+  tıklamada bulunamıyordu. Sayfa nesnesi önbelleğe alınarak düzeltildi.
+- Doğrulama: typecheck (6 paket) temiz; testler desktop 5, shared 4, web 11, skills 3, agent 21, server 23
+  (+5 Postgres testi atlandı, TEST_DATABASE_URL yok); web build tamam. Uygulama açılıp kullanıcının
+  gezdiği esensogutma.com görünümünde ajan araçlarıyla görüntü + arama düğmesine tıklama + Escape betikle denendi.
+- Açık riskler: CDP kapısı makinedeki her yerel sürece açık (ADR 0002). Dağıtım paketi/imzalama yok.
+  Windows denenmedi. Panelin açılır menüleri dışında arayüz katmanları (ör. bildirim) görünümün altında kalabilir.
+- Uygulama ikonu: `apps/desktop/assets/icon.png` (kullanıcının verdiği görselden 1024 px). Geliştirme sürümünde
+  Dock ve pencere ikonu olarak ayarlanıyor; paket için .icns henüz üretilmedi.
+- Sıradaki adım: kullanıcı geri bildirimi; dağıtım öncesi CDP kapısını kaldırma veya belirteçle koruma.
+
+## Görünüm ölçüleri, geniş panel, sekme taşıma (2026-12-15) · commit edildi (bu dosyayı içeren commit)
+
+- Tarayıcı görünüm ölçüsü: Panele sığdır / Masaüstü 1440×900 / Tablet 768×1024 / Mobil 390×844; sabit ölçü
+  panele ölçeklenir, "Gerçek boyut (%100)" ile küçültülmez ve kaydırılır. Tablet ve mobilde dokunmatik ve mobil
+  tarayıcı kimliği (UA) açılır. Seçim tarayıcıda saklanır.
+- Kare yakalama `page.screenshot({ scale: 'device' })` ile: ayrı CDP oturumundan alınan görüntü görünüm alanı
+  değişikliğini izlemiyordu (ölçü değişince eski boyutta kalıyordu). Ölçü değişince bir kare elle alınır.
+- Yan panel ana alanın %75'ine kadar genişler; panel çubuğundaki düğmeyle tam genişliğe alınır (sohbet gizlenir).
+- Panel sekmeleri sürükle bırak ya da ⌘⇧←/→ ile yer değiştirir.
+- Hız: hareket sırasında ekran akışının 1x kareleri hemen gönderilir, akış 180 ms durulunca 2x keskin kare
+  alınır (önce her değişiklikte yavaş tam ekran görüntüsü alınıyordu). Fare hareketleri eylem sırasına girmez;
+  biri yoldayken yalnız son konum bekletilir. Kaydırmada ~33 kare/sn, ortalama 72 KB ölçüldü.
+- Yükleme çubuğu takılı kalıyordu: sayfa içi adres değişiminde (#, pushState) framenavigated "yükleniyor" açıyor,
+  kapatan olay gelmiyordu. Artık CDP Page.frameStartedLoading/frameStoppedLoading (ana çerçeve) kullanılıyor;
+  esensogutma.com'da ~1 sn açık kalıp kapandığı, 12 sn boyunca kapalı kaldığı betikle ölçüldü.
+- Sınır: bu yaklaşım ekran paylaşımı gibidir (sunucu Chromium'unun kareleri akar). Yerel ve akıcı tarayıcı için
+  masaüstü kabuğunda gömülü webview gerekir; karar kullanıcıda.
+- İmleç: fare hareketinde sayfadaki öğenin imleci okunur (bağlantı/düğmede el, yazı alanında yazı imleci) ve
+  panele `cursor` olayıyla gelir; yalnız bilinen imleç adları uygulanır.
+- Doğrulamalar: verify-ui.sh geçti. Panelde: mobil kare 780×1688, tablet 1536×2048 (%85 ölçek), panel oranı 0.75,
+  sekme sürükle bırak sırası değişti. Sunucuda betikle ölçü değişimi denendi.
+
 ## Ajan tarayıcı araçları, keskin kareler (2026-12-15)
 
 - Ajan, panelde görünen Chromium oturumunu kullanır (`apps/server/src/browser-tools.ts`): browser_navigate,

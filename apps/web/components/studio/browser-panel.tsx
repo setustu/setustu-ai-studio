@@ -2,10 +2,14 @@
 // Panel tarayıcısı: sunucuda çalışan gerçek Chromium. Ekran kareleri akar; fare, tekerlek ve klavye
 // sayfaya iletilir. Yerel ve özel ağdaki adresler (alt kaynaklar dahil) sunucuda engellenir.
 import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type PointerEvent } from 'react'
-import { ArrowLeft, ArrowRight, Bot, ExternalLink, Globe, Lock, LockOpen, RotateCw, TriangleAlert, X } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Bot, Check, ExternalLink, Globe, Lock, LockOpen, Monitor, RotateCw, Scan, Smartphone, Tablet, TriangleAlert, X } from 'lucide-react'
 import type { BrowserAction, BrowserState } from '@setustu/shared'
 import { Button } from '@/components/ui/button'
+import {
+  DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
 import { API } from '@/lib/api'
+import { desktopBridge, type DesktopBridge } from '@/lib/desktop'
 import { cn } from '@/lib/utils'
 import type { BrowseVisit } from './job-view'
 
@@ -13,6 +17,17 @@ type Mod = 'Alt' | 'Control' | 'Meta' | 'Shift'
 const mods = (e: { altKey: boolean; ctrlKey: boolean; metaKey: boolean; shiftKey: boolean }): Mod[] =>
   [e.altKey && 'Alt', e.ctrlKey && 'Control', e.metaKey && 'Meta', e.shiftKey && 'Shift'].filter(Boolean) as Mod[]
 const BUTTONS = ['left', 'middle', 'right'] as const
+
+/** Görünüm ölçüleri. "Panele sığdır" panelin boyutunu kullanır; diğerleri sabit ölçüdür ve panele ölçeklenir. */
+const DEVICES = {
+  fit: { label: 'Panele sığdır', hint: 'Panel boyutu', icon: Scan, w: 0, h: 0, mobile: false },
+  desktop: { label: 'Masaüstü', hint: '1440 × 900', icon: Monitor, w: 1440, h: 900, mobile: false },
+  tablet: { label: 'Tablet', hint: '768 × 1024', icon: Tablet, w: 768, h: 1024, mobile: true },
+  mobile: { label: 'Mobil', hint: '390 × 844', icon: Smartphone, w: 390, h: 844, mobile: true },
+} as const
+type Device = keyof typeof DEVICES
+const DEVICE_KEY = 'setustu-browser-device'
+const ACTUAL_KEY = 'setustu-browser-actual'
 
 /** sid: tarayıcı oturumu. Açık işte işin oturumu (ajanın kullandığı), yoksa kullanıcının kendi oturumu. */
 export function BrowserPanel({ visits, sid, agentActive = false }: { visits: BrowseVisit[]; sid: string; agentActive?: boolean }) {
@@ -31,13 +46,53 @@ export function BrowserPanel({ visits, sid, agentActive = false }: { visits: Bro
   const keys = useRef<HTMLTextAreaElement>(null)
   const composing = useRef(false)
   const [size, setSize] = useState<{ w: number; h: number } | null>(null)
+  const [device, setDevice] = useState<Device>('fit')
+  // %100: sabit ölçü küçültülmeden gösterilir, sahne kaydırılır.
+  const [actual, setActual] = useState(false)
+  useEffect(() => {
+    const d = localStorage.getItem(DEVICE_KEY)
+    if (d && d in DEVICES) setDevice(d as Device)
+    setActual(localStorage.getItem(ACTUAL_KEY) === '1')
+  }, [])
+  const chooseDevice = (d: Device) => { setDevice(d); localStorage.setItem(DEVICE_KEY, d) }
+  const toggleActual = () => setActual((a) => { localStorage.setItem(ACTUAL_KEY, a ? '0' : '1'); return !a })
+  const preset = DEVICES[device]
+  // Tarayıcının görünüm alanı: sığdırmada panel, aksi halde cihaz ölçüsü.
+  const target = !size ? null : device === 'fit' ? { ...size, mobile: false } : { w: preset.w, h: preset.h, mobile: preset.mobile }
   const chain = useRef<Promise<unknown>>(Promise.resolve())
+  // Masaüstü uygulamasında sayfa, pencereye gömülü gerçek bir tarayıcı görünümünde açılır; kare akışı yoktur.
+  // Köprü ilk boyamadan sonra okunur (sunucu çiziminde window yok).
+  const [desk, setDesk] = useState<DesktopBridge | undefined>(undefined)
+  useEffect(() => { setDesk(desktopBridge()) }, [])
 
-  // Eylemler sırayla gider (tıklama, yazma sırası korunur).
+  // Eylemler sırayla gider (tıklama, yazma sırası korunur). Fare hareketi sıraya girmez: biri yoldayken
+  // yalnız son konum bekletilir, böylece hareketler tıklamaları geciktirmez.
+  const post = useCallback((a: BrowserAction) =>
+    fetch(`${base}/action`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(a) }).catch(() => {}), [base])
+  const moveBusy = useRef(false)
+  const moveNext = useRef<BrowserAction | null>(null)
   const send = useCallback((a: BrowserAction) => {
-    chain.current = chain.current.then(() =>
-      fetch(`${base}/action`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(a) }).catch(() => {}))
-  }, [base])
+    if (desk) {
+      // Girdi (fare, klavye, tekerlek) gömülü görünüme doğrudan gider; yalnız gezinme komutları iletilir.
+      if (a.type === 'navigate') void desk.browser.act(sid, { type: 'navigate', url: a.url })
+      else if (a.type === 'back' || a.type === 'forward' || a.type === 'reload' || a.type === 'stop') void desk.browser.act(sid, { type: a.type })
+      return
+    }
+    if (a.type === 'move') {
+      if (moveBusy.current) { moveNext.current = a; return }
+      moveBusy.current = true
+      const run = (m: BrowserAction) => void post(m).then(() => {
+        const n = moveNext.current
+        moveNext.current = null
+        if (n) run(n)
+        else moveBusy.current = false
+      })
+      run(a)
+      return
+    }
+    chain.current = chain.current.then(() => post(a))
+  }, [post, desk, sid])
+  const [cursor, setCursor] = useState('default')
 
   // Sahne boyutu: tarayıcının görünüm alanı panelin boyutunu izler.
   useEffect(() => {
@@ -55,26 +110,68 @@ export function BrowserPanel({ visits, sid, agentActive = false }: { visits: Bro
   }, [])
 
   // Akış bir kez açılır; sonraki boyut değişiklikleri eylem olarak gider.
-  const sizeRef = useRef(size)
-  sizeRef.current = size
-  const ready = !!size
+  const sizeRef = useRef(target)
+  sizeRef.current = target
+  const ready = !!target
   useEffect(() => {
-    if (!ready) return
+    if (!desk) return
+    const off = desk.browser.onState((id, st) => { if (id === sid) { setState(st); setFatal(null) } })
+    void desk.browser.attach(sid).then((st) => { if (st) setState(st) })
+    return () => { off(); void desk.browser.detach(sid) }
+  }, [desk, sid])
+  useEffect(() => {
+    if (!ready || desk !== undefined || desktopBridge()) return
     const s = sizeRef.current!
     // Retina ekranda kareler 2x üretilir; yoksa büyütülüp bulanık görünür.
     const dpr = Math.min(2, Math.max(1, Math.round(window.devicePixelRatio || 1)))
     const es = new EventSource(`${base}/stream?w=${s.w}&h=${s.h}&dpr=${dpr}`)
     es.addEventListener('frame', (e) => { const f = JSON.parse((e as MessageEvent<string>).data) as { data: string }; setFrame(f.data) })
+    es.addEventListener('cursor', (e) => {
+      const c = (JSON.parse((e as MessageEvent<string>).data) as { cursor: string }).cursor
+      // Yalnız bilinen imleç adları (sayfanın url() imleçleri uygulanmaz).
+      setCursor(/^[a-z-]{1,20}$/.test(c) ? c : 'default')
+    })
     es.addEventListener('state', (e) => { setState(JSON.parse((e as MessageEvent<string>).data) as BrowserState); setFatal(null) })
     es.addEventListener('fatal', (e) => { setFatal((JSON.parse((e as MessageEvent<string>).data) as { message: string }).message); es.close() })
     es.onerror = () => { if (es.readyState === EventSource.CLOSED) setFatal((f) => f ?? 'Tarayıcıya bağlanılamadı. Sunucu çalışıyor mu?') }
     return () => es.close()
-  }, [ready, base])
+  }, [ready, base, desk])
+  const live = !!state
   useEffect(() => {
-    if (size && state && (size.w !== state.width || size.h !== state.height)) send({ type: 'resize', w: size.w, h: size.h })
-    // state.width/height değişince yeniden tetiklenmesin: yalnız panel boyutu değişince.
+    if (!desk) return
+    void desk.browser.device(sid, device === 'fit' ? null : { w: preset.w, h: preset.h, mobile: preset.mobile })
+  }, [desk, sid, device, preset.w, preset.h, preset.mobile])
+  useEffect(() => {
+    if (!target || !live || desk) return
+    send({ type: 'resize', w: target.w, h: target.h, mobile: target.mobile })
+    // Yalnız hedef ölçü değişince gönderilir (sunucu aynı ölçüyü yok sayar).
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [size, send])
+  }, [target?.w, target?.h, target?.mobile, live, send])
+
+  // Sabit ölçü panele sığacak şekilde küçültülür (%100 seçiliyse küçültülmez).
+  const vw = state?.width ?? target?.w ?? 0
+  const vh = state?.height ?? target?.h ?? 0
+  const fixed = device !== 'fit'
+  const scale = !fixed || !size || !vw ? 1 : actual && !desk ? 1 : Math.min(1, (size.w - 24) / vw, (size.h - 24) / vh)
+
+  // Gömülü görünüm ekran kutusunun üstüne yerleşir. Konum her karede ölçülür (panel sürüklenince de izler).
+  // Arayüzün açılır menü ve pencereleri görünümün altında kalacağı için onlar açıkken görünüm gizlenir.
+  useEffect(() => {
+    if (!desk) return
+    let raf = 0
+    let last = ''
+    const tick = () => {
+      const el = screen.current
+      const overlay = document.querySelector('[data-radix-popper-content-wrapper], [role="dialog"][data-state="open"], [role="alertdialog"]')
+      const r = el?.getBoundingClientRect()
+      const b = !r || overlay ? { x: 0, y: 0, width: 0, height: 0 } : { x: r.left, y: r.top, width: r.width, height: r.height }
+      const key = `${Math.round(b.x)},${Math.round(b.y)},${Math.round(b.width)},${Math.round(b.height)}`
+      if (key !== last) { last = key; void desk.browser.bounds(sid, b) }
+      raf = requestAnimationFrame(tick)
+    }
+    raf = requestAnimationFrame(tick)
+    return () => cancelAnimationFrame(raf)
+  }, [desk, sid])
 
   const url = state?.url && state.url !== 'about:blank' ? state.url : ''
   useEffect(() => { if (!editing) setDraft(url) }, [url, editing])
@@ -167,7 +264,7 @@ export function BrowserPanel({ visits, sid, agentActive = false }: { visits: Bro
   const loading = !!state?.loading
 
   return (
-    <div className="flex h-full min-h-0 flex-col">
+    <div className="@container/browser flex h-full min-h-0 flex-col">
       <form className="flex shrink-0 items-center gap-0.5 border-b px-2 py-1.5" onSubmit={(e) => { e.preventDefault(); navigate(draft) }} role="search" aria-label="Tarayıcı adres çubuğu">
         <Button type="button" variant="ghost" size="icon" className="size-7" disabled={!state?.canGoBack} onClick={() => send({ type: 'back' })} aria-label="Geri" title="Geri"><ArrowLeft /></Button>
         <Button type="button" variant="ghost" size="icon" className="size-7" disabled={!state?.canGoForward} onClick={() => send({ type: 'forward' })} aria-label="İleri" title="İleri"><ArrowRight /></Button>
@@ -192,6 +289,32 @@ export function BrowserPanel({ visits, sid, agentActive = false }: { visits: Bro
             className="h-full min-w-0 flex-1 bg-transparent font-mono outline-none placeholder:font-sans placeholder:text-muted-foreground"
           />
         </div>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button type="button" variant="ghost" size="sm" className="ml-0.5 h-7 gap-1 px-1.5 text-xs text-muted-foreground" aria-label={`Görünüm ölçüsü: ${preset.label}`} title="Görünüm ölçüsü">
+              <preset.icon className="size-3.5" aria-hidden />
+              {fixed && <span className="hidden font-mono tabular-nums @[28rem]/browser:inline">{Math.round(scale * 100)}%</span>}
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="w-64">
+            <DropdownMenuLabel className="text-xs text-muted-foreground">Görünüm ölçüsü</DropdownMenuLabel>
+            {(Object.keys(DEVICES) as Device[]).map((id) => {
+              const d = DEVICES[id]
+              return (
+                <DropdownMenuItem key={id} onSelect={() => chooseDevice(id)} className="gap-2.5">
+                  <d.icon className="size-4" aria-hidden />
+                  <span className="flex-1 whitespace-nowrap">{d.label}</span>
+                  <span className="font-mono text-[11px] tabular-nums text-muted-foreground">{d.hint}</span>
+                  <Check className={cn('size-3.5', device !== id && 'invisible')} aria-hidden />
+                </DropdownMenuItem>
+              )
+            })}
+            <DropdownMenuSeparator />
+            <DropdownMenuCheckboxItem checked={actual && !desk} disabled={!fixed || !!desk} onCheckedChange={toggleActual}>
+              Gerçek boyut (%100)
+            </DropdownMenuCheckboxItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
         {url && (
           <Button variant="ghost" size="icon" className="size-7" asChild>
             <a href={url} target="_blank" rel="noopener noreferrer nofollow" aria-label="Kendi tarayıcınızda açın" title="Kendi tarayıcınızda açın"><ExternalLink /></a>
@@ -218,14 +341,21 @@ export function BrowserPanel({ visits, sid, agentActive = false }: { visits: Bro
         </div>
       )}
 
-      <div ref={stage} className="relative min-h-0 flex-1 overflow-hidden bg-white">
+      <div ref={stage} className={cn('relative min-h-0 flex-1', fixed ? 'bg-muted/60' : 'bg-white', fixed && actual ? 'overflow-auto' : 'overflow-hidden')}>
+        <div className={cn(fixed && 'flex min-h-full min-w-full p-3', fixed && 'items-center justify-center')}>
         <div
           ref={screen} tabIndex={-1} role="application" aria-roledescription="uzak tarayıcı"
           aria-label={state?.title ? `Sayfa: ${state.title}` : 'Tarayıcı ekranı'}
           onPointerDown={onPointer} onPointerUp={onPointer} onPointerMove={onPointer}
           onContextMenu={(e) => e.preventDefault()}
           onFocus={() => keys.current?.focus()}
-          className={cn('absolute inset-0 cursor-default select-none outline-none', focused && 'ring-2 ring-inset ring-ring/40')}
+          style={{ cursor: url ? cursor : 'default', ...(fixed && vw ? { width: Math.round(vw * scale), height: Math.round(vh * scale) } : {}) }}
+          className={cn(
+            'select-none overflow-hidden bg-white outline-none',
+            fixed ? 'relative shrink-0 shadow-sm ring-1 ring-border' : 'absolute inset-0',
+            fixed && device !== 'desktop' && 'rounded-xl',
+            focused && (fixed ? 'ring-2 ring-ring/40' : 'ring-2 ring-inset ring-ring/40'),
+          )}
         >
           <textarea
             ref={keys} aria-label="Sayfaya yazın" autoCapitalize="off" autoComplete="off" autoCorrect="off" spellCheck={false}
@@ -237,6 +367,7 @@ export function BrowserPanel({ visits, sid, agentActive = false }: { visits: Bro
           />
           {/* eslint-disable-next-line @next/next/no-img-element */}
           {frame && url && <img src={`data:image/jpeg;base64,${frame}`} alt="" draggable={false} className="pointer-events-none size-full object-fill" />}
+        </div>
         </div>
 
         {(!url || fatal) && (

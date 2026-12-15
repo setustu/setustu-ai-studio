@@ -6,6 +6,8 @@ import { cors } from 'hono/cors'
 import { streamSSE } from 'hono/streaming'
 import { ApprovalDecision, BrowserAction, BrowseRequest, CreateJobRequest, SetPermission, CreateProject, SendMessageRequest, SettingsUpdate, UpdateProject, type JobEvent, type JobMode, type Tier } from '@setustu/shared'
 import type { Registry } from '@setustu/skills'
+import { getConnInfo } from '@hono/node-server/conninfo'
+import type { DesktopBrowsers } from './desktop.ts'
 import { BROWSER_WRITE_TOOLS, browserSession, browserTools } from './browser-tools.ts'
 import type { BrowserEvent, RemoteBrowsers } from './browser.ts'
 import { ProjectStore } from './projects.ts'
@@ -32,6 +34,8 @@ export interface Deps {
   projects?: ProjectStore
   /** Canlı tarayıcı; verilmezse panel yalnız okuma görünümünü kullanır. */
   browsers?: RemoteBrowsers
+  /** Masaüstü uygulamasının gömülü tarayıcısı; bağlıyken ajan onu kullanır. */
+  desktop?: DesktopBrowsers
 }
 
 /** Çalışan işin bellekteki durumu. */
@@ -65,6 +69,15 @@ export function createApp(d: Deps) {
     return d.budgetUsd !== undefined ? { budgetUsd: d.budgetUsd } : {}
   }
 
+  // Ajanın tarayıcısı: masaüstü uygulaması bağlıysa gömülü görünüm, değilse sunucu Chromium'u.
+  const agentBrowsers = {
+    agentPage: (sid: string) => {
+      if (d.desktop?.ready) return d.desktop.agentPage(sid)
+      if (d.browsers) return d.browsers.agentPage(sid)
+      return Promise.reject(new Error('Tarayıcı kapalı'))
+    },
+  }
+
   /** İşi (ya da sürdürmeyi) arka planda çalıştırır. */
   /** Sohbet araçsız konuşur; iş ajanın tüm araçlarıyla çalışır. */
   function toolsFor(id: string, mode: JobMode, dir: string) {
@@ -75,7 +88,7 @@ export function createApp(d: Deps) {
       scriptTool(d.registry, d.sandbox, dir),
       ...(d.sandbox.exec ? [terminalTool(d.sandbox, dir, (r) => store.emit(id, { type: 'terminal', ...r }))] : []),
       browseTool((v) => store.emit(id, { type: 'browse', ...v }), d.fetchImpl ? { fetchImpl: d.fetchImpl } : {}),
-      ...(d.browsers ? browserTools(d.browsers, browserSession(id)) : []),
+      ...(d.browsers || d.desktop ? browserTools(agentBrowsers, browserSession(id)) : []),
       planTool((items) => store.emit(id, { type: 'plan', items })),
       approvalTool,
     ]
@@ -213,7 +226,7 @@ export function createApp(d: Deps) {
       while (!stream.aborted) {
         const e = queue.shift()
         if (!e) { await new Promise<void>((r) => { wake = r }); continue }
-        await stream.writeSSE({ event: e.type, data: JSON.stringify(e.type === 'frame' ? e : e.state) })
+        await stream.writeSSE({ event: e.type, data: JSON.stringify(e.type === 'state' ? e.state : e) })
       }
       detach?.()
     })
@@ -229,6 +242,54 @@ export function createApp(d: Deps) {
     } catch (e) {
       return c.json({ error: (e as Error).message }, 409)
     }
+  })
+
+  // Masaüstü uygulaması kaydı. Yalnız bu makineden ve tarayıcı dışından (Origin başlığı olmadan) kabul edilir:
+  // bir web sayfası buraya istek atarsa Origin taşır.
+  const local = (c: Parameters<typeof getConnInfo>[0]) => {
+    if (c.req.header('origin')) return false
+    let a = ''
+    try { a = getConnInfo(c).remote.address ?? '' } catch { return false }
+    return a === '127.0.0.1' || a === '::1' || a === '::ffff:127.0.0.1'
+  }
+  app.post('/api/desktop/register', async (c) => {
+    if (!d.desktop || !local(c)) return c.json({ error: 'Yasak' }, 403)
+    const b = (await c.req.json().catch(() => null)) as { port?: unknown } | null
+    const port = Number(b?.port)
+    if (!Number.isInteger(port) || port < 1024 || port > 65535) return c.json({ error: 'Geçersiz kapı' }, 400)
+    d.desktop.register(port)
+    return c.json({ ok: true as const })
+  })
+  app.post('/api/desktop/views', async (c) => {
+    if (!d.desktop || !local(c)) return c.json({ error: 'Yasak' }, 403)
+    const b = (await c.req.json().catch(() => null)) as { sid?: unknown; targetId?: unknown } | null
+    if (typeof b?.sid !== 'string' || !SID.test(b.sid) || typeof b.targetId !== 'string' || !/^[A-F0-9]{8,64}$/i.test(b.targetId)) {
+      return c.json({ error: 'Geçersiz görünüm' }, 400)
+    }
+    d.desktop.view(b.sid, b.targetId)
+    return c.json({ ok: true as const })
+  })
+  app.get('/api/desktop/events', (c) => {
+    if (!d.desktop || !local(c)) return c.json({ error: 'Yasak' }, 403)
+    const desktop = d.desktop
+    return streamSSE(c, async (stream) => {
+      const queue: string[] = []
+      let wake: (() => void) | undefined
+      const off = desktop.subscribe((e) => { queue.push(JSON.stringify(e)); wake?.() })
+      stream.onAbort(() => { off(); wake?.() })
+      await stream.writeSSE({ event: 'ready', data: '{"type":"ready"}' })
+      while (!stream.aborted) {
+        const e = queue.shift()
+        if (!e) {
+          // Bağlantının canlı kaldığını göstermek için arada bir boş olay.
+          await Promise.race([new Promise<void>((r) => { wake = r }), new Promise((r) => setTimeout(r, 25_000))])
+          if (!queue.length && !stream.aborted) await stream.writeSSE({ event: 'ping', data: '{"type":"ping"}' })
+          continue
+        }
+        await stream.writeSSE({ event: 'message', data: e })
+      }
+      off()
+    })
   })
 
   app.post('/api/browse', async (c) => {

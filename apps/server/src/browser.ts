@@ -8,6 +8,7 @@ import type { Browser, BrowserContext, CDPSession, Page } from 'playwright-core'
 export type BrowserEvent =
   | { type: 'frame'; data: string; width: number; height: number }
   | { type: 'state'; state: BrowserState }
+  | { type: 'cursor'; cursor: string }
 
 interface Session {
   context: BrowserContext
@@ -21,6 +22,15 @@ interface Session {
   dpr: number
   /** Keskin kare yakalama sürüyor mu / ardından bir tane daha gerekiyor mu. */
   capturing: boolean
+  /** Keskin kare, ekran akışı durulunca alınır. */
+  sharpTimer?: ReturnType<typeof setTimeout> | undefined
+  /** Fare imleci: imlecin üstündeki öğeye göre (el, yazı imleci…). */
+  cursor: string
+  cursorAt?: { x: number; y: number } | undefined
+  cursorBusy: boolean
+  /** Mobil cihaz öykünmesi açık mı; masaüstü kimliğine dönmek için ilk kimlik saklanır. */
+  mobile: boolean
+  desktopUA: string
   pending: boolean
   closed: boolean
 }
@@ -35,6 +45,29 @@ export interface BrowserOptions {
 
 const HOME = 'about:blank'
 type Size = { w: number; h: number; dpr: number }
+/** Sayfada çalışır (sunucuda DOM tipleri yok, metin olarak): noktadaki öğenin imleci.
+ * Bağlantı ve düğmede el, yazı alanında yazı imleci; aynı kaynaklı iframe içine iner. */
+const PAGE_CURSOR = `([x, y]) => {
+  let el = document.elementFromPoint(x, y)
+  while (el && el.tagName === 'IFRAME') {
+    let doc = null
+    try { doc = el.contentDocument } catch { doc = null }
+    if (!doc) break
+    const r = el.getBoundingClientRect()
+    const inner = doc.elementFromPoint(x - r.left, y - r.top)
+    if (!inner) break
+    x -= r.left; y -= r.top; el = inner
+  }
+  if (!el) return 'default'
+  const c = getComputedStyle(el).cursor
+  if (c && c !== 'auto') return c
+  for (let e = el; e; e = e.parentElement) {
+    if (e.matches('a[href], button, [role="button"], [role="link"], summary, select, label[for]')) return 'pointer'
+    if (e.matches('textarea, [contenteditable=""], [contenteditable="true"], input:not([type="button"]):not([type="submit"]):not([type="checkbox"]):not([type="radio"]):not([type="range"])')) return 'text'
+  }
+  return 'default'
+}`
+const MOBILE_UA = 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/160.0.0.0 Mobile Safari/537.36'
 
 export class RemoteBrowsers {
   private browser?: Promise<Browser> | undefined
@@ -94,7 +127,7 @@ export class RemoteBrowsers {
       case 'forward': await page.goForward({ waitUntil: 'commit' }).catch(() => {}); return
       case 'reload': this.update(s, { error: null }); await page.reload({ waitUntil: 'commit' }).catch((e: Error) => this.navError(s, e)); return
       case 'stop': await s.cdp.send('Page.stopLoading').catch(() => {}); return
-      case 'move': await page.mouse.move(a.x, a.y); return
+      case 'move': await page.mouse.move(a.x, a.y); this.probeCursor(s, a.x, a.y); return
       case 'down':
       case 'up': {
         for (const m of mods) await page.keyboard.down(m)
@@ -106,7 +139,7 @@ export class RemoteBrowsers {
       case 'wheel': await page.mouse.move(a.x, a.y); await page.mouse.wheel(a.dx, a.dy); return
       case 'key': await page.keyboard.press([...mods, a.key].join('+')).catch(() => {}); return
       case 'text': await page.keyboard.insertText(a.text); return
-      case 'resize': await this.resize(s, a.w, a.h); return
+      case 'resize': await this.resize(s, a.w, a.h, a.mobile); return
     }
   }
 
@@ -118,6 +151,7 @@ export class RemoteBrowsers {
     if (!s) return
     s.closed = true
     clearTimeout(s.idle)
+    clearTimeout(s.sharpTimer)
     await s.context.close().catch(() => {})
   }
 
@@ -173,7 +207,7 @@ export class RemoteBrowsers {
     const page = await context.newPage()
     const cdp = await context.newCDPSession(page)
     const s: Session = {
-      context, page, cdp, listeners: new Set(), closed: false, dpr: size.dpr, capturing: false, pending: false,
+      context, page, cdp, listeners: new Set(), closed: false, dpr: size.dpr, capturing: false, pending: false, cursor: 'default', cursorBusy: false, mobile: false, desktopUA: await page.evaluate(() => navigator.userAgent).catch(() => ''),
       state: { url: HOME, title: '', loading: false, canGoBack: false, canGoForward: false, error: null, width: size.w, height: size.h },
     }
     // Yeni pencere açan bağlantılar aynı sekmede açılır.
@@ -183,18 +217,25 @@ export class RemoteBrowsers {
       void p.close().catch(() => {})
       if (target && target !== HOME) void this.act2(s, target)
     })
-    page.on('framenavigated', (f) => { if (f === page.mainFrame()) void this.refresh(s, { loading: true, error: null }) })
-    page.on('domcontentloaded', () => void this.refresh(s, { loading: false }))
-    page.on('load', () => void this.refresh(s, { loading: false }))
-    // Başsız Chromium'un ekran akışı kareleri her zaman 1x üretir; Retina'da bulanık görünür.
-    // Bu yüzden akış yalnız "sayfa değişti" sinyalidir: her değişiklikte ekran yoğunluğunda keskin bir
-    // görüntü alınır, arka arkaya gelen değişiklikler birleştirilir.
+    // Yükleniyor durumu Chromium'un kendi olaylarından gelir (tarayıcıların çubuğu gibi). Adres yalnız sayfa
+    // içinde değişince (#bölüm, pushState) framenavigated da gelir ama yükleme olmaz; çubuk takılı kalırdı.
+    await cdp.send('Page.enable').catch(() => {})
+    const tree = await cdp.send('Page.getFrameTree').catch(() => null)
+    const mainId = tree?.frameTree.frame.id
+    cdp.on('Page.frameStartedLoading', (e) => { if (e.frameId === mainId) this.update(s, { loading: true, error: null }) })
+    cdp.on('Page.frameStoppedLoading', (e) => { if (e.frameId === mainId) void this.refresh(s, { loading: false }) })
+    page.on('framenavigated', (f) => { if (f === page.mainFrame()) void this.refresh(s, {}) })
+    page.on('domcontentloaded', () => void this.refresh(s, {}))
+    // Başsız Chromium'un ekran akışı kareleri her zaman 1x üretir; Retina'da biraz yumuşak görünür.
+    // Hareket sırasında bu hızlı kareler hemen gönderilir; akış durulunca ekran yoğunluğunda
+    // keskin bir kare alınır. Böylece kaydırma akıcı, duran sayfa net olur.
     cdp.on('Page.screencastFrame', (f) => {
       cdp.send('Page.screencastFrameAck', { sessionId: f.sessionId }).catch(() => {})
-      if (s.dpr === 1) { this.emitFrame(s, f.data); return }
-      void this.capture(s)
+      this.emitFrame(s, f.data)
+      if (s.dpr === 1) return
+      clearTimeout(s.sharpTimer)
+      s.sharpTimer = setTimeout(() => void this.capture(s), 180)
     })
-    await this.applyMetrics(s)
     await this.startScreencast(s)
     return s
   }
@@ -205,15 +246,7 @@ export class RemoteBrowsers {
   }
 
   private async startScreencast(s: Session) {
-    // dpr > 1 iken kareler yalnız sinyal: küçük ve düşük kaliteli olması yeterli.
-    const signal = s.dpr > 1
-    await s.cdp.send('Page.startScreencast', { format: 'jpeg', quality: signal ? 30 : 85, maxWidth: signal ? 320 : s.state.width, maxHeight: signal ? 240 : s.state.height }).catch(() => {})
-  }
-
-  /** Yakalama oturumunda ekran yoğunluğunu ayarlar (Playwright'ın kendi ayarı yakalamaya yansımıyor). */
-  private async applyMetrics(s: Session) {
-    if (s.dpr === 1) return
-    await s.cdp.send('Emulation.setDeviceMetricsOverride', { width: s.state.width, height: s.state.height, deviceScaleFactor: s.dpr, mobile: false }).catch(() => {})
+    await s.cdp.send('Page.startScreencast', { format: 'jpeg', quality: 75, maxWidth: s.state.width, maxHeight: s.state.height }).catch(() => {})
   }
 
   private async capture(s: Session) {
@@ -223,12 +256,37 @@ export class RemoteBrowsers {
       do {
         s.pending = false
         if (s.closed || !s.listeners.size) break
-        const shot = await s.cdp.send('Page.captureScreenshot', { format: 'jpeg', quality: 82, optimizeForSpeed: true }).catch(() => null)
-        if (shot) this.emitFrame(s, shot.data)
+        // Playwright'ın kendi ekran görüntüsü bağlamın yoğunluğunu (deviceScaleFactor) kullanır;
+        // ayrı CDP oturumundan alınan görüntü görünüm alanı değişikliğini izlemiyor.
+        const shot = await s.page.screenshot({ type: 'jpeg', quality: 82, scale: 'device', animations: 'allow', caret: 'initial', timeout: 3000 })
+          .then((b) => b.toString('base64')).catch(() => null)
+        if (shot) this.emitFrame(s, shot)
       } while (s.pending)
     } finally {
       s.capturing = false
     }
+  }
+
+  /** İmlecin altındaki öğenin imlecini bulur; değişince izleyicilere bildirir. Son konum kazanır. */
+  private probeCursor(s: Session, x: number, y: number) {
+    s.cursorAt = { x, y }
+    if (s.cursorBusy) return
+    s.cursorBusy = true
+    void (async () => {
+      try {
+        while (s.cursorAt && !s.closed) {
+          const at = s.cursorAt
+          s.cursorAt = undefined
+          const c = await s.page.evaluate<string>(`(${PAGE_CURSOR})([${at.x}, ${at.y}])`).catch(() => null)
+          if (c && c !== s.cursor) {
+            s.cursor = c
+            for (const l of s.listeners) l({ type: 'cursor', cursor: c })
+          }
+        }
+      } finally {
+        s.cursorBusy = false
+      }
+    })()
   }
 
   private emitFrame(s: Session, data: string) {
@@ -237,13 +295,20 @@ export class RemoteBrowsers {
     for (const l of s.listeners) l(ev)
   }
 
-  private async resize(s: Session, w: number, h: number) {
-    if (w === s.state.width && h === s.state.height) return
+  private async resize(s: Session, w: number, h: number, mobile = false) {
+    if (w === s.state.width && h === s.state.height && mobile === s.mobile) return
+    if (mobile !== s.mobile) {
+      // Mobil görünüm: dokunmatik, mobil tarayıcı kimliği; siteler mobil sürümünü sunar.
+      s.mobile = mobile
+      await s.cdp.send('Emulation.setTouchEmulationEnabled', { enabled: mobile, maxTouchPoints: mobile ? 5 : 0 }).catch(() => {})
+      await s.cdp.send('Network.setUserAgentOverride', { userAgent: mobile ? MOBILE_UA : s.desktopUA, acceptLanguage: 'tr-TR,tr;q=0.9' }).catch(() => {})
+    }
     await s.page.setViewportSize({ width: w, height: h })
     await s.cdp.send('Page.stopScreencast').catch(() => {})
     this.update(s, { width: w, height: h })
-    await this.applyMetrics(s)
     await this.startScreencast(s)
+    // Durağan sayfada yeni ölçüde kare gelmez; yerleşim oturunca bir kare elle alınır.
+    if (s.dpr > 1) setTimeout(() => void this.capture(s), 120)
   }
 
   private navError(s: Session, e: Error) {

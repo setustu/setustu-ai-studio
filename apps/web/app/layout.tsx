@@ -8,7 +8,7 @@ const sans = Geist({ subsets: ['latin', 'latin-ext'], variable: '--font-geist-sa
 const heading = Barlow({ subsets: ['latin', 'latin-ext'], weight: ['500', '600', '700'], variable: '--font-barlow' })
 const mono = Geist_Mono({ subsets: ['latin', 'latin-ext'], variable: '--font-geist-mono' })
 
-export const metadata = { title: 'Setüstü Studio' }
+export const metadata = { title: 'Setüstü AI Studio' }
 
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (

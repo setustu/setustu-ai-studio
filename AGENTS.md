@@ -1,6 +1,6 @@
 # Ortak çalışma protokolü
 
-Setüstü Studio (Yol B): Setüstü skill'lerini ajanlarla ve birden çok modelle çalıştıran ürün.
+Setüstü AI Studio (Yol B): Setüstü skill'lerini ajanlarla ve birden çok modelle çalıştıran ürün.
 Bu proje farklı araçlarla (Claude Code, Codex, vb.) geliştirilebilir. Tek güncel devir kaynağı
 `PROJECT_STATE.md`.
 

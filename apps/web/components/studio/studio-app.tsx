@@ -2,7 +2,7 @@
 import Link from 'next/link'
 // Canlı stüdyo: sunucu API'sine bağlı iş ekranı.
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react'
-import { FileText, FolderKanban, Globe, Moon, MoreHorizontal, PanelRight, Plus, RefreshCw, ShieldCheck, Sun, TerminalSquare, Users, WifiOff, X } from 'lucide-react'
+import { FileText, FolderKanban, Globe, Maximize2, Minimize2, Moon, MoreHorizontal, PanelRight, Plus, RefreshCw, ShieldCheck, Sun, TerminalSquare, Users, WifiOff, X } from 'lucide-react'
 import { JobEvent, type FileEntry, type Job, type JobMode, type Permission, type Project, type SkillSummary, type Tier } from '@setustu/shared'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -75,10 +75,12 @@ export function StudioApp() {
   }, [])
   const chooseMode = useCallback((m: JobMode) => { setNewMode(m); localStorage.setItem('setustu-mode', m) }, [])
   const panelWidth = useStoredWidth(PANEL_WIDTH)
-  // Panel, ana alana en az 420 px bırakır.
+  // Geniş panel: sohbet gizlenir, panel tüm ana alanı kaplar (sayfayı gerçek boyutunda görmek için).
+  const [panelWide, setPanelWide] = useState(false)
+  // Panel, ana alanın en çok %75'ini kaplar (sohbete en az %25 kalır).
   const panelLimit = useCallback(() => {
     const gap = document.querySelector('[data-slot="sidebar-gap"]')?.getBoundingClientRect().width ?? 0
-    return window.innerWidth - gap - 420
+    return Math.floor((window.innerWidth - gap) * 0.75)
   }, [])
   const source = useRef<EventSource | null>(null)
   const scroller = useRef<HTMLDivElement>(null)
@@ -294,6 +296,27 @@ export function StudioApp() {
     setDark(setTheme(dark ? 'light' : 'dark'))
   }
 
+  const wide = panelWide && panelOpen && !isMobile
+
+  // Sekme sırası: sürükle bırak ya da ⌘⇧←/→ ile değişir.
+  const [dragging, setDragging] = useState<Panel | null>(null)
+  const [dropAt, setDropAt] = useState<{ id: Panel; after: boolean } | null>(null)
+  const movePane = (from: Panel, to: Panel, after: boolean) => {
+    if (from === to) return
+    setOpenPanes((o) => {
+      const rest = o.filter((p) => p !== from)
+      const i = rest.indexOf(to)
+      if (i < 0) return o
+      rest.splice(after ? i + 1 : i, 0, from)
+      return rest
+    })
+  }
+  const shiftPane = (id: Panel, dir: -1 | 1) => {
+    const i = openPanes.indexOf(id)
+    const j = i + dir
+    if (i < 0 || j < 0 || j >= openPanes.length) return
+    movePane(id, openPanes[j]!, dir === 1)
+  }
   const counts: Record<Panel, number> = { output: files.length, team: activeId && team.length > 1 ? team.length : 0, browser: view.visits.length, terminal: view.commands.length }
 
   const side = (
@@ -304,10 +327,40 @@ export function StudioApp() {
             const meta = PANES.find((p) => p.id === id)!
             const selected = panel === id
             return (
-              <div key={id} className={cn('group/tab flex h-8 shrink-0 items-center rounded-md text-sm', selected ? 'bg-accent text-foreground' : 'text-muted-foreground hover:bg-accent/60')}>
+              <div key={id}
+                draggable
+                onDragStart={(e) => { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/x-setustu-pane', id); setDragging(id) }}
+                onDragOver={(e) => {
+                  if (!dragging) return
+                  e.preventDefault()
+                  e.dataTransfer.dropEffect = 'move'
+                  const r = e.currentTarget.getBoundingClientRect()
+                  const after = e.clientX > r.left + r.width / 2
+                  setDropAt((d) => (d?.id === id && d.after === after ? d : { id, after }))
+                }}
+                onDrop={(e) => { e.preventDefault(); if (dragging && dropAt) movePane(dragging, dropAt.id, dropAt.after); setDragging(null); setDropAt(null) }}
+                onDragEnd={() => { setDragging(null); setDropAt(null) }}
+                className={cn(
+                  'group/tab relative flex h-8 shrink-0 cursor-grab items-center rounded-md text-sm active:cursor-grabbing',
+                  selected ? 'bg-accent text-foreground' : 'text-muted-foreground hover:bg-accent/60',
+                  dragging === id && 'opacity-50',
+                )}>
+                {dropAt?.id === id && dragging && dragging !== id && (
+                  <span aria-hidden className={cn('absolute inset-y-1 w-0.5 rounded-full bg-primary', dropAt.after ? '-right-[3px]' : '-left-[3px]')} />
+                )}
                 <button
                   type="button" role="tab" aria-selected={selected} aria-controls={`pane-${id}`} id={`tab-${id}`}
+                  aria-keyshortcuts="Meta+Shift+ArrowLeft Meta+Shift+ArrowRight"
+                  title="Sürükleyerek ya da ⌘⇧← / ⌘⇧→ ile taşıyın"
                   onClick={() => setPanel(id)}
+                  onKeyDown={(e) => {
+                    if (!(e.metaKey || e.ctrlKey) || !e.shiftKey) return
+                    if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+                      e.preventDefault()
+                      shiftPane(id, e.key === 'ArrowLeft' ? -1 : 1)
+                      requestAnimationFrame(() => document.getElementById(`tab-${id}`)?.focus())
+                    }
+                  }}
                   className="flex h-full items-center gap-1.5 rounded-md pr-1 pl-2.5 outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
                 >
                   <meta.icon className="size-3.5" aria-hidden />
@@ -324,6 +377,17 @@ export function StudioApp() {
             )
           })}
         </div>
+        {!isMobile && (
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button variant="ghost" size="icon" className="hidden size-8 shrink-0 lg:inline-flex" aria-pressed={panelWide}
+                aria-label={panelWide ? 'Paneli daralt' : 'Paneli genişlet'} onClick={() => setPanelWide((w) => !w)}>
+                {panelWide ? <Minimize2 /> : <Maximize2 />}
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>{panelWide ? 'Paneli daralt, sohbeti göster' : 'Paneli genişlet'}</TooltipContent>
+          </Tooltip>
+        )}
         <DropdownMenu>
           <Tooltip>
             <TooltipTrigger asChild>
@@ -428,7 +492,7 @@ export function StudioApp() {
         )}
 
         <div className="flex min-h-0 flex-1">
-          <section className="flex min-w-0 flex-1 flex-col" aria-label="İş akışı">
+          <section className={cn('flex min-w-0 flex-1 flex-col', wide && 'lg:hidden')} aria-label="İş akışı">
             <div ref={scroller} className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto">
               {activeId ? (
                 <div className="mx-auto grid w-full max-w-3xl grid-cols-[minmax(0,1fr)] gap-5 px-4 pt-6 pb-8 md:px-8">
@@ -476,11 +540,11 @@ export function StudioApp() {
 
           {!isMobile && panelOpen && (
             <aside
-              className="relative hidden max-w-[calc(100vw-var(--sidebar-width)-420px)] shrink-0 border-l lg:block"
-              style={{ width: panelWidth.width }}
+              className={cn('relative hidden shrink-0 border-l lg:block', wide ? 'min-w-0 flex-1' : 'max-w-[75%]')}
+              style={wide ? undefined : { width: panelWidth.width }}
               aria-label="Yan panel"
             >
-              <ResizeHandle spec={PANEL_WIDTH} {...panelWidth} edge="start" label="Yan panel genişliği" limit={panelLimit} />
+              {!wide && <ResizeHandle spec={PANEL_WIDTH} {...panelWidth} edge="start" label="Yan panel genişliği" limit={panelLimit} />}
               {side}
             </aside>
           )}

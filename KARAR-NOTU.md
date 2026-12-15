@@ -1,4 +1,4 @@
-# Setüstü Studio: karar notu ve yol haritası
+# Setüstü AI Studio: karar notu ve yol haritası
 
 > 2026-12-15 · Durum: taslak, karar verildi
 

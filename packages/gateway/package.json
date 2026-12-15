@@ -1,0 +1,14 @@
+{
+  "name": "@setustu/gateway",
+  "private": true,
+  "type": "module",
+  "description": "Setüstü AI Gateway: Claude ve ChatGPT hesapları ile yerel modelleri tek yerel adresten sunar.",
+  "exports": {
+    ".": "./src/gateway.ts"
+  },
+  "scripts": {
+    "start": "node src/main.ts",
+    "typecheck": "tsc -p .",
+    "test": "node --test 'src/**/*.test.ts'"
+  }
+}

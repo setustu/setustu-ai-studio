@@ -1,4 +1,4 @@
-# ADR 0001: Setüstü Studio (Yol B) mimarisi
+# ADR 0001: Setüstü AI Studio (Yol B) mimarisi
 
 > 2026-12-15 · Durum: önerildi · Faz 2
 
