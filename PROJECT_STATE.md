@@ -4,6 +4,53 @@
 
 - Faz 3 (MVP), Claude Code, dal `feat/faz3`. Kalıcılık, konuşma ve UX brief commit edildi (bu dosyayı içeren commit); arayüz ve uçtan uca deneme sürüyor.
 
+## Faz 3, canlı arayüz ve iş dağılımı görünümü (2026-12-15) · feat/faz3 üzerinde commit edildi, push yok
+
+- Yapılanlar:
+  - Sunucu: `GET /api/jobs?limit=N` (en yeni işler; `JobStore.list`, `Persistence.listJobs`),
+    istemcide `jobs()`. Testler: app 1, persistence 1 yeni.
+  - Web `/` artık canlı stüdyo (`components/studio/`): `studio-app.tsx` (SSE, iş seçimi `?job=`,
+    gönder/yön ver/sürdür, durdur `Esc`, onay), `job-view.ts` (olay → görünüm, saf; 5 test),
+    `feed.tsx`, `composer.tsx` (skill seçimi departmanlara göre, katman), `output-panel.tsx`
+    (dosya/sürüm, JSON alanları, indir), `sidebar.tsx` (son işler, onay sayısı), `status.tsx`.
+  - Kullanıcı isteği: insanı dışarıda bırakmadan ajan–departman ilişkisini ve iş dağılımını
+    görselleştirmek. `distribution.tsx`: "Kim ne yaptı" oranı, "İlişkiler" (Siz → ajan: görev,
+    yönlendirme, onay; ajan → departman: skill, denetim; ajan → Siz: onay isteği), zaman sıralı
+    şeritler. Departman = skill grubu; atama yalnız olaydaki skill adından. Yeni token: `--dept-1..5`.
+  - Eski deneme sayfası ve `app/legacy.css` kaldırıldı; `/prototip` örnek veriyle duruyor.
+- Doğrulamalar: typecheck 5 paket; `pnpm test` hepsi geçti; `scripts/test-db.sh` 14/14;
+  web build geçti. Uçtan uca: sahte OpenAI uyumlu model (scratchpad, gerçek model değil) +
+  gerçek sunucu (bellek içi, 8788) + web (3301): iş başlatma, plan, iki departman skill'i,
+  sürümlü dosya, onay, bitiş, sürdürme ve `Esc` ile durdurma tarayıcıda denendi.
+  Bulunup düzeltilen: sunucunun `error` olayı EventSource'un bağlantı hatasıyla çakışıyordu;
+  kenar çubuğu iskeletinde rastgele genişlik hydration uyarısı veriyordu.
+- Açık riskler: `run_script` uçtan uca denenmedi (Python sandbox imajı yok); gerçek modelle
+  deneme yok; 8787 portunu başka bir süreç tutuyor (bu oturum başlatmadı, dokunulmadı);
+  mobil görünüm canlı sayfada yeniden denenmedi.
+- Sıradaki adım: gerçek modelle uçtan uca deneme; mobilde canlı sayfa kontrolü.
+
+## Faz 3, arayüz prototipi: Tailwind + shadcn/ui (2026-12-15) · aynı commit
+
+- Yapılanlar:
+  - Brief §3: ilk turda üç görsel yön yazıldı ve düz CSS ile prototiplendi; kullanıcı yeterince
+    profesyonel bulmadı, Tailwind CSS ve shadcn/ui istedi. İkinci tur kararı brief'te.
+  - `apps/web`: Tailwind 4 (`@tailwindcss/turbopack`, `next.config.ts` turbopack kuralı),
+    shadcn/ui (new-york, `components.json`, 19 bileşen `components/ui/`), `lib/utils.ts`,
+    `hooks/use-mobile.ts`, Geist yazı tipi, açık/koyu tema token'ları `app/globals.css`.
+  - shadcn CLI `@/lib/utils` takma adını çözemeyip npm'den ilgisiz `cn` paketini kurmuştu;
+    paket kaldırıldı, içe aktarmalar `@/lib/utils`'e çevrildi.
+  - Prototip `/prototip` (`app/prototip/page.tsx`, `parts.tsx`, `scenario.ts`): kenar çubuğu,
+    plan kartı, gruplanmış araç adımları, onay kartı, yazma alanı (`/`, `@`, katman, Durdur),
+    sürümlü çıktı paneli (önizleme/JSON), mobilde çekmece. Veriler uydurma, ekranda işaretli.
+  - Eski deneme sayfası stilleri `app/legacy.css` altında `.legacy` ile sınırlandı.
+- Doğrulamalar: typecheck 5 paket; `pnpm test` hepsi geçti (sunucuda 4 DB testi atlandı);
+  web build geçti. Tarayıcıda 1440 px açık/koyu, 1024 px ve 375 px mobil denendi; mobilde
+  yatay taşma ve çekmece başlığı düzeltildi; adsız düğme/alan taraması 0 sonuç.
+- Açık riskler: prototip sunucuya bağlı değil; ekran okuyucuyla elle deneme yapılmadı;
+  `/` menüsü klavyeyle ok tuşlarıyla gezilemiyor (shadcn `Command` ile yapılmalı).
+- Sıradaki adım: kullanıcı görsel onayı; sonra prototipi gerçek API'ye bağlayıp `app/page.tsx`
+  yerine koymak.
+
 ## Faz 3, arka uç: konuşma, durdurma, plan, dosyalar (2026-12-15)
 
 - Yapılanlar (brief §2 Kısıtlar'daki arka uç işi):

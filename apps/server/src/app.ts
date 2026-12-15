@@ -113,6 +113,11 @@ export function createApp(d: Deps) {
     return c.json(job, 201)
   })
 
+  app.get('/api/jobs', async (c) => {
+    const n = Number(c.req.query('limit') ?? 30)
+    return c.json(await store.list(Number.isInteger(n) && n > 0 && n <= 100 ? n : 30))
+  })
+
   app.get('/api/jobs/:id', async (c) => {
     const job = await store.get(c.req.param('id'))
     return job ? c.json(job) : c.json({ error: 'Bulunamadı' }, 404)

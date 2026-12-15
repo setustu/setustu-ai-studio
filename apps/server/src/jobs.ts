@@ -57,6 +57,14 @@ export class JobStore {
     return this.live.get(id)?.job ?? (await this.persist?.loadJob(id))
   }
 
+  /** En yeni işler. Bellekteki canlı durum kayıttakinin önüne geçer. */
+  async list(limit = 30): Promise<Job[]> {
+    const byId = new Map<string, Job>()
+    for (const j of (await this.persist?.listJobs(limit)) ?? []) byId.set(j.id, j)
+    for (const r of this.live.values()) byId.set(r.job.id, r.job)
+    return [...byId.values()].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, limit)
+  }
+
   emit(id: string, e: JobEvent): void {
     const r = this.live.get(id)
     if (!r) return

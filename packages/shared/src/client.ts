@@ -8,6 +8,8 @@ export interface StudioClient {
   skills(): Promise<SkillSummary[]>
   createJob(req: z.input<typeof CreateJobRequest>): Promise<Job>
   job(id: string): Promise<Job>
+  /** En yeni işler. */
+  jobs(limit?: number): Promise<Job[]>
   /** Çalışan işe yön verir ya da bitmiş işi sürdürür. */
   send(jobId: string, req: SendMessageRequest): Promise<SendMessageResult>
   stop(jobId: string): Promise<void>
@@ -35,6 +37,7 @@ export function createClient(baseUrl: string, fetchImpl: typeof fetch = fetch): 
     skills: () => call('/api/skills', z.array(SkillSummary)),
     createJob: (req) => call('/api/jobs', Job, post(CreateJobRequest.parse(req))),
     job: (id) => call(job(id), Job),
+    jobs: (limit) => call(`/api/jobs${limit ? `?limit=${limit}` : ''}`, z.array(Job)),
     send: (id, req) => call(`${job(id)}/messages`, SendMessageResult, post(SendMessageRequest.parse(req))),
     stop: async (id) => { await call(`${job(id)}/stop`, Ok, post({})) },
     files: (id) => call(`${job(id)}/files`, z.array(FileEntry)),

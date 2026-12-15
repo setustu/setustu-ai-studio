@@ -161,5 +161,72 @@ Bu yalnız bölge yerleşimidir; görsel yön sonraki aşamada seçilir.
 
 ## 3. Yön (creative-direction)
 
-Bekliyor. Bir sonraki adım: ürüne özgü 2–3 görsel yön alternatifi ve iş görünümünün tıklanabilir
-prototipi.
+> Durum: kullanıcı 2026-12-15'te üç yönlü ilk prototipi yeterince profesyonel bulmadı ve
+> Tailwind CSS ile shadcn/ui istedi. Aşağıdaki tablo ilk turun kaydıdır; geçerli karar
+> "İkinci tur" bölümündedir.
+
+### Ürüne özgü gerçekler
+
+1. 8 grupta 88 skill var; gruplar departmanlara denk düşüyor (pazarlama, satış, tasarım, İK…).
+2. Skill'lerin çoğunda nesnel denetim betiği var (`listing_check`, `slot_finder` vb.); çıktı
+   betikten geçer ya da uyarı alır.
+3. Her işin maliyeti ağ geçidinden dolar olarak gelir; katman E/D/G ile seçilir.
+4. Onay kapısı modelden bağımsızdır: para harcayan, gönderen, yayınlayan her adım insan onayı ister.
+5. Çıktılar iş teslimleridir: ürün listelemesi, SVG logo, sunum taslağı, davet dosyası.
+6. Türkçe önce; Türk pazar yerleri ve KVKK gibi yerel kurallarla çalışır.
+7. Kullanıcıların çoğu teknik değil (`ASSUMED`, brief §2 açık soru 1).
+
+### Yönler
+
+| | A. İş defteri | B. Kontrol masası | C. Kanıt önce |
+|---|---|---|---|
+| Fikir cümlesi | Her işin maliyeti ve onayı kayıtlı (gerçek 3, 4) → iş, satır satır tutulan bir iş emri gibi okunur | Uzun işler, katmanlar ve onaylar (gerçek 3, 4) → işi izleyen ve yöneten bir kumanda yüzeyi | Her çıktı betikle denetlenir (gerçek 2, 5) → denetim sonucu ekranın kahramanı |
+| Tipografi | Başlıklarda serif, gövdede sistem sans; maliyet ve sürümlerde eşit genişlikli rakam | Tek sans aile, küçük ölçek, sıkı satır; durumlar büyük harf değil renk ve ikonla | Sans; denetim sonucu ve çıktı başlığı büyük, akış küçük |
+| Renk rolleri | Kâğıt zemin, koyu yeşil tek vurgu, uyarıda toprak turuncu | Koyu zemin, durum renkleri belirgin (çalışıyor, onay, hata, bitti) | Beyaz zemin, nötr gri; yeşil yalnız "denetim geçti", amber yalnız uyarı |
+| Düzen ritmi | Akış ortada ve geniş; çıktı paneli belge gibi | Üç bölge eşit ağırlıkta; plan şeridi üstte sabit | Çıktı paneli geniş, akış dar sütun |
+| Yoğunluk | Orta | Yüksek | Orta-düşük |
+| Hareket | Ölçülü: yalnız yeni adım girişi | Ölçülü: durum değişimi, ilerleme | Ölçülü: denetim sonucu belirişi |
+| Risk | Uzun işlerde ilerleme daha az göze çarpar | Teknik olmayan kullanıcıya ağır gelir | Denetim betiği olmayan skill'lerde kahraman alanı boş kalır |
+
+**Rakip testi:** üç cümlede de "Setüstü Studio" yerine genel bir sohbet aracının adı konunca
+cümle doğru olmuyor: onlarda iş başına maliyet kaydı, modelden bağımsız onay kapısı ve skill
+denetim betiği yok. Geçti.
+
+**Jenerik kalıp kontrolü:** degrade, cam panel, emoji ikon, uydurma metrik yok. Tek ikon seti
+yerine prototipte metin ve basit işaretler kullanıldı; ürüne geçerken tek bir ikon setine
+karar verilecek. Her bölgede aynı radius ve gölge yerine ton ayrımı kullanıldı.
+
+**Marka uyumu:** marka profili yok (§2 açık soru 3). A, mevcut iskeletin token'larını
+(`#f7f6f3` zemin, `#1f4d3a` vurgu) sürdürür; B ve C yeni renk önerisidir.
+
+**İçerik ihtiyacı:** prototipteki ürün ("Lale desenli seramik kupa") ve tüm değerler uydurma
+örnektir, ekranda öyle işaretlidir.
+
+**Önerilen yön: A, C'nin denetim rozetiyle.** Kullanıcıların çoğu teknik değil (gerçek 7);
+B'nin yoğunluğu onlara ağır gelir. A ürünün iki ayırt edici vaadini, maliyeti ve onayı, her
+satırda görünür kılar. C'nin "denetim geçti / 2 uyarı" rozeti yöne bağlı değildir; A'da çıktı
+panelinin başına konur.
+
+### İkinci tur: shadcn/ui üzerinde tek yön
+
+- **Yığın:** Tailwind CSS 4 (`@tailwindcss/turbopack`), shadcn/ui (new-york), lucide ikonları,
+  Geist yazı tipi (`latin-ext`, Türkçe karakterler için).
+- **Görsel dil:** nötr zemin, tek vurgu (koyu petrol yeşili, `--primary`); durum renkleri ayrı
+  roller: `--info` çalışıyor, `--warning` onay ve uyarı, `--success` denetim geçti. Açık ve koyu tema.
+- **Yerleşim:** shadcn `Sidebar` (simgeye daralır, mobilde çekmece), üst çubukta iz, durum
+  rozeti ve canlı maliyet; ortada en çok 3xl genişlikte akış; sağda çıktı paneli (dar ekranda `Sheet`).
+- **Akış:** kullanıcı mesajı balon, ajan metni düz; art arda araç adımları tek çerçevede satır
+  satır, ayrıntı katlanır; onay kartı etki, denetim ve geri alma bilgisini gösterir.
+- **Yazma alanı:** `/` skill menüsü, `@` anma, katman seçici, çalışırken Durdur (`Esc`).
+- Prototip: `apps/web/app/prototip/` (`page.tsx`, `parts.tsx`, `scenario.ts`). Eski Faz 2 deneme
+  sayfası `app/legacy.css` ile ayrıldı.
+- Durum: `NEEDS_APPROVAL` (kullanıcı görsel onayı).
+
+### Seçilen yön için uygulama notları (onaydan sonra)
+
+- `design-system`: token'lar `--surface`, `--ink`, `--accent`, durum renkleri (çalışıyor,
+  onay, uyarı, hata, bitti); radius dili; eşit genişlikli rakam sınıfı.
+- Kritik bileşenler: yazma alanı (`/` ve `@` menüsü), plan şeridi, adım kartı (katlı/açık),
+  onay kartı, çıktı paneli (sürüm seçici, denetim rozeti), maliyet sayacı, mobil onay kutusu.
+- Hareket anları: yeni adım girişi, onay kartı belirişi, denetim sonucu.
+  `prefers-reduced-motion` ile kapanır.

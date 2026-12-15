@@ -7,6 +7,8 @@ export interface Persistence {
   saveJob(job: Job): Promise<void>
   appendEvent(jobId: string, seq: number, e: JobEvent): Promise<void>
   loadJob(id: string): Promise<Job | undefined>
+  /** En yeni işler, yeniden eskiye. */
+  listJobs(limit: number): Promise<Job[]>
   loadEvents(id: string): Promise<JobEvent[]>
   saveApproval(r: ApprovalRequest): Promise<void>
   decideApproval(id: string, approved: boolean): Promise<void>
@@ -84,15 +86,11 @@ export function pgPersistence(sql: postgres.Sql): Persistence {
     async loadJob(id) {
       if (!/^[0-9a-f-]{36}$/i.test(id)) return undefined
       const [r] = await sql<JobRow[]>`select * from jobs where id = ${id}`
-      if (!r) return undefined
-      return {
-        id: r.id,
-        task: r.task,
-        tier: r.tier,
-        status: r.status,
-        createdAt: r.created_at.toISOString(),
-        usage: { promptTokens: r.prompt_tokens, completionTokens: r.completion_tokens, costUsd: r.cost_usd === null ? null : Number(r.cost_usd) },
-      }
+      return r ? toJob(r) : undefined
+    },
+    async listJobs(limit) {
+      const rows = await sql<JobRow[]>`select * from jobs order by created_at desc limit ${limit}`
+      return rows.map(toJob)
     },
     async loadEvents(id) {
       if (!/^[0-9a-f-]{36}$/i.test(id)) return []
@@ -119,5 +117,16 @@ export function pgPersistence(sql: postgres.Sql): Persistence {
       await sql`update approvals set approved = false, decided_at = now() where decided_at is null`
       return rows.length
     },
+  }
+}
+
+function toJob(r: JobRow): Job {
+  return {
+    id: r.id,
+    task: r.task,
+    tier: r.tier,
+    status: r.status,
+    createdAt: r.created_at.toISOString(),
+    usage: { promptTokens: r.prompt_tokens, completionTokens: r.completion_tokens, costUsd: r.cost_usd === null ? null : Number(r.cost_usd) },
   }
 }

@@ -156,3 +156,14 @@ test('bilinmeyen işe mesaj 404', async () => {
   const { app } = await setup(model([]))
   assert.equal((await app.request('/api/jobs/yok/messages', post({ content: 'a' }))).status, 404)
 })
+
+test('iş listesi en yeniden eskiye döner', async () => {
+  const { app, store } = await setup(model([]))
+  const a = (await (await app.request('/api/jobs', post({ task: 'birinci' }))).json()) as { id: string }
+  await new Promise((r) => setTimeout(r, 5))
+  const b = (await (await app.request('/api/jobs', post({ task: 'ikinci' }))).json()) as { id: string }
+  await until(async () => (await store.get(b.id))?.status === 'done')
+  const list = (await (await app.request('/api/jobs')).json()) as { id: string }[]
+  assert.deepEqual(list.map((j) => j.id), [b.id, a.id])
+  assert.equal(((await (await app.request('/api/jobs?limit=1')).json()) as unknown[]).length, 1)
+})

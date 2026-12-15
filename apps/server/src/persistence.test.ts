@@ -103,3 +103,10 @@ test('yeniden başlatmadan sonra iş kayıttaki geçmişle sürdürülür', { sk
   const events = await persistence.loadEvents(id)
   assert.equal(events.filter((e) => e.type === 'user_message').length, 2)
 })
+
+test('iş listesi kayıttan gelir', { skip }, async () => {
+  const persistence = pgPersistence(sql!)
+  const list = await persistence.listJobs(5)
+  assert.ok(list.length > 0 && list.length <= 5)
+  assert.ok(list.every((j, i) => i === 0 || list[i - 1]!.createdAt >= j.createdAt))
+})
