@@ -14,7 +14,8 @@
 - Paket: sürüm 0.2.0 (dmg/zip arm64+x64, Windows exe; derleme çıktısı `&` içermeyen bir klasöre yazılmalı, electron-builder yoldaki `&`'i reddediyor), `asarUnpack` node-pty, `pnpm-workspace.yaml` `supportedArchitectures` (darwin/win32, arm64/x64).
 - Doğrulamalar: 7 pakette tsc temiz. Testler: server 57 (+5 Postgres atlandı), agent 30, shared 4, web 14, desktop 20 (+1 gerçek pty testi kum havuzunda atlanıyor, dışarıda geçti). Yerelde Electron geliştirme sürümü yerel sunucuya bağlandı: sunucu klasörü "çevrimiçi" gördü, seçici klasörü listeledi, terminal o klasörde zsh açtı. Gerçek modelle yerel klasörde iş ÇALIŞTIRILMADI (yerel gateway anahtarı kullanılamadı); bu akış sunucu rota testiyle (sahte model) doğrulandı.
 - Açık riskler: xterm'e klavye girdisi elle denenmedi; Windows'ta PowerShell ve node-pty gerçek makinede denenmedi; Mac paketi imzasız olduğu için kendini güncelleyemiyor (0.2.0 elle indirilmeli).
-- Sıradaki adım: canlıya deploy + 0.2.0 paketlerini yayımlama (henüz yapılmadı), ardından kullanıcıyla canlıda bir klasörde gerçek iş denemesi.
+- Canlı (2026-12-16): sunucu deploy edildi (sağlık denetimi geçti, `/api/workspaces` oturumsuz 401); 0.2.0 paketleri `/guncelleme` altında yayımlandı (latest.yml ve latest-mac.yml 0.2.0, exe ve dmg'ler 200). Kod push edildi.
+- Sıradaki adım: kullanıcıyla canlıda bir klasörde gerçek iş denemesi.
 
 ## studio.esensogutma.com yapısı, giriş, otomatik güncelleme, Windows ve Mac paketleri (2026-12-16) · commit edildi, push edilmedi (feat/faz3)
 - Yapılanlar:
