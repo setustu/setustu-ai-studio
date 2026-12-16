@@ -5,6 +5,7 @@ import { randomUUID } from 'node:crypto'
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import { MEMORY_CATEGORIES, MemoryFact, type MemoryCategory } from '@setustu/shared'
+import { canSee, type Viewer } from './owner.ts'
 
 export { MEMORY_CATEGORIES, MemoryFact, type MemoryCategory }
 
@@ -28,13 +29,14 @@ export class MemoryStore {
     return s
   }
 
-  /** Önem sırasına göre (yüksekten), eşitse yeniden eskiye. */
-  list(): MemoryFact[] {
-    return [...this.items].sort((a, b) => b.importance - a.importance || (b.updatedAt ?? b.createdAt).localeCompare(a.updatedAt ?? a.createdAt))
+  /** Önem sırasına göre (yüksekten), eşitse yeniden eskiye. viewer verilirse yalnız onun hafızası. */
+  list(viewer?: Viewer): MemoryFact[] {
+    return this.items.filter((f) => !viewer || canSee(f.owner, viewer)).sort((a, b) => b.importance - a.importance || (b.updatedAt ?? b.createdAt).localeCompare(a.updatedAt ?? a.createdAt))
   }
 
   /** Yeni olguları ekler; aynı metin varsa önem/ilişkileri günceller. Eklenen ya da güncellenenleri döner. */
-  async add(facts: NewFact[], jobId: string | null): Promise<MemoryFact[]> {
+  async add(facts: NewFact[], jobId: string | null, viewer?: Viewer): Promise<MemoryFact[]> {
+    const mine = (x: MemoryFact) => !viewer || canSee(x.owner, viewer)
     const changed: MemoryFact[] = []
     const now = new Date().toISOString()
     for (const f of facts) {
@@ -42,7 +44,7 @@ export class MemoryStore {
       if (!text) continue
       const importance = Math.min(3, Math.max(1, Math.round(f.importance ?? 2)))
       const related = [...new Set((f.related ?? []).map((r) => r.trim()).filter(Boolean))].slice(0, 10)
-      const same = this.items.find((x) => normText(x.text) === normText(text))
+      const same = this.items.find((x) => mine(x) && normText(x.text) === normText(text))
       if (same) {
         same.importance = Math.max(same.importance, importance)
         same.related = [...new Set([...same.related, ...related])].slice(0, 10)
@@ -51,35 +53,37 @@ export class MemoryStore {
         changed.push(same)
         continue
       }
-      const fact: MemoryFact = { id: randomUUID(), text, category: f.category ?? 'diğer', importance, related, createdAt: now, jobId }
+      const fact: MemoryFact = { id: randomUUID(), text, category: f.category ?? 'diğer', importance, related, createdAt: now, jobId, owner: viewer?.id ?? null }
       this.items.push(fact)
       changed.push(fact)
     }
-    if (this.items.length > MAX_FACTS) this.items = this.list().slice(0, MAX_FACTS)
+    // Sınır kullanıcı başına: birinin hafızası başkasınınkini silmesin.
+    const own = this.list(viewer)
+    if (own.length > MAX_FACTS) { const drop = new Set(own.slice(MAX_FACTS)); this.items = this.items.filter((f) => !drop.has(f)) }
     if (changed.length) await this.save()
     return changed
   }
 
   /** Metne uyan olguları siler (birbirini içeren eşleşme). Silinenleri döner. */
-  async forget(texts: string[]): Promise<MemoryFact[]> {
+  async forget(texts: string[], viewer?: Viewer): Promise<MemoryFact[]> {
     const keys = texts.map(normText).filter((k) => k.length >= 3)
-    const gone = this.items.filter((f) => keys.some((k) => normText(f.text).includes(k) || k.includes(normText(f.text))))
+    const gone = this.items.filter((f) => (!viewer || canSee(f.owner, viewer)) && keys.some((k) => normText(f.text).includes(k) || k.includes(normText(f.text))))
     if (!gone.length) return []
     this.items = this.items.filter((f) => !gone.includes(f))
     await this.save()
     return gone
   }
 
-  async remove(id: string): Promise<boolean> {
+  async remove(id: string, viewer?: Viewer): Promise<boolean> {
     const before = this.items.length
-    this.items = this.items.filter((f) => f.id !== id)
+    this.items = this.items.filter((f) => f.id !== id || (viewer && !canSee(f.owner, viewer)))
     if (this.items.length === before) return false
     await this.save()
     return true
   }
 
-  async clear(): Promise<void> {
-    this.items = []
+  async clear(viewer?: Viewer): Promise<void> {
+    this.items = viewer ? this.items.filter((f) => !canSee(f.owner, viewer)) : []
     await this.save()
   }
 

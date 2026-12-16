@@ -21,7 +21,7 @@ test('kullanıcı, oturum, parola değişince oturumların kapanması, dosyadan 
   assert.equal(await s.login('koray@ornek.com', 'yanlis-parola-1'), null)
   const t = await s.login('KORAY@ornek.com', 'uzun-parola-123')
   assert.ok(t)
-  assert.deepEqual((await AuthStore.load(file)).user(t!), { email: 'koray@ornek.com' })
+  assert.deepEqual((await AuthStore.load(file)).user(t!), { email: 'koray@ornek.com', admin: true })
   await s.setUser('koray@ornek.com', 'yeni-parola-456')
   assert.equal(s.user(t!), null)
 })

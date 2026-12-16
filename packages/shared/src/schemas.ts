@@ -52,6 +52,8 @@ export const Project = z.object({
   description: z.string(),
   instructions: z.string(),
   createdAt: z.string(),
+  /** Sahibi (kullanıcı e-postası). Eski kayıtlarda yok: yöneticinin sayılır. */
+  ownerId: z.string().nullable().default(null),
 })
 export type Project = z.infer<typeof Project>
 
@@ -131,6 +133,8 @@ export const Job = z.object({
   /** Yerel çalışma alanı (masaüstü klasörü); yoksa iş sunucudaki iş klasöründe çalışır. */
   workspaceId: z.string().nullable().default(null),
   permission: Permission.default('auto'),
+  /** İşi açan kullanıcı (e-posta). Eski kayıtlarda yok: yöneticinin sayılır. */
+  ownerId: z.string().nullable().default(null),
   status: JobStatus,
   createdAt: z.string(),
   usage: Usage,
@@ -288,5 +292,7 @@ export const MemoryFact = z.object({
   updatedAt: z.string().optional(),
   /** Hangi işte öğrenildi. */
   jobId: z.string().nullable(),
+  /** Kimin hafızası. Eski kayıtlarda yok: yöneticinin sayılır. */
+  owner: z.string().nullable().default(null),
 })
 export type MemoryFact = z.infer<typeof MemoryFact>

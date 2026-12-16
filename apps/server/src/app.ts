@@ -22,6 +22,7 @@ import { isProvider, type Accounts } from './accounts.ts'
 import { workspacePrompt, workspaceTools, type LocalWorkspaces } from './workspaces.ts'
 import { indexJob, recallBlock, type SearchIndex } from './recall.ts'
 import { JobStore, TERMINAL } from './jobs.ts'
+import { canSee, LOCAL, type Viewer } from './owner.ts'
 import type { Persistence } from './persistence.ts'
 import { merge, settingsImages, testConnection, type SettingsStore } from './settings.ts'
 
@@ -82,6 +83,24 @@ export function createApp(d: Deps) {
     return s
   }
   const jobDir = (id: string) => join(d.jobsDir, id)
+
+  // Kullanıcı yalıtımı. Giriş kapalıyken tek yerel kullanıcı her şeyi görür.
+  /** İsteği yapan kullanıcı. */
+  const me = (c: Context): Viewer => (d.auth ? { id: c.get('userEmail') ?? '', admin: c.get('userAdmin') === true } : LOCAL)
+  /** Bir işin sahibi; hafıza ve hatırlama onun adına çalışır. Sahipsiz (eski) iş ilk yöneticinindir. */
+  const ownerOf = (ownerId: string | null | undefined): Viewer => {
+    if (!d.auth) return LOCAL
+    if (ownerId) return { id: ownerId, admin: d.auth.store.isAdmin(ownerId) }
+    return { id: d.auth.store.users().find((u) => u.admin)?.email ?? '', admin: true }
+  }
+  const jobOwner = (id: string): Viewer => ownerOf(store.peek(id)?.ownerId)
+  /** İşi yalnız sahibi (eski işleri yönetici) görür; başkasına yok gibi davranılır. */
+  const visibleJob = async (c: Context, id: string) => {
+    const job = await store.get(id)
+    return job && canSee(job.ownerId, me(c)) ? job : undefined
+  }
+  const isAdmin = (c: Context) => me(c).admin
+  const adminOnly = (c: Context) => c.json({ error: 'Bu işlem yalnız yöneticiye açık' }, 403)
 
   const budget = (): { budgetUsd?: number; maxSteps?: number } => {
     const s = d.settings?.get()
@@ -154,16 +173,28 @@ const ASK_TOOLS = new Set(['write_file', 'generate_image', 'run_command', 'run_s
 
   const MEM_MARK = '\n\n<!-- hafiza -->'
   /** Sistem metnindeki hafıza bölümünü güncel haritayla yeniler (özet bölümü korunur). */
-  function withMemory(sys: string): string {
+  function withMemory(sys: string, owner: Viewer): string {
     if (!d.memory) return sys
     const i = sys.indexOf(SUMMARY_MARK)
     const head = i === -1 ? sys : sys.slice(0, i)
     const tail = i === -1 ? '' : sys.slice(i)
     const j = head.indexOf(MEM_MARK)
-    return (j === -1 ? head : head.slice(0, j)) + MEM_MARK + memoryPrompt(d.memory.list()) + tail
+    return (j === -1 ? head : head.slice(0, j)) + MEM_MARK + memoryPrompt(d.memory.list(owner)) + tail
   }
   const index = d.search
-  const recall = index ? async (q: string, id: string) => recallBlock(index.search(q, { exclude: id })) : undefined
+  // Hatırlama yalnız işin sahibinin görebildiği konuşmalardan parça getirir.
+  const recall = index
+    ? async (q: string, id: string) => {
+      const owner = jobOwner(id)
+      const hits = []
+      for (const h of index.search(q, { exclude: id, limit: 20 })) {
+        const j = await store.get(h.jobId)
+        if (j && canSee(j.ownerId, owner)) hits.push(h)
+        if (hits.length === 3) break
+      }
+      return recallBlock(hits)
+    }
+    : undefined
   /** İşin son hâlini arama dizinine yazar; hata işi etkilemez. */
   async function reindex(id: string): Promise<void> {
     if (!index) return
@@ -180,9 +211,10 @@ const ASK_TOOLS = new Set(['write_file', 'generate_image', 'run_command', 'run_s
       const m = extractMemory(e.content)
       if (m.remember.length || m.forget.length) {
         const mem = d.memory
+        const owner = jobOwner(id)
         void (async () => {
-          const removed = m.forget.length ? await mem.forget(m.forget) : []
-          const added = m.remember.length ? await mem.add(m.remember, id) : []
+          const removed = m.forget.length ? await mem.forget(m.forget, owner) : []
+          const added = m.remember.length ? await mem.add(m.remember, id, owner) : []
           if (added.length || removed.length) store.emit(id, { type: 'memory', added: added.map((f) => f.text), removed: removed.map((f) => f.text) })
         })().catch(() => {})
         if (!m.clean) return
@@ -204,11 +236,12 @@ const ASK_TOOLS = new Set(['write_file', 'generate_image', 'run_command', 'run_s
       try {
         await mkdir(dir, { recursive: true })
         const history = s.history ?? (await d.persistence?.loadHistory(id))
-        if (history?.[0]?.role === 'system') history[0] = { role: 'system', content: withMemory(history[0].content) }
+        const owner = jobOwner(id)
+        if (history?.[0]?.role === 'system') history[0] = { role: 'system', content: withMemory(history[0].content, owner) }
         const r = await runAgent({
           task,
           tier,
-          system: withMemory(system ?? (mode === 'chat' ? chatPrompt() : systemPrompt(d.registry.list()))),
+          system: withMemory(system ?? (mode === 'chat' ? chatPrompt() : systemPrompt(d.registry.list())), owner),
           ...(recall ? { recall: (q: string) => recall(q, id) } : {}),
           ...(history?.length ? { history } : {}),
           model: d.model,
@@ -267,12 +300,12 @@ const ASK_TOOLS = new Set(['write_file', 'generate_image', 'run_command', 'run_s
     // Yalnız kendi bilgisayarındaki klasörde iş açılabilir.
     const workspace = workspaceId ? d.workspaces?.get(workspaceId, whoAmI(c)) : undefined
     if (workspaceId && !workspace) return c.json({ error: 'Bilinmeyen çalışma alanı' }, 400)
-    const project = projectId ? projects.get(projectId) : undefined
+    const project = projectId ? projects.get(projectId, me(c)) : undefined
     if (projectId && !project) return c.json({ error: 'Bilinmeyen proje' }, 400)
     // Sohbette skill talimatı sistem metnine girer; işte ajan skill'i kendisi yükler.
     const base = mode === 'chat' ? chatPrompt(skill ? { name: skill, body: await d.registry.body(skill) } : undefined) : systemPrompt(d.registry.list())
     const system = withProject(base, project) + (workspace && mode === 'work' ? workspacePrompt(workspace) : '')
-    const job = store.create(task, tier, mode, project?.id ?? null, parsed.data.permission, workspace?.id ?? null)
+    const job = store.create(task, tier, mode, project?.id ?? null, parsed.data.permission, workspace?.id ?? null, me(c).id)
     store.emit(job.id, { type: 'user_message', content: task })
     run(job.id, skill && mode === 'work' ? `${task}\n\n(Kullanılacak skill: ${skill})` : task, tier, mode, system)
     return c.json(job, 201)
@@ -282,8 +315,8 @@ const ASK_TOOLS = new Set(['write_file', 'generate_image', 'run_command', 'run_s
     const n = Number(c.req.query('limit') ?? 30)
     const limit = Number.isInteger(n) && n > 0 && n <= 100 ? n : 30
     const project = c.req.query('project')
-    if (!project) return c.json(await store.list(limit))
-    return c.json((await store.list(500)).filter((j) => j.projectId === project).slice(0, limit))
+    if (!project) return c.json(await store.list(limit, me(c)))
+    return c.json((await store.list(500, me(c))).filter((j) => j.projectId === project).slice(0, limit))
   })
 
   app.get('/api/skills/:name', async (c) => {
@@ -297,10 +330,19 @@ const ASK_TOOLS = new Set(['write_file', 'generate_image', 'run_command', 'run_s
   // Panel tarayıcısı: ajanla aynı denetim (yalnız http/https, yerel ve özel ağ kapalı, yönlendirmeler denetlenir).
   // Canlı tarayıcı. Oturum kimliği panel tarafından üretilir; kareler SSE ile akar.
   const SID = /^[a-zA-Z0-9-]{8,64}$/
+  /** Canlı tarayıcı oturumu ilk açanındır; başkası izleyemez ya da yönetemez. */
+  const sidOwners = new Map<string, string>()
+  const ownsSid = (c: Context, sid: string) => {
+    const who = me(c).id
+    const o = sidOwners.get(sid)
+    if (o === undefined) { sidOwners.set(sid, who); return true }
+    return o === who
+  }
   app.get('/api/browser/:sid/stream', async (c) => {
     const sid = c.req.param('sid')
     if (!d.browsers) return c.json({ error: 'Canlı tarayıcı kapalı' }, 503)
     if (!SID.test(sid)) return c.json({ error: 'Geçersiz oturum' }, 400)
+    if (!ownsSid(c, sid)) return c.json({ error: 'Bulunamadı' }, 404)
     const clamp = (v: string | undefined, def: number) => Math.min(3000, Math.max(200, Number(v) || def))
     const dpr = Math.min(2, Math.max(1, Math.round(Number(c.req.query('dpr')) || 1)))
     const size = { w: clamp(c.req.query('w'), 1024), h: clamp(c.req.query('h'), 768), dpr }
@@ -333,6 +375,7 @@ const ASK_TOOLS = new Set(['write_file', 'generate_image', 'run_command', 'run_s
     if (!d.browsers) return c.json({ error: 'Canlı tarayıcı kapalı' }, 503)
     const parsed = BrowserAction.safeParse(await c.req.json().catch(() => null))
     if (!parsed.success) return c.json({ error: 'Geçersiz eylem' }, 400)
+    if (!ownsSid(c, c.req.param('sid'))) return c.json({ error: 'Bulunamadı' }, 404)
     try {
       await d.browsers.act(c.req.param('sid'), parsed.data)
       return c.json({ ok: true as const })
@@ -392,7 +435,7 @@ const ASK_TOOLS = new Set(['write_file', 'generate_image', 'run_command', 'run_s
   // Yerel çalışma alanları. Uygulama oturum çereziyle bağlanır (giriş açıksa requireAuth geçerli);
   // giriş kapalıyken yalnız bu makineden kabul edilir.
   /** İsteği yapan: girişte kullanıcının e-postası, giriş kapalıyken tek yerel kullanıcı. */
-  const whoAmI = (c: Context): string => (d.auth ? c.get('userEmail') ?? '' : 'yerel')
+  const whoAmI = (c: Context): string => me(c).id
   const wsOk = (c: Context) => !!d.workspaces && (!!d.auth || local(c))
   app.get('/api/workspaces', (c) => c.json(d.workspaces?.list(whoAmI(c)) ?? []))
   app.put('/api/desktop/workspaces', async (c) => {
@@ -444,31 +487,31 @@ const ASK_TOOLS = new Set(['write_file', 'generate_image', 'run_command', 'run_s
     }
   })
 
-  app.get('/api/projects', (c) => c.json(projects.list()))
+  app.get('/api/projects', (c) => c.json(projects.list(me(c))))
   app.post('/api/projects', async (c) => {
     const parsed = CreateProject.safeParse(await c.req.json().catch(() => null))
     if (!parsed.success) return c.json({ error: parsed.error.issues }, 400)
-    return c.json(await projects.create(parsed.data), 201)
+    return c.json(await projects.create(parsed.data, me(c).id), 201)
   })
   app.patch('/api/projects/:id', async (c) => {
     const parsed = UpdateProject.safeParse(await c.req.json().catch(() => null))
     if (!parsed.success) return c.json({ error: parsed.error.issues }, 400)
-    const p = await projects.update(c.req.param('id'), parsed.data)
+    const p = await projects.update(c.req.param('id'), parsed.data, me(c))
     return p ? c.json(p) : c.json({ error: 'Bulunamadı' }, 404)
   })
-  app.get('/api/memory', (c) => c.json(d.memory?.list() ?? []))
+  app.get('/api/memory', (c) => c.json(d.memory?.list(me(c)) ?? []))
   app.delete('/api/memory/:id', async (c) =>
-    (await d.memory?.remove(c.req.param('id'))) ? c.json({ ok: true as const }) : c.json({ error: 'Bulunamadı' }, 404))
+    (await d.memory?.remove(c.req.param('id'), me(c))) ? c.json({ ok: true as const }) : c.json({ error: 'Bulunamadı' }, 404))
   app.delete('/api/memory', async (c) => {
-    await d.memory?.clear()
+    await d.memory?.clear(me(c))
     return c.json({ ok: true as const })
   })
 
   app.delete('/api/projects/:id', async (c) =>
-    (await projects.remove(c.req.param('id'))) ? c.json({ ok: true as const }) : c.json({ error: 'Bulunamadı' }, 404))
+    (await projects.remove(c.req.param('id'), me(c))) ? c.json({ ok: true as const }) : c.json({ error: 'Bulunamadı' }, 404))
 
   app.get('/api/jobs/:id', async (c) => {
-    const job = await store.get(c.req.param('id'))
+    const job = await visibleJob(c, c.req.param('id'))
     return job ? c.json(job) : c.json({ error: 'Bulunamadı' }, 404)
   })
 
@@ -477,7 +520,7 @@ const ASK_TOOLS = new Set(['write_file', 'generate_image', 'run_command', 'run_s
     const id = c.req.param('id')
     const parsed = SendMessageRequest.safeParse(await c.req.json().catch(() => null))
     if (!parsed.success) return c.json({ error: parsed.error.issues }, 400)
-    const job = await store.get(id)
+    const job = await visibleJob(c, id)
     if (!job || !(await store.revive(id))) return c.json({ error: 'Bulunamadı' }, 404)
     const s = state(id)
     store.emit(id, { type: 'user_message', content: parsed.data.content })
@@ -490,7 +533,7 @@ const ASK_TOOLS = new Set(['write_file', 'generate_image', 'run_command', 'run_s
     if (want && want !== job.mode) {
       // Mod değişince konuşmanın sistem metni yeni moda göre yenilenir; geçmiş korunur.
       const history = s.history ?? (await d.persistence?.loadHistory(id)) ?? []
-      const project = job.projectId ? projects.get(job.projectId) : undefined
+      const project = job.projectId ? projects.get(job.projectId, ownerOf(job.ownerId)) : undefined
       const wsp = job.workspaceId ? d.workspaces?.get(job.workspaceId, d.workspaces.ownerOf(job.workspaceId) ?? '') : undefined
       const system = withProject(want === 'chat' ? chatPrompt() : systemPrompt(d.registry.list()), project) + (wsp && want === 'work' ? workspacePrompt(wsp) : '')
       if (history[0]?.role === 'system') history[0] = { role: 'system', content: system }
@@ -505,7 +548,7 @@ const ASK_TOOLS = new Set(['write_file', 'generate_image', 'run_command', 'run_s
 
   app.post('/api/jobs/:id/stop', async (c) => {
     const id = c.req.param('id')
-    if (!(await store.get(id))) return c.json({ error: 'Bulunamadı' }, 404)
+    if (!(await visibleJob(c, id))) return c.json({ error: 'Bulunamadı' }, 404)
     const s = states.get(id)
     if (!s?.running || !s.controller) return c.json({ error: 'İş çalışmıyor' }, 409)
     s.controller.abort()
@@ -515,13 +558,13 @@ const ASK_TOOLS = new Set(['write_file', 'generate_image', 'run_command', 'run_s
 
   app.get('/api/jobs/:id/files', async (c) => {
     const id = c.req.param('id')
-    if (!(await store.get(id))) return c.json({ error: 'Bulunamadı' }, 404)
+    if (!(await visibleJob(c, id))) return c.json({ error: 'Bulunamadı' }, 404)
     return c.json(await listFiles(jobDir(id)))
   })
 
   app.get('/api/jobs/:id/files/*', async (c) => {
     const id = c.req.param('id')
-    if (!(await store.get(id))) return c.json({ error: 'Bulunamadı' }, 404)
+    if (!(await visibleJob(c, id))) return c.json({ error: 'Bulunamadı' }, 404)
     const marker = `/files/`
     const raw = c.req.path.slice(c.req.path.indexOf(marker) + marker.length)
     let path: string
@@ -548,6 +591,7 @@ const ASK_TOOLS = new Set(['write_file', 'generate_image', 'run_command', 'run_s
     const id = c.req.param('id')
     const queue: JobEvent[] = []
     let wake: (() => void) | undefined
+    if (!(await visibleJob(c, id))) return c.json({ error: 'Bulunamadı' }, 404)
     const sub = await store.subscribe(id, (e) => { queue.push(e); wake?.() })
     if (!sub) return c.json({ error: 'Bulunamadı' }, 404)
     queue.unshift(...sub.past)
@@ -572,6 +616,7 @@ const ASK_TOOLS = new Set(['write_file', 'generate_image', 'run_command', 'run_s
     const parsed = SetPermission.safeParse(await c.req.json().catch(() => null))
     if (!parsed.success) return c.json({ error: 'Geçersiz yetki düzeyi' }, 400)
     const id = c.req.param('id')
+    if (!(await visibleJob(c, id))) return c.json({ error: 'Bulunamadı' }, 404)
     await store.revive(id)
     const job = store.setPermission(id, parsed.data.permission)
     return job ? c.json(job) : c.json({ error: 'Bulunamadı' }, 404)
@@ -580,6 +625,8 @@ const ASK_TOOLS = new Set(['write_file', 'generate_image', 'run_command', 'run_s
   app.post('/api/approvals/:id', async (c) => {
     const parsed = ApprovalDecision.safeParse(await c.req.json().catch(() => null))
     if (!parsed.success) return c.json({ error: parsed.error.issues }, 400)
+    const jobId = store.approvalJob(c.req.param('id'))
+    if (!jobId || !(await visibleJob(c, jobId))) return c.json({ error: 'Bulunamadı' }, 404)
     return store.decide(c.req.param('id'), parsed.data.approved) ? c.json({ ok: true as const }) : c.json({ error: 'Bulunamadı' }, 404)
   })
 
@@ -587,6 +634,9 @@ const ASK_TOOLS = new Set(['write_file', 'generate_image', 'run_command', 'run_s
   // Model hesapları. Yalnız oturum açmış Studio kullanıcısı erişir (requireAuth /api/* üstünde).
   const accounts = d.accounts
   const noAccounts = (c: Context) => c.json({ error: 'Hesap bağlama bu sunucuda kapalı' }, 404)
+  // Model hesapları ve ortak ayarlar tüm kullanıcıları etkiler: yalnız yönetici.
+  app.use('/api/accounts/*', async (c, next) => (isAdmin(c) ? next() : adminOnly(c)))
+  app.use('/api/accounts', async (c, next) => (isAdmin(c) ? next() : adminOnly(c)))
   app.get('/api/accounts', async (c) => {
     if (!accounts) return noAccounts(c)
     const list = await accounts.list()
@@ -626,12 +676,14 @@ const ASK_TOOLS = new Set(['write_file', 'generate_image', 'run_command', 'run_s
 
   app.get('/api/settings', (c) => (d.settings ? c.json(d.settings.public()) : c.json({ error: 'Ayarlar bu sunucuda kapalı' }, 404)))
   app.put('/api/settings', async (c) => {
+    if (!isAdmin(c)) return adminOnly(c)
     if (!d.settings) return c.json({ error: 'Ayarlar bu sunucuda kapalı' }, 404)
     const parsed = SettingsUpdate.safeParse(await c.req.json().catch(() => null))
     if (!parsed.success) return c.json({ error: parsed.error.issues[0]?.message ?? 'Geçersiz ayar' }, 400)
     return c.json(await d.settings.update(parsed.data))
   })
   app.post('/api/settings/test', async (c) => {
+    if (!isAdmin(c)) return adminOnly(c)
     if (!d.settings) return c.json({ error: 'Ayarlar bu sunucuda kapalı' }, 404)
     const parsed = SettingsUpdate.safeParse(await c.req.json().catch(() => ({})))
     if (!parsed.success) return c.json({ error: parsed.error.issues[0]?.message ?? 'Geçersiz ayar' }, 400)

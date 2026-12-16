@@ -22,10 +22,16 @@ import { GatewaySettings } from './gateway-settings'
 import { MemoryPanel } from './memory-panel'
 import { AppUpdatePanel } from './app-update'
 import { AccountsPanel } from './accounts-panel'
+import { PasswordPanel, UsersPanel } from './users-panel'
 import { ResizableSidebarProvider } from './resize'
 import { AppSidebar } from './sidebar'
 
+/** Tüm kullanıcıları etkileyen bölümler: yalnız yönetici görür. */
+const ADMIN_SECTIONS = new Set(['hesaplar', 'baglanti', 'katmanlar', 'sinirlar', 'kullanicilar'])
+
 const SECTIONS = [
+  { id: 'hesabim', label: 'Hesabım' },
+  { id: 'kullanicilar', label: 'Kullanıcılar' },
   { id: 'hesaplar', label: 'Model hesapları' },
   { id: 'baglanti', label: 'Model bağlantısı' },
   { id: 'katmanlar', label: 'Model katmanları' },
@@ -104,7 +110,13 @@ export function SettingsApp() {
   // Masaüstü uygulamasında Gateway bölümü görünür (köprü ilk boyamadan sonra okunur).
   const [gateway, setGateway] = useState<GatewayBridge | null>(null)
   useEffect(() => { setGateway(desktopBridge()?.gateway ?? null) }, [])
-  const sections = useMemo(() => (gateway ? [{ id: 'gateway', label: 'Setüstü AI Gateway' }, ...SECTIONS] : [...SECTIONS]), [gateway])
+  // Giriş kapalıysa (yerel) tek kullanıcı yöneticidir. Bilinmezken yönetici bölümleri gizli kalır.
+  const isAdmin = account ? !account.auth || account.admin === true : false
+  const signedIn = !!account?.auth && !!account.email
+  const sections = useMemo(() => {
+    const visible = SECTIONS.filter((s) => (isAdmin || !ADMIN_SECTIONS.has(s.id)) && ((s.id !== 'hesabim' && s.id !== 'kullanicilar') || signedIn))
+    return gateway ? [{ id: 'gateway', label: 'Setüstü AI Gateway' }, ...visible] : visible
+  }, [gateway, isAdmin, signedIn])
 
   const runTest = useCallback(async (u?: SettingsUpdate) => {
     setTesting(true)
@@ -119,7 +131,6 @@ export function SettingsApp() {
       const s = await api.settings()
       setSaved(s)
       setForm(toForm(s))
-      if (s.hasKey) void runTest()
     } catch (e) {
       setLoadError((e as Error).message)
     }
@@ -131,6 +142,9 @@ export function SettingsApp() {
     void load()
     setThemeState(getTheme())
   }, [load])
+  // Bağlantı denemesi yönetici işlemidir.
+  const hasKey = !!saved?.hasKey
+  useEffect(() => { if (isAdmin && hasKey) void runTest() }, [isAdmin, hasKey, runTest])
 
   // Kaydırırken soldaki bölüm menüsü etkin bölümü izler.
   useEffect(() => {
@@ -237,6 +251,25 @@ export function SettingsApp() {
 
             {form && saved && (
               <div className="flex flex-col gap-6">
+                {signedIn && (
+                  <Section id="hesabim" title="Hesabım" description={`${account!.email} olarak giriş yaptın. İşlerini, projelerini ve hafızanı yalnız sen görürsün.`}>
+                    <PasswordPanel />
+                  </Section>
+                )}
+
+                {signedIn && isAdmin && (
+                  <Section id="kullanicilar" title="Kullanıcılar" description="Studio'ya kimlerin girebileceği. Her kullanıcı yalnız kendi işlerini, projelerini ve hafızasını görür; yöneticiler ayrıca ayarları ve model hesaplarını yönetir.">
+                    <UsersPanel self={account!.email!} />
+                  </Section>
+                )}
+
+                {!isAdmin && account && (
+                  <p className="rounded-lg border bg-muted/40 px-4 py-3 text-sm text-muted-foreground">
+                    Model hesapları, model bağlantısı ve çalışma sınırları yöneticinin ayarladığı şekilde kullanılır. Değişiklik için yöneticine yaz.
+                  </p>
+                )}
+
+                {isAdmin && <>
                 <Section id="hesaplar" title="Model hesapları" description="Studio modellere bu hesaplarla ulaşır. Giriş Claude ve OpenAI'ın kendi sayfasında yapılır; parolan Studio'ya gelmez.">
                   <AccountsPanel />
                 </Section>
@@ -402,6 +435,8 @@ export function SettingsApp() {
                   </p>
                 </Section>
 
+                </>}
+
                 <Section id="hafiza" title="Hafıza" description="Studio'nun sohbetler arasında hatırladıkları. Her yeni konuşmada önemliler başta olmak üzere modele verilir. Yanlış ya da istemediğin bilgiyi buradan sil.">
                   <MemoryPanel />
                 </Section>
@@ -460,7 +495,7 @@ export function SettingsApp() {
           </main>
         </div>
 
-        {form && saved && (dirty || saveMsg) && (
+        {isAdmin && form && saved && (dirty || saveMsg) && (
           <div className="pointer-events-none fixed inset-x-0 bottom-4 z-20 flex justify-center px-4 md:pl-[calc(var(--sidebar-width)+1rem)]">
             <div role="status" aria-live="polite" className="pointer-events-auto flex w-full max-w-xl flex-wrap items-center gap-3 rounded-xl border bg-popover px-4 py-3 text-sm shadow-lg">
               {dirty ? (

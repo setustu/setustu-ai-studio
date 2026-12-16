@@ -2,6 +2,7 @@
 import { randomUUID } from 'node:crypto'
 import type { ApprovalRequest, Job, JobEvent, JobStatus } from '@setustu/shared'
 import type { Persistence } from './persistence.ts'
+import { canSee, type Viewer } from './owner.ts'
 
 type Listener = (e: JobEvent) => void
 
@@ -37,7 +38,7 @@ export class JobStore {
     r.writes = r.writes.then(() => write(p)).catch(this.onWriteError)
   }
 
-  create(task: string, tier: Job['tier'], mode: Job['mode'] = 'work', projectId: string | null = null, permission: Job['permission'] = 'auto', workspaceId: string | null = null): Job {
+  create(task: string, tier: Job['tier'], mode: Job['mode'] = 'work', projectId: string | null = null, permission: Job['permission'] = 'auto', workspaceId: string | null = null, ownerId: string | null = null): Job {
     const job: Job = {
       id: randomUUID(),
       task,
@@ -46,6 +47,7 @@ export class JobStore {
       projectId,
       workspaceId,
       permission,
+      ownerId,
       status: 'queued',
       createdAt: new Date().toISOString(),
       usage: { promptTokens: 0, completionTokens: 0, costUsd: 0 },
@@ -84,11 +86,11 @@ export class JobStore {
     return this.live.get(id)?.job ?? (await this.persist?.loadJob(id))
   }
 
-  /** En yeni işler. Bellekteki canlı durum kayıttakinin önüne geçer. */
-  async list(limit = 30): Promise<Job[]> {
+  /** En yeni işler (verilirse yalnız o kullanıcının gördükleri). Bellekteki canlı durum kayıttakinin önüne geçer. */
+  async list(limit = 30, viewer?: Viewer): Promise<Job[]> {
     const byId = new Map<string, Job>()
-    for (const j of (await this.persist?.listJobs(limit)) ?? []) byId.set(j.id, j)
-    for (const r of this.live.values()) byId.set(r.job.id, r.job)
+    for (const j of (await this.persist?.listJobs(limit, viewer)) ?? []) byId.set(j.id, j)
+    for (const r of this.live.values()) if (!viewer || canSee(r.job.ownerId, viewer)) byId.set(r.job.id, r.job)
     return [...byId.values()].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, limit)
   }
 
@@ -141,6 +143,11 @@ export class JobStore {
       this.setStatus(jobId, 'needs_approval')
       this.emit(jobId, { type: 'approval', request })
     })
+  }
+
+  /** Onayın ait olduğu iş (sahiplik denetimi için). */
+  approvalJob(approvalId: string): string | undefined {
+    return this.approvals.get(approvalId)?.request.jobId
   }
 
   decide(approvalId: string, approved: boolean): boolean {

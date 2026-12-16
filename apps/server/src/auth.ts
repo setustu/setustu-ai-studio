@@ -34,7 +34,9 @@ const normEmail = (e: string) => e.trim().toLowerCase()
 const normPw = (p: string) => p.normalize('NFC')
 const mask = (e: string) => { const i = e.indexOf('@'); return i > 0 ? `${e.slice(0, 2)}…${e.slice(i)}` : '…' }
 
-interface User { id: string; email: string; hash: string; createdAt: string }
+/** admin: ayarları, model hesaplarını ve kullanıcıları yönetir. Hiçbir kullanıcıda işaret yoksa ilk açılan yöneticidir. */
+interface User { id: string; email: string; hash: string; createdAt: string; admin?: boolean }
+export interface UserInfo { email: string; admin: boolean; createdAt: string }
 interface Session { id: string; userId: string; createdAt: string; expiresAt: string }
 interface Data { users: User[]; sessions: Session[] }
 
@@ -73,8 +75,52 @@ export class AuthStore {
   hasUsers(): boolean { this.sync(); return this.data.users.length > 0 }
   emails(): string[] { this.sync(); return this.data.users.map((u) => u.email) }
 
+  private adminOf(u: User): boolean {
+    if (this.data.users.some((x) => x.admin === true)) return u.admin === true
+    const first = [...this.data.users].sort((a, b) => a.createdAt.localeCompare(b.createdAt))[0]
+    return first?.id === u.id
+  }
+
+  isAdmin(email: string): boolean {
+    this.sync()
+    const u = this.data.users.find((x) => x.email === normEmail(email))
+    return !!u && this.adminOf(u)
+  }
+
+  users(): UserInfo[] {
+    this.sync()
+    return this.data.users.map((u) => ({ email: u.email, admin: this.adminOf(u), createdAt: u.createdAt }))
+      .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+  }
+
+  /** Yönetici işaretini değiştirir. Son yönetici yetkisini bırakamaz. */
+  async setAdmin(email: string, admin: boolean): Promise<void> {
+    this.sync()
+    const u = this.data.users.find((x) => x.email === normEmail(email))
+    if (!u) throw new Error('Kullanıcı yok')
+    const admins = this.data.users.filter((x) => this.adminOf(x))
+    if (!admin && admins.length === 1 && admins[0] === u) throw new Error('Son yönetici yetkisini bırakamaz')
+    // Örtük ilk yöneticiyi açık işarete çevir; yoksa başka birini yönetici yapınca ilk kullanıcı yetkisini kaybeder.
+    for (const x of admins) x.admin = true
+    u.admin = admin
+    await this.save()
+  }
+
+  /** Kendi parolasını değiştirir; diğer oturumlar kapanır, bu oturum kalır. */
+  async changePassword(token: string, current: string, next: string): Promise<boolean> {
+    this.sync()
+    const s = this.data.sessions.find((x) => x.id === sha(token))
+    const u = s && this.data.users.find((x) => x.id === s.userId)
+    if (!u || !(await verifyPassword(normPw(current), u.hash))) return false
+    if (next.length < MIN_PASSWORD) throw new Error(`Parola en az ${MIN_PASSWORD} karakter olmalı`)
+    u.hash = await hashPassword(normPw(next))
+    this.data.sessions = this.data.sessions.filter((x) => x.userId !== u.id || x.id === s.id)
+    await this.save()
+    return true
+  }
+
   /** Kullanıcı açar ya da parolasını değiştirir (tüm oturumları kapatır). */
-  async setUser(email: string, password: string): Promise<void> {
+  async setUser(email: string, password: string, opts: { admin?: boolean } = {}): Promise<void> {
     const e = normEmail(email)
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e)) throw new Error('Geçersiz e-posta')
     if (password.length < MIN_PASSWORD) throw new Error(`Parola en az ${MIN_PASSWORD} karakter olmalı`)
@@ -84,7 +130,8 @@ export class AuthStore {
     if (u) {
       u.hash = hash
       this.data.sessions = this.data.sessions.filter((s) => s.userId !== u.id)
-    } else this.data.users.push({ id: randomUUID(), email: e, hash, createdAt: new Date().toISOString() })
+      if (opts.admin !== undefined) u.admin = opts.admin
+    } else this.data.users.push({ id: randomUUID(), email: e, hash, createdAt: new Date().toISOString(), ...(opts.admin !== undefined ? { admin: opts.admin } : {}) })
     await this.save()
   }
 
@@ -116,13 +163,13 @@ export class AuthStore {
     return token
   }
 
-  user(token: string | undefined): { email: string } | null {
+  user(token: string | undefined): { email: string; admin: boolean } | null {
     if (!token) return null
     this.sync()
     const s = this.data.sessions.find((x) => x.id === sha(token))
     if (!s || Date.parse(s.expiresAt) <= Date.now()) return null
     const u = this.data.users.find((x) => x.id === s.userId)
-    return u ? { email: u.email } : null
+    return u ? { email: u.email, admin: this.adminOf(u) } : null
   }
 
   async logout(token: string | undefined): Promise<void> {
@@ -196,11 +243,12 @@ export function requireAuth(o: AuthOptions): MiddlewareHandler {
     if (!u) return c.json({ error: 'Giriş gerekli' }, 401)
     // Rotalar isteği yapan kullanıcıyı bilsin (ör. çalışma alanı sahipliği).
     c.set('userEmail', u.email)
+    c.set('userAdmin', u.admin)
     return next()
   }
 }
 
-export function authRoutes(app: { post: Function; get: Function }, o: AuthOptions): void {
+export function authRoutes(app: { post: Function; get: Function; delete: Function }, o: AuthOptions): void {
   const limiter = o.limiter ?? new LoginLimiter()
   const secure = o.publicUrl?.startsWith('https://') ?? false
   ;(app.post as (p: string, h: (c: Context) => unknown) => void)('/api/auth/login', async (c) => {
@@ -225,10 +273,57 @@ export function authRoutes(app: { post: Function; get: Function }, o: AuthOption
   })
   ;(app.get as (p: string, h: (c: Context) => unknown) => void)('/api/auth/me', (c) => {
     const u = o.store.user(getCookie(c, COOKIE))
-    return u ? c.json({ auth: true, email: u.email }) : c.json({ auth: true, email: null }, 401)
+    return u ? c.json({ auth: true, email: u.email, admin: u.admin }) : c.json({ auth: true, email: null }, 401)
+  })
+  type H = (p: string, h: (c: Context) => unknown) => void
+  const post = app.post as H, get = app.get as H
+  const del = (app as unknown as { delete: H }).delete
+  // Kendi parolası.
+  post('/api/auth/password', async (c) => {
+    const b = (await c.req.json().catch(() => null)) as { current?: unknown; next?: unknown } | null
+    if (typeof b?.current !== 'string' || typeof b.next !== 'string') return c.json({ error: 'Parolalar gerekli' }, 400)
+    try {
+      return (await o.store.changePassword(getCookie(c, COOKIE) ?? '', b.current.slice(0, 500), b.next.slice(0, 500)))
+        ? c.json({ ok: true }) : c.json({ error: 'Mevcut parola yanlış' }, 403)
+    } catch (e) { return c.json({ error: (e as Error).message }, 400) }
+  })
+  // Kullanıcı yönetimi: yalnız yönetici.
+  const admin = (c: Context) => c.get('userAdmin') === true
+  const forbid = (c: Context) => c.json({ error: 'Bu işlem yalnız yöneticiye açık' }, 403)
+  get('/api/users', (c) => (admin(c) ? c.json(o.store.users()) : forbid(c)))
+  post('/api/users', async (c) => {
+    if (!admin(c)) return forbid(c)
+    const b = (await c.req.json().catch(() => null)) as { email?: unknown; password?: unknown; admin?: unknown } | null
+    if (typeof b?.email !== 'string' || typeof b.password !== 'string') return c.json({ error: 'E-posta ve parola gerekli' }, 400)
+    if (o.store.emails().includes(normEmail(b.email))) return c.json({ error: 'Bu e-postayla kullanıcı var' }, 409)
+    try {
+      await o.store.setUser(b.email.slice(0, 200), b.password.slice(0, 500), { admin: b.admin === true })
+      return c.json(o.store.users().find((u) => u.email === normEmail(b.email as string)), 201)
+    } catch (e) { return c.json({ error: (e as Error).message }, 400) }
+  })
+  post('/api/users/:email/reset', async (c) => {
+    if (!admin(c)) return forbid(c)
+    const b = (await c.req.json().catch(() => null)) as { password?: unknown } | null
+    const email = normEmail(c.req.param('email') ?? '')
+    if (!o.store.emails().includes(email)) return c.json({ error: 'Bulunamadı' }, 404)
+    if (typeof b?.password !== 'string') return c.json({ error: 'Parola gerekli' }, 400)
+    try { await o.store.setUser(email, b.password.slice(0, 500)); return c.json({ ok: true }) } catch (e) { return c.json({ error: (e as Error).message }, 400) }
+  })
+  post('/api/users/:email/admin', async (c) => {
+    if (!admin(c)) return forbid(c)
+    const b = (await c.req.json().catch(() => null)) as { admin?: unknown } | null
+    if (typeof b?.admin !== 'boolean') return c.json({ error: 'admin gerekli' }, 400)
+    try { await o.store.setAdmin(c.req.param('email') ?? '', b.admin); return c.json({ ok: true }) } catch (e) { return c.json({ error: (e as Error).message }, 400) }
+  })
+  del('/api/users/:email', async (c) => {
+    if (!admin(c)) return forbid(c)
+    const email = normEmail(c.req.param('email') ?? '')
+    if (email === c.get('userEmail')) return c.json({ error: 'Kendi hesabını silemezsin' }, 400)
+    if (o.store.isAdmin(email) && o.store.users().filter((u) => u.admin).length === 1) return c.json({ error: 'Son yönetici silinemez' }, 400)
+    return (await o.store.removeUser(email)) ? c.json({ ok: true }) : c.json({ error: 'Bulunamadı' }, 404)
   })
 }
 
 declare module 'hono' {
-  interface ContextVariableMap { userEmail?: string }
+  interface ContextVariableMap { userEmail?: string; userAdmin?: boolean }
 }

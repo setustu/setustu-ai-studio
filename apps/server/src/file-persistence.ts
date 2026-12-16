@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { Job, JobEvent, type ApprovalRequest } from '@setustu/shared'
 import type { ChatMessage } from '@setustu/agent'
 import type { Persistence } from './persistence.ts'
+import { canSee } from './owner.ts'
 
 const ID = /^[0-9a-f-]{36}$/i
 const OPEN = new Set(['queued', 'running', 'needs_approval'])
@@ -42,10 +43,10 @@ export async function filePersistence(dir: string): Promise<Persistence> {
       await appendFile(join(jobDir(jobId), 'events.jsonl'), JSON.stringify(e) + '\n', 'utf8')
     },
     loadJob: readJob,
-    async listJobs(limit) {
+    async listJobs(limit, viewer) {
       const names = (await readdir(dir, { withFileTypes: true })).filter((d) => d.isDirectory() && ID.test(d.name)).map((d) => d.name)
       const jobs = (await Promise.all(names.map(readJob))).filter((j): j is Job => !!j)
-      return jobs.sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, limit)
+      return jobs.filter((j) => !viewer || canSee(j.ownerId, viewer)).sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, limit)
     },
     async loadEvents(id) {
       if (!ID.test(id)) return []

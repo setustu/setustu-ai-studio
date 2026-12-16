@@ -4,6 +4,18 @@
 
 - Faz 3 (MVP), Claude Code, dal `feat/faz3` (GitHub'a push edildi; depo herkese açık, sunucu IP'si depoda yok). Son iş: masaüstünde yerel çalışma alanları ve uygulama içi terminal (aşağıda).
 
+## Kullanıcı yalıtımı ve roller (2026-12-16) · commit edildi, canlıya ALINMADI
+- İş (`ownerId`), proje (`ownerId`) ve hafıza olgusu (`owner`) sahibine bağlı; kural `apps/server/src/owner.ts` (`canSee`). Sahipsiz eski kayıtlar yöneticinin. Giriş kapalıyken tek yerel kullanıcı (`LOCAL`) her şeyi görür.
+- Başkasının işine tüm `/api/jobs/:id/*` rotaları, onay kararı ve izin değişikliği 404 döner. İş listesi (pg: `owner_id` sütunu + indeks; dosya kalıcılığı: süzgeç) kullanıcıya göre.
+- Hatırlama (recall) yalnız işin sahibinin görebildiği konuşmalardan parça getirir; hafıza ekleme/unutma/silme sahibine göre, 300 sınırı kullanıcı başına.
+- Roller: `AuthStore` `admin` işareti; hiç işaret yoksa ilk açılan kullanıcı yönetici. Ayar yazma/deneme ve `/api/accounts*` yalnız yönetici. `/api/auth/me` `admin` döner.
+- Yeni rotalar: `/api/users` (liste/ekle), `/api/users/:email` (sil), `/:email/admin`, `/:email/reset` (yönetici); `/api/auth/password` (kendi parolası, diğer oturumlar kapanır). Son yönetici silinemez/yetkisini bırakamaz.
+- Canlı tarayıcı oturumu (sid) ilk açana bağlı.
+- Arayüz: Ayarlar > Hesabım (parola), Ayarlar > Kullanıcılar (yönetici); üye model hesapları/bağlantı/katman/sınır bölümlerini görmez (`users-panel.tsx`, `settings-app.tsx`).
+- Doğrulamalar: 7 pakette tsc temiz; server 62 test (+5 Postgres atlandı; yeni `isolation.test.ts` 5 test), web 14, agent 30, shared 4. Arayüz tarayıcıda denenmedi.
+- Açık riskler: canlıda iki hesap var (ikisi de ko…@setustu.com maskesinde); işaret yoksa yalnız ilki yönetici olur ve eski işleri yalnız o görür. Bilge değerlendirme kayıtları hâlâ ortak. Cihaz/sid sahiplik haritaları bellekte.
+- Sıradaki adım: kullanıcının yönetici kararıyla deploy.
+
 ## Yerel çalışma alanları ve uygulama içi terminal (2026-12-16)
 - Karar (kullanıcı): "Sunucu + yerel araçlar". Arayüz, modeller ve hesaplar sunucuda kalıyor; ajanın dosya ve komut araçları masaüstü uygulaması açıkken kullanıcının seçtiği klasörde çalışıyor. Terminal: gerçek kabuk (zsh/PowerShell) sekmeler hâlinde, ajanın komutları "Ajan" sekmesinde canlı.
 - Sunucu: `apps/server/src/workspaces.ts` (`LocalWorkspaces`: cihaz kaydı, SSE çağrı akışı, yanıt, süre/iptal; `workspaceTools`: list_files, read_file, write_file, run_command, onay zorunlu). Rotalar: `GET /api/workspaces`, `PUT /api/desktop/workspaces`, `GET /api/desktop/work?device=`, `POST /api/desktop/work/:id?device=` (giriş açıksa oturum çereziyle, kapalıysa yalnız 127.0.0.1). İşte `workspaceId` alanı (şema, jobs, pg sütunu `workspace_id`); sistem metnine çalışma alanı bölümü ekleniyor; onay kartında komutun hangi klasörde çalışacağı yazıyor.

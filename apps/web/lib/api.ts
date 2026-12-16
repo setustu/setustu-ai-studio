@@ -20,7 +20,8 @@ const guarded: typeof fetch = async (input, init) => {
 
 export const api = createClient(API, guarded)
 
-export interface Me { auth: boolean; email: string | null }
+/** admin: ayarları, model hesaplarını ve kullanıcıları yönetebilir. Giriş kapalıysa (yerel) yoktur. */
+export interface Me { auth: boolean; email: string | null; admin?: boolean }
 
 export async function me(): Promise<Me | null> {
   const r = await fetch(`${API}/api/auth/me`, { credentials: 'include' }).catch(() => null)
@@ -69,6 +70,18 @@ export const accountsApi = {
   cancel: (p: Provider) => call<{ ok: true }>(`/api/accounts/${p}/login`, { method: 'DELETE' }),
   code: (code: string) => call<LoginFlow>('/api/accounts/claude/code', { method: 'POST', body: JSON.stringify({ code }) }),
   logout: (p: Provider) => call<Omit<Account, 'flow'>>(`/api/accounts/${p}/logout`, { method: 'POST' }),
+}
+
+// Kullanıcılar (yalnız yönetici) ve kendi parolası.
+export interface StudioUser { email: string; admin: boolean; createdAt: string }
+const enc = encodeURIComponent
+export const usersApi = {
+  list: () => call<StudioUser[]>('/api/users'),
+  create: (email: string, password: string, admin: boolean) => call<StudioUser>('/api/users', { method: 'POST', body: JSON.stringify({ email, password, admin }) }),
+  remove: (email: string) => call<{ ok: true }>(`/api/users/${enc(email)}`, { method: 'DELETE' }),
+  setAdmin: (email: string, admin: boolean) => call<{ ok: true }>(`/api/users/${enc(email)}/admin`, { method: 'POST', body: JSON.stringify({ admin }) }),
+  reset: (email: string, password: string) => call<{ ok: true }>(`/api/users/${enc(email)}/reset`, { method: 'POST', body: JSON.stringify({ password }) }),
+  changeOwn: (current: string, next: string) => call<{ ok: true }>('/api/auth/password', { method: 'POST', body: JSON.stringify({ current, next }) }),
 }
 
 // Yerel çalışma alanları: masaüstü uygulamalarının sunucuya bildirdiği klasörler (çevrimiçi olanlar kullanılabilir).
