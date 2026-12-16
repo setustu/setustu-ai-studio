@@ -4,6 +4,16 @@
 
 - Faz 3 (MVP), Claude Code, dal `feat/faz3` (GitHub'a push edildi; depo herkese açık, sunucu IP'si depoda yok). Son iş: masaüstünde yerel çalışma alanları ve uygulama içi terminal (aşağıda).
 
+## Gateway kuyruğu ve akan yanıt (2026-12-16) · commit edildi, canlıya ALINMADI
+- Gateway: tek istek kilidi (her ikinci isteğe 429) kalktı. Aynı anda `concurrency` (vars. 3, `SETUSTU_GATEWAY_CONCURRENCY`) istek çalışır, fazlası en çok 20 bekleyen sıraya girer; sıra doluysa 429 + `Retry-After: 3`. Süre sıradan çıkınca başlar; bekleyen istemci ayrılırsa sıradan düşer.
+- Gateway akış: araçlı (ajan) Claude çağrısında JSON `content` alanı geldikçe akıtılır (`jsonContentStream`); araç çağrısı sonda tek parça.
+- Ajan model istemcisi: `onDelta` verilince `stream: true` ister ve SSE'yi okur (araç çağrısı parçalarını birleştirir). Meşgul 429'u (Retry-After'lı) 6 kez bekleyip yeniden dener; kota 429'u okunur hata metniyle düşer (ham JSON yok).
+- Yeni geçici iş olayı `delta`: dinleyiciye gider, kayda/geçmişe girmez. Arayüz taslağı imleçle canlı yazar, tam mesaj gelince yerini alır.
+- İş olay akışı: boşta 20 sn'de bir `ping`, `X-Accel-Buffering: no`.
+- Doğrulamalar: 7 pakette tsc temiz; agent 32, gateway 23, server 63 (+5 atlandı), web 15, shared 4, desktop 20 (+1 atlandı). Gerçek modelle canlıda denenmedi.
+- Açık riskler: Codex (ChatGPT) yanıtı akmaz, sonda tek parça gelir. Akışta token sayısı yine 0. Masaüstü uygulamadaki yerel gateway yeni sürüm yayımlanana kadar eski (tek istek) davranışta.
+- Sıradaki adım: kullanıcı kararıyla deploy + push; isterse masaüstü 0.2.1 yayımı.
+
 ## Kullanıcı yalıtımı ve roller (2026-12-16) · canlıda
 - İş (`ownerId`), proje (`ownerId`) ve hafıza olgusu (`owner`) sahibine bağlı; kural `apps/server/src/owner.ts` (`canSee`). Sahipsiz eski kayıtlar yöneticinin. Giriş kapalıyken tek yerel kullanıcı (`LOCAL`) her şeyi görür.
 - Başkasının işine tüm `/api/jobs/:id/*` rotaları, onay kararı ve izin değişikliği 404 döner. İş listesi (pg: `owner_id` sütunu + indeks; dosya kalıcılığı: süzgeç) kullanıcıya göre.

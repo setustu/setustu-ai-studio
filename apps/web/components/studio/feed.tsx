@@ -88,7 +88,7 @@ export function UserMessage({ text, at, onEdit }: { text: string; at?: string; o
   )
 }
 
-export function AgentMessage({ text, at }: { text: string; at?: string }) {
+export function AgentMessage({ text, at, streaming = false }: { text: string; at?: string; streaming?: boolean }) {
   return (
     <div className="group/msg flex gap-3">
       <div className="mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-md bg-primary/10 text-primary">
@@ -96,7 +96,9 @@ export function AgentMessage({ text, at }: { text: string; at?: string }) {
       </div>
       <div className="min-w-0 flex-1">
         <Markdown text={text} />
-        <MessageActions text={text} align="start" {...(at ? { at } : {})} />
+        {streaming
+          ? <span className="ml-0.5 inline-block h-4 w-1.5 translate-y-0.5 rounded-sm bg-primary/60 motion-safe:animate-pulse" aria-hidden />
+          : <MessageActions text={text} align="start" {...(at ? { at } : {})} />}
       </div>
     </div>
   )

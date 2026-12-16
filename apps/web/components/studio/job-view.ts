@@ -25,19 +25,26 @@ export interface JobView {
   visits: BrowseVisit[]
   /** Ajanın terminalde çalıştırdığı komutlar. */
   commands: TerminalCommand[]
+  /** Modelin şu an yazmakta olduğu yanıt; tam mesaj gelince boşalır. */
+  draft: string
   nextId: number
 }
 
 export type BrowseVisit = Omit<Extract<JobEvent, { type: 'browse' }>, 'type'> & { id: number }
 export type TerminalCommand = Omit<Extract<JobEvent, { type: 'terminal' }>, 'type'> & { id: number }
 
-export const EMPTY: JobView = { status: null, feed: [], plan: [], runs: [], fileTick: 0, lastFile: null, visits: [], commands: [], nextId: 0 }
+export const EMPTY: JobView = { status: null, feed: [], plan: [], runs: [], fileTick: 0, lastFile: null, visits: [], commands: [], draft: '', nextId: 0 }
 
 const TERMINAL: JobStatus[] = ['done', 'failed', 'cancelled']
 /** Akışta ayrıca gösterilen araçlar: plan kartı, dosya satırı ve onay kartı bunları zaten anlatır. */
 const HIDDEN_TOOLS = new Set(['update_plan', 'write_file', 'request_approval'])
 
-export function reduce(v: JobView, e: JobEvent): JobView {
+/** Akan taslağı bitiren olaylar: tam mesaj, araç çağrısı, durum, hata, onay. */
+const ENDS_DRAFT = new Set<JobEvent['type']>(['message', 'tool_call', 'status', 'error', 'approval'])
+
+export function reduce(prev: JobView, e: JobEvent): JobView {
+  if (e.type === 'delta') return { ...prev, draft: prev.draft + e.text }
+  const v = prev.draft && ENDS_DRAFT.has(e.type) ? { ...prev, draft: '' } : prev
   const id = v.nextId
   const add = (item: FeedItem): JobView => ({ ...v, feed: [...v.feed, item], nextId: id + 1 })
   switch (e.type) {

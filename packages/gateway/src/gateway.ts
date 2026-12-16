@@ -31,6 +31,10 @@ export interface GatewayDeps {
   platform?: NodeJS.Platform
   chatTimeoutMs?: number
   imageTimeoutMs?: number
+  /** Aynı anda çalışan sohbet/görsel isteği (varsayılan 3). Fazlası sıraya girer. */
+  concurrency?: number
+  /** Sırada bekleyebilecek en çok istek (varsayılan 20); dolunca 429 + Retry-After. */
+  maxQueue?: number
   discoverTimeoutMs?: number
 }
 
@@ -106,6 +110,45 @@ export function toolProtocol(tools: ToolDef[]): string {
     + 'Your built-in tools are disabled. Reply with exactly one JSON object and nothing else; never use XML or any other tool-call format.\n'
     + 'To call tools: {"tool_calls":[{"name":"<tool name>","arguments":{...}}]}\n'
     + 'To answer without calling a tool: {"content":"<answer>"}\n'
+}
+
+/**
+ * Araç protokolündeki yanıtın {"content":"…"} alanını geldikçe çözer ve parça parça verir.
+ * Yanıt araç çağrısıysa ya da JSON değilse hiçbir şey vermez (son yanıt ayrıca gönderilir).
+ */
+export function jsonContentStream(emit: (text: string) => void): (chunk: string) => void {
+  let buf = ''
+  let mode: 'wait' | 'str' | 'off' = 'wait'
+  let i = 0
+  const ESC: Record<string, string> = { '"': '"', '\\': '\\', '/': '/', b: '\b', f: '\f', n: '\n', r: '\r', t: '\t' }
+  return (chunk) => {
+    if (mode === 'off') return
+    buf += chunk
+    if (mode === 'wait') {
+      const lead = /^\s*(?:```(?:json)?\s*)?/i.exec(buf)![0].length
+      const rest = buf.slice(lead)
+      const m = /^\{\s*"content"\s*:\s*"/.exec(rest)
+      if (/^`{1,3}(?:j(?:s(?:on?)?)?)?$/i.test(rest)) return // kod çiti yarım geldi
+      if (m) { mode = 'str'; i = lead + m[0].length }
+      else if (rest.length && (rest[0] !== '{' || /^\{\s*"(?!c)/.test(rest) || rest.length > 24)) { mode = 'off'; return }
+      else return
+    }
+    let out = ''
+    while (i < buf.length) {
+      const ch = buf[i]!
+      if (ch === '"') { mode = 'off'; break }
+      if (ch !== '\\') { out += ch; i++; continue }
+      const next = buf[i + 1]
+      if (next === undefined) break
+      if (next === 'u') {
+        const hex = buf.slice(i + 2, i + 6)
+        if (hex.length < 4) break
+        out += String.fromCharCode(parseInt(hex, 16)); i += 6; continue
+      }
+      out += ESC[next] ?? next; i += 2
+    }
+    if (out) emit(out)
+  }
 }
 
 /** Model yanıtındaki JSON'u araç çağrısına çevirir; JSON değilse düz metin yanıt sayılır. */
@@ -186,8 +229,31 @@ export function createGateway(d: GatewayDeps) {
   const chatTimeout = d.chatTimeoutMs ?? 180_000
   const imageTimeout = d.imageTimeoutMs ?? 300_000
   const discoverTimeout = d.discoverTimeoutMs ?? 1800
-  let busy = false
-  let active: AbortController | undefined
+  const limit = Math.max(1, d.concurrency ?? 3)
+  const maxQueue = Math.max(0, d.maxQueue ?? 20)
+  let running = 0
+  const waiting: Array<() => void> = []
+  const active = new Set<AbortController>()
+
+  /** Çalışma yuvası alır; yuva yoksa sıraya girer. full: sıra dolu, gone: istemci beklerken ayrıldı. */
+  function acquire(res: ServerResponse): Promise<'ok' | 'full' | 'gone'> {
+    if (running < limit) { running++; return Promise.resolve('ok') }
+    if (waiting.length >= maxQueue) return Promise.resolve('full')
+    return new Promise((resolve) => {
+      const go = () => { res.off('close', gone); running++; resolve('ok') }
+      const gone = () => { const i = waiting.indexOf(go); if (i >= 0) waiting.splice(i, 1); resolve('gone') }
+      res.once('close', gone)
+      waiting.push(go)
+    })
+  }
+  function release(): void {
+    running--
+    waiting.shift()?.()
+  }
+  const busyFail = (res: ServerResponse) => {
+    res.writeHead(429, { 'content-type': 'application/json', 'retry-after': '3' })
+    res.end(JSON.stringify({ error: { message: 'Gateway meşgul: sırada çok istek var, biraz sonra yeniden dene', type: 'gateway_busy' } }))
+  }
 
   async function discover(provider: LocalProvider): Promise<ModelEntry[]> {
     try {
@@ -297,10 +363,12 @@ export function createGateway(d: GatewayDeps) {
       req.resume()
       return e instanceof GatewayError ? fail(res, e.status, e.message) : fail(res, 400, 'İstek okunamadı')
     }
-    if (busy) return fail(res, 429, 'One request at a time')
-    busy = true
+    const slot = await acquire(res)
+    if (slot === 'full') return busyFail(res)
+    if (slot === 'gone') return
     const controller = new AbortController()
-    active = controller
+    active.add(controller)
+    // Süre sıradan çıkınca başlar.
     const timer = setTimeout(() => controller.abort(new GatewayError(504, 'Sağlayıcı süresinde yanıt vermedi')), chatTimeout)
     // İstemci ayrılırsa süreç ya da üst istek iptal edilir.
     res.on('close', () => { if (!res.writableEnded) controller.abort(new GatewayError(499, 'İstemci ayrıldı')) })
@@ -309,13 +377,17 @@ export function createGateway(d: GatewayDeps) {
       if (input.route.kind === 'http') await forward(res, input.route, input.model, input.messages, input.stream, controller.signal, input.tools, input.maxTokens)
       else if (input.tools.length) {
         const prefix = toolProtocol(input.tools)
+        // Akışta yanıt metni (JSON'daki content) geldikçe gönderilir; araç çağrısı sonda tek parça.
+        let streamed = ''
+        const onText = input.stream ? jsonContentStream((s) => { streamed += s; sse.chunk({ content: s }) }) : undefined
         const text = input.route.kind === 'claude'
-          ? await runClaude(input.route.cli, input.messages, undefined, controller.signal, prefix)
+          ? await runClaude(input.route.cli, input.messages, onText, controller.signal, prefix)
           : await runCodex(input.messages, controller.signal, 'Do not run commands or use your own tools.\n' + prefix)
         const { content, toolCalls } = parseToolReply(text)
         const finish = toolCalls.length ? 'tool_calls' : 'stop'
         if (input.stream) {
-          sse.chunk(toolCalls.length ? { content: content ?? undefined, tool_calls: toolCalls.map((c, index) => ({ index, ...c })) } : { content: content ?? '' })
+          const rest = !streamed ? content : content?.startsWith(streamed) ? content.slice(streamed.length) : ''
+          sse.chunk(toolCalls.length ? { content: rest || undefined, tool_calls: toolCalls.map((c, index) => ({ index, ...c })) } : { content: rest ?? '' })
           sse.chunk({}, finish)
           res.end('data: [DONE]\n\n')
         } else {
@@ -326,7 +398,7 @@ export function createGateway(d: GatewayDeps) {
         }
       } else {
         const text = input.route.kind === 'claude'
-          ? await runClaude(input.route.cli, input.messages, input.stream ? sse : undefined, controller.signal)
+          ? await runClaude(input.route.cli, input.messages, input.stream ? (s) => sse.chunk({ content: s }) : undefined, controller.signal)
           : await runCodex(input.messages, controller.signal)
         if (input.stream) {
           if (!sse.sent) sse.chunk({ content: text })
@@ -346,8 +418,8 @@ export function createGateway(d: GatewayDeps) {
       else if (!res.destroyed) fail(res, err.status === 499 ? 502 : err.status, err.message)
     } finally {
       clearTimeout(timer)
-      if (active === controller) active = undefined
-      busy = false
+      active.delete(controller)
+      release()
     }
   }
 
@@ -359,10 +431,11 @@ export function createGateway(d: GatewayDeps) {
       req.resume()
       return e instanceof GatewayError ? fail(res, e.status, e.message) : fail(res, 400, 'İstek okunamadı')
     }
-    if (busy) return fail(res, 429, 'One request at a time')
-    busy = true
+    const slot = await acquire(res)
+    if (slot === 'full') return busyFail(res)
+    if (slot === 'gone') return
     const controller = new AbortController()
-    active = controller
+    active.add(controller)
     const timer = setTimeout(() => controller.abort(new GatewayError(504, 'Görsel süresinde üretilemedi')), imageTimeout)
     res.on('close', () => { if (!res.writableEnded) controller.abort(new GatewayError(499, 'İstemci ayrıldı')) })
     try {
@@ -377,8 +450,8 @@ export function createGateway(d: GatewayDeps) {
       if (!res.destroyed) fail(res, err.status === 499 ? 502 : err.status, err.message)
     } finally {
       clearTimeout(timer)
-      if (active === controller) active = undefined
-      busy = false
+      active.delete(controller)
+      release()
     }
   }
 
@@ -502,7 +575,7 @@ export function createGateway(d: GatewayDeps) {
     return { child, closed, stderr: () => stderr }
   }
 
-  async function runClaude(cli: string, messages: Message[], sse: ReturnType<typeof sseWriter> | undefined, signal: AbortSignal, prefix = ''): Promise<string> {
+  async function runClaude(cli: string, messages: Message[], onText: ((text: string) => void) | undefined, signal: AbortSignal, prefix = ''): Promise<string> {
     const p = launch('claude', [
       '-p', '--model', cli, '--tools', '', '--strict-mcp-config', '--disable-slash-commands', '--no-session-persistence',
       '--verbose', '--output-format', 'stream-json', '--include-partial-messages', '--system-prompt', CLAUDE_SYSTEM,
@@ -515,7 +588,7 @@ export function createGateway(d: GatewayDeps) {
         try { event = JSON.parse(line) as Record<string, unknown> } catch { continue }
         if (event.type === 'result') result = event
         const delta = (event.event as { delta?: { type?: unknown; text?: unknown } } | undefined)?.delta
-        if (sse && delta?.type === 'text_delta' && typeof delta.text === 'string' && delta.text) sse.chunk({ content: delta.text })
+        if (onText && delta?.type === 'text_delta' && typeof delta.text === 'string' && delta.text) onText(delta.text)
       }
     }
     const code = await p.closed
@@ -581,9 +654,12 @@ export function createGateway(d: GatewayDeps) {
   return {
     handle,
     catalog,
-    get busy() { return busy },
-    /** Kapanışta etkin sohbeti iptal eder. */
-    abort() { active?.abort(new GatewayError(503, 'Gateway kapanıyor')) },
+    /** Tüm yuvalar dolu mu. */
+    get busy() { return running >= limit },
+    /** Sırada bekleyen istek sayısı. */
+    get queued() { return waiting.length },
+    /** Kapanışta etkin istekleri iptal eder. */
+    abort() { for (const c of active) c.abort(new GatewayError(503, 'Gateway kapanıyor')) },
   }
 }
 

@@ -185,3 +185,45 @@ test('generate_image: .jpg arka planlı JPEG, .png saydam PNG; ikili dosya sür�
   await assert.rejects(tool.run({ prompt: 'x', path: 'a.gif' }), /\.jpg, \.jpeg ya da \.png/)
   assert.equal(jobs.length, 2)
 })
+
+test('model istemcisi: onDelta ile akış ister, metni parça parça verir, araç çağrısını birleştirir', async () => {
+  const { gatewayClient } = await import('./model.ts')
+  const sse = [
+    { choices: [{ delta: { content: 'Mer' } }] },
+    { choices: [{ delta: { content: 'haba' } }] },
+    { choices: [{ delta: { tool_calls: [{ index: 0, id: 'c1', function: { name: 'oku', arguments: '{"a":' } }] } }] },
+    { choices: [{ delta: { tool_calls: [{ index: 0, function: { arguments: '1}' } }] } }] },
+  ].map((c) => `data: ${JSON.stringify(c)}\n\n`).join('') + 'data: [DONE]\n\n'
+  let body: Record<string, unknown> = {}
+  const fetchImpl = (async (_u: string, init: RequestInit) => {
+    body = JSON.parse(String(init.body))
+    // Parçaları ayrı ayrı ve satır ortasından bölerek gönder.
+    const enc = new TextEncoder()
+    const stream = new ReadableStream({ start(ctl) { for (let i = 0; i < sse.length; i += 7) ctl.enqueue(enc.encode(sse.slice(i, i + 7))); ctl.close() } })
+    return new Response(stream, { headers: { 'content-type': 'text/event-stream' } })
+  }) as typeof fetch
+  const parts: string[] = []
+  const r = await gatewayClient({ baseUrl: 'http://x/v1', apiKey: 'k', fetchImpl }).chat({ tier: 'd', messages: [{ role: 'user', content: 'x' }], tools: [], onDelta: (t) => parts.push(t) })
+  assert.equal(body.stream, true)
+  assert.equal(parts.join(''), 'Merhaba')
+  assert.equal(r.content, 'Merhaba')
+  assert.deepEqual(r.toolCalls, [{ id: 'c1', name: 'oku', arguments: '{"a":1}' }])
+})
+
+test('model istemcisi: meşgul (429 + Retry-After) yeniden dener; kota 429 hemen okunur hata verir', async () => {
+  const { gatewayClient } = await import('./model.ts')
+  let n = 0
+  const busy = (async () => {
+    n++
+    if (n < 3) return new Response('{"error":{"message":"meşgul"}}', { status: 429, headers: { 'retry-after': '3' } })
+    return Response.json({ choices: [{ message: { content: 'tamam' } }] })
+  }) as typeof fetch
+  const r = await gatewayClient({ baseUrl: 'http://x/v1', apiKey: 'k', fetchImpl: busy, retryWaitMs: () => 1 }).chat({ tier: 'd', messages: [], tools: [] })
+  assert.equal(r.content, 'tamam')
+  assert.equal(n, 3)
+  const quota = (async () => new Response('{"error":{"message":"Claude hesabının kullanım sınırı doldu"}}', { status: 429 })) as typeof fetch
+  await assert.rejects(
+    gatewayClient({ baseUrl: 'http://x/v1', apiKey: 'k', models: { d: 'm' }, fetchImpl: quota, retryWaitMs: () => 1 }).chat({ tier: 'd', messages: [], tools: [] }),
+    /Model yanıt vermedi \(429\): Claude hesabının kullanım sınırı doldu$/,
+  )
+})

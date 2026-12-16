@@ -73,6 +73,9 @@ const MIME: Record<string, string> = {
   '.html': 'text/html; charset=utf-8', '.pdf': 'application/pdf',
 }
 
+/** İş olay akışında boşta kalınca gönderilen ping aralığı. */
+const PING_MS = Number(process.env.STUDIO_SSE_PING_MS) || 20_000
+
 export function createApp(d: Deps) {
   const store = new JobStore(d.persistence)
   const projects = d.projects ?? ProjectStore.memory()
@@ -595,13 +598,19 @@ const ASK_TOOLS = new Set(['write_file', 'generate_image', 'run_command', 'run_s
     const sub = await store.subscribe(id, (e) => { queue.push(e); wake?.() })
     if (!sub) return c.json({ error: 'Bulunamadı' }, 404)
     queue.unshift(...sub.past)
+    // Ters vekil (nginx) akışı tamponlamasın: yanıt parçaları anında gitsin.
+    c.header('X-Accel-Buffering', 'no')
     return streamSSE(c, async (stream) => {
       stream.onAbort(() => { sub.unsubscribe(); wake?.() })
       while (!stream.aborted) {
         const e = queue.shift()
         if (!e) {
           if (!sub.live) break // bitmiş iş: kayıttaki olaylar gönderildi
-          await new Promise<void>((r) => { wake = r })
+          // Uzun model çağrısında bağlantı boşta kopmasın diye 20 sn'de bir ping.
+          let idle: ReturnType<typeof setTimeout> | undefined
+          const quiet = await new Promise<boolean>((r) => { wake = () => r(false); idle = setTimeout(() => r(true), PING_MS) })
+          clearTimeout(idle)
+          if (quiet && !stream.aborted && !queue.length) await stream.writeSSE({ event: 'ping', data: '{"type":"ping"}' })
           continue
         }
         await stream.writeSSE({ event: e.type, data: JSON.stringify(e) })

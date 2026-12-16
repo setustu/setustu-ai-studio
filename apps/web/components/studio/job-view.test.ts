@@ -82,3 +82,14 @@ test('mesajlar zaman damgasını taşır; eski olaylarda damga yok', () => {
   assert.deepEqual(v.feed[0], { k: 'user', id: 0, text: 'selam', at: '2026-12-16T09:05:00.000Z' })
   assert.deepEqual(v.feed[1], { k: 'say', id: 1, text: 'merhaba' })
 })
+
+test('akan yanıt: delta taslakta birikir, tam mesaj gelince taslak boşalır ve akışa tek mesaj girer', () => {
+  let v = run([{ type: 'status', status: 'running' }, { type: 'delta', text: 'Mer' }, { type: 'delta', text: 'haba' }])
+  assert.equal(v.draft, 'Merhaba')
+  assert.equal(v.feed.length, 0)
+  v = reduce(v, { type: 'message', role: 'assistant', content: 'Merhaba' })
+  assert.equal(v.draft, '')
+  assert.deepEqual(v.feed.map((f) => f.k), ['say'])
+  v = reduce(reduce(v, { type: 'delta', text: 'x' }), { type: 'tool_call', tool: 'read_file', input: {} })
+  assert.equal(v.draft, '')
+})

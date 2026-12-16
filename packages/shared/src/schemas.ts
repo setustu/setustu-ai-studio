@@ -202,6 +202,8 @@ export const JobEvent = z.discriminatedUnion('type', [
     frameable: z.boolean().optional(),
   }),
   z.object({ type: z.literal('terminal'), command: z.string(), exitCode: z.number().int(), stdout: z.string(), stderr: z.string(), ms: z.number().nonnegative() }),
+  /** Modelin yazmakta olduğu yanıtın yeni parçası. Geçicidir: kaydedilmez, ardından tam 'message' gelir. */
+  z.object({ type: z.literal('delta'), text: z.string() }),
 ])
 export type JobEvent = z.infer<typeof JobEvent>
 

@@ -103,7 +103,10 @@ export async function runAgent(o: RunOptions): Promise<RunResult> {
     }
     let r
     try {
-      r = await o.model.chat({ tier: o.tier, messages, tools: specs, ...(o.signal ? { signal: o.signal } : {}) })
+      r = await o.model.chat({
+        tier: o.tier, messages, tools: specs, ...(o.signal ? { signal: o.signal } : {}),
+        onDelta: (text) => o.onEvent({ type: 'delta', text }),
+      })
     } catch (e) {
       if (o.signal?.aborted) return end('cancelled', null, step - 1)
       throw e

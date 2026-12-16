@@ -8,7 +8,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PassThrough, Readable } from 'node:stream'
-import { cliEnv, createGateway, parseToolReply, pngHasAlpha, route, validateImage, type Spawn } from './gateway.ts'
+import { cliEnv, createGateway, jsonContentStream, parseToolReply, pngHasAlpha, route, validateImage, type Spawn } from './gateway.ts'
 import { ensureKey } from './key.ts'
 
 const KEY = 'a'.repeat(64)
@@ -104,13 +104,15 @@ const localServers = (url: string): Response | null => {
   return null
 }
 
-function gateway(o: { script?: Script; http?: (url: string, init: RequestInit) => Response | Promise<Response>; apiKey?: string; env?: NodeJS.ProcessEnv; chatTimeoutMs?: number } = {}) {
+function gateway(o: { script?: Script; http?: (url: string, init: RequestInit) => Response | Promise<Response>; apiKey?: string; env?: NodeJS.ProcessEnv; chatTimeoutMs?: number; concurrency?: number; maxQueue?: number } = {}) {
   const sp = fakeSpawn(o.script ?? codexOk)
   const ff = fakeFetch(o.http ?? ((url) => localServers(url) ?? new Response('yok', { status: 404 })))
   const gw = createGateway({
     port: () => PORT, key: KEY, apiKey: o.apiKey, spawn: sp.spawn, fetch: ff.fetch,
     env: o.env ?? { PATH: '/usr/bin', HOME: '/tmp/ev' }, cwd: tmpdir(), claudeDir: '/tmp/ev/.setustu-claude',
     ...(o.chatTimeoutMs ? { chatTimeoutMs: o.chatTimeoutMs } : {}),
+    ...(o.concurrency !== undefined ? { concurrency: o.concurrency } : {}),
+    ...(o.maxQueue !== undefined ? { maxQueue: o.maxQueue } : {}),
   })
   async function call(path: string, opts: Parameters<typeof request>[1] = {}) {
     const res = new FakeRes()
@@ -310,10 +312,10 @@ test('iç içe model adı: lmstudio/local/test sunucuya local/test gider; yerel 
   assert.doesNotMatch(e.body, /iç ayrıntı/)
 })
 
-test('eşzamanlılık: ikinci sohbet 429; iptal ve zaman aşımından sonra yeni sohbet çalışır', async () => {
+test('eşzamanlılık: yuva ve sıra doluysa 429 + Retry-After; iptal ve zaman aşımından sonra yeni sohbet çalışır', async () => {
   let hang = true
   const g = gateway({
-    chatTimeoutMs: 80,
+    chatTimeoutMs: 80, concurrency: 1, maxQueue: 0,
     script: (c, out, _e, exit) => { if (hang) return; out.write(claudeLines([], 'tamam')); exit(0) },
   })
   // 1) İstemci ayrılınca süreç öldürülür, kilit bırakılır.
@@ -321,7 +323,9 @@ test('eşzamanlılık: ikinci sohbet 429; iptal ve zaman aşımından sonra yeni
   const first = g.gw.handle(request('/v1/chat/completions', { method: 'POST', body: JSON.stringify({ messages: user }) }), res as unknown as ServerResponse)
   await new Promise((r) => setTimeout(r, 10))
   assert.equal(g.gw.busy, true)
-  assert.equal((await g.chat({ messages: user })).status, 429)
+  const full = await g.chat({ messages: user })
+  assert.equal(full.status, 429)
+  assert.equal(full.headers['retry-after'], '3')
   res.destroy()
   await first
   assert.equal(g.calls[0]!.killed, true)
@@ -333,6 +337,51 @@ test('eşzamanlılık: ikinci sohbet 429; iptal ve zaman aşımından sonra yeni
   // 3) Sonraki sohbet çalışır.
   hang = false
   assert.equal((await g.chat({ messages: user })).status, 200)
+})
+
+test('sıra: yuva doluyken gelen istek bekler, yuva boşalınca sırayla çalışır; bekleyen ayrılırsa sıradan çıkar', async () => {
+  const exits: Array<() => void> = []
+  const g = gateway({ concurrency: 1, script: (_c, out, _e, exit) => { exits.push(() => { out.write(claudeLines([], 'tamam')); exit(0) }) } })
+  const r1 = new FakeRes(), r2 = new FakeRes(), r3 = new FakeRes()
+  const body = JSON.stringify({ messages: user })
+  const p1 = g.gw.handle(request('/v1/chat/completions', { method: 'POST', body }), r1 as unknown as ServerResponse)
+  await new Promise((r) => setTimeout(r, 10))
+  const p2 = g.gw.handle(request('/v1/chat/completions', { method: 'POST', body }), r2 as unknown as ServerResponse)
+  const p3 = g.gw.handle(request('/v1/chat/completions', { method: 'POST', body }), r3 as unknown as ServerResponse)
+  await new Promise((r) => setTimeout(r, 10))
+  assert.equal(g.gw.queued, 2)
+  assert.equal(g.calls.length, 1)
+  r3.destroy() // üçüncü beklerken ayrıldı
+  await p3
+  assert.equal(g.gw.queued, 1)
+  exits.shift()!()
+  await p1
+  assert.equal(r1.status, 200)
+  await new Promise((r) => setTimeout(r, 10))
+  assert.equal(g.calls.length, 2)
+  exits.shift()!()
+  await p2
+  assert.equal(r2.status, 200)
+  assert.equal(g.calls.length, 2)
+  assert.equal(g.gw.busy, false)
+})
+
+test('jsonContentStream: content alanı parça parça çözülür; araç çağrısı ve düz metin akmaz', () => {
+  const run = (parts: string[]) => { let out = ''; const f = jsonContentStream((s) => { out += s }); for (const p of parts) f(p); return out }
+  assert.equal(run(['``', '`json\n{"con', 'tent": "Mer', 'ha\\nba \\u00e7', 'ay \\"x\\""}\n```']), 'Merha\nba çay "x"')
+  assert.equal(run(['{"tool_calls":[{"name":"a","arguments":{"content":"x"}}]}']), '')
+  assert.equal(run(['Düz metin yanıt']), '')
+  assert.equal(run(['{"content":"a\\', 'tb"}']), 'a\tb')
+})
+
+test('akış + araçlar: Claude JSON content akar, son parça tekrar etmez', async () => {
+  const reply = JSON.stringify({ content: 'Merhaba dünya' })
+  const g = gateway({ script: (_c, out, _e, exit) => { out.write(claudeLines([reply.slice(0, 15), reply.slice(15)], reply)); exit(0) } })
+  const tools = [{ type: 'function', function: { name: 'oku', description: 'd', parameters: { type: 'object', properties: {} } } }]
+  const r = await g.chat({ messages: user, tools, stream: true })
+  const text = r.events().filter((e) => e.startsWith('data: {')).map((e) => JSON.parse(e.slice(6)).choices[0].delta.content ?? '').join('')
+  assert.equal(text, 'Merhaba dünya')
+  assert.ok(r.events().filter((e) => e.includes('"content":"')).length >= 2)
 })
 
 test('CLI ortamı ve anahtar dosyası', () => {

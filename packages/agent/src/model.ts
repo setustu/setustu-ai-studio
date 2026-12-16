@@ -30,7 +30,8 @@ export interface ChatResult {
 }
 
 export interface ModelClient {
-  chat(req: { tier: Tier; messages: ChatMessage[]; tools: ToolSpec[]; signal?: AbortSignal }): Promise<ChatResult>
+  /** onDelta verilirse yanıt akış olarak istenir; her metin parçası geldikçe çağrılır. */
+  chat(req: { tier: Tier; messages: ChatMessage[]; tools: ToolSpec[]; signal?: AbortSignal; onDelta?: (text: string) => void }): Promise<ChatResult>
 }
 
 interface WireToolCall { id: string; type: 'function'; function: { name: string; arguments: string } }
@@ -47,25 +48,102 @@ function toWire(m: ChatMessage): Record<string, unknown> {
 }
 
 /** models: katmanı ağ geçidindeki model adına çevirir; verilmeyen katman `tier-<k>` adıyla gider (LiteLLM yapılandırması). */
-export function gatewayClient(opts: { baseUrl: string; apiKey: string; models?: Partial<Record<Tier, string>>; fetchImpl?: typeof fetch }): ModelClient {
+const MAX_RETRIES = 6
+
+function sleep(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) return reject(signal.reason)
+    const t = setTimeout(() => { signal?.removeEventListener('abort', stop); resolve() }, ms)
+    const stop = () => { clearTimeout(t); reject(signal!.reason) }
+    signal?.addEventListener('abort', stop, { once: true })
+  })
+}
+
+/** Ağ geçidi hatasını kullanıcıya ham JSON yerine okunur metin olarak verir. */
+export function gatewayMessage(status: number, body: string): string {
+  let msg = body.trim()
+  try {
+    const j = JSON.parse(body) as { error?: { message?: unknown } | string; message?: unknown }
+    const m = typeof j.error === 'string' ? j.error : j.error?.message ?? j.message
+    if (typeof m === 'string' && m) msg = m
+  } catch { /* düz metin */ }
+  return `Model yanıt vermedi (${status}): ${msg.slice(0, 300)}`
+}
+
+/** OpenAI uyumlu SSE akışını okur: metni parça parça bildirir, araç çağrılarını index'e göre birleştirir. */
+async function readStream(res: Response, onDelta: (text: string) => void): Promise<ChatResult> {
+  let content = ''
+  const calls: { id: string; name: string; arguments: string }[] = []
+  let promptTokens = 0, completionTokens = 0
+  const reader = res.body!.pipeThrough(new TextDecoderStream()).getReader()
+  let buf = ''
+  const take = (line: string) => {
+    if (!line.startsWith('data:')) return
+    const data = line.slice(5).trim()
+    if (!data || data === '[DONE]') return
+    let chunk: {
+      choices?: { delta?: { content?: string | null; tool_calls?: { index?: number; id?: string; function?: { name?: string; arguments?: string } }[] } }[]
+      usage?: { prompt_tokens?: number; completion_tokens?: number }
+    }
+    try { chunk = JSON.parse(data) } catch { return }
+    const delta = chunk.choices?.[0]?.delta
+    if (delta?.content) { content += delta.content; onDelta(delta.content) }
+    for (const tc of delta?.tool_calls ?? []) {
+      const i = tc.index ?? calls.length
+      const c = (calls[i] ??= { id: '', name: '', arguments: '' })
+      if (tc.id) c.id = tc.id
+      if (tc.function?.name) c.name += tc.function.name
+      if (tc.function?.arguments) c.arguments += tc.function.arguments
+    }
+    if (chunk.usage) { promptTokens = chunk.usage.prompt_tokens ?? promptTokens; completionTokens = chunk.usage.completion_tokens ?? completionTokens }
+  }
+  for (;;) {
+    const { value, done } = await reader.read()
+    if (done) break
+    buf += value
+    let i: number
+    while ((i = buf.indexOf('\n')) >= 0) { take(buf.slice(0, i).replace(/\r$/, '')); buf = buf.slice(i + 1) }
+  }
+  take(buf)
+  return {
+    content: content || null,
+    toolCalls: calls.filter((c) => c.name).map((c, i) => ({ id: c.id || `call_${i}`, name: c.name, arguments: c.arguments || '{}' })),
+    promptTokens, completionTokens, costUsd: null,
+  }
+}
+
+/** retryWaitMs: Retry-After saniyesini beklenecek ms'e çevirir (testlerde kısaltılır). */
+export function gatewayClient(opts: { baseUrl: string; apiKey: string; models?: Partial<Record<Tier, string>>; fetchImpl?: typeof fetch; retryWaitMs?: (seconds: number) => number }): ModelClient {
   const f = opts.fetchImpl ?? fetch
   const url = opts.baseUrl.replace(/\/$/, '') + '/chat/completions'
+  const wait = opts.retryWaitMs ?? ((s: number) => s * 1000)
   return {
-    async chat({ tier, messages, tools, signal }) {
-      const res = await f(url, {
-        method: 'POST',
-        ...(signal ? { signal } : {}),
-        headers: { authorization: `Bearer ${opts.apiKey}`, 'content-type': 'application/json' },
-        body: JSON.stringify({
-          model: opts.models?.[tier] || `tier-${tier}`,
-          messages: messages.map(toWire),
-          ...(tools.length ? { tools: tools.map((t) => ({ type: 'function', function: t })) } : {}),
-        }),
+    async chat({ tier, messages, tools, signal, onDelta }) {
+      const body = JSON.stringify({
+        model: opts.models?.[tier] || `tier-${tier}`,
+        messages: messages.map(toWire),
+        ...(tools.length ? { tools: tools.map((t) => ({ type: 'function', function: t })) } : {}),
+        ...(onDelta ? { stream: true } : {}),
       })
+      let res: Response
+      for (let attempt = 0; ; attempt++) {
+        res = await f(url, {
+          method: 'POST',
+          ...(signal ? { signal } : {}),
+          headers: { authorization: `Bearer ${opts.apiKey}`, 'content-type': 'application/json' },
+          body,
+        })
+        // Ağ geçidi meşgul (sıra dolu): Retry-After kadar bekleyip yeniden dene. Kota sınırı (Retry-After yok) beklenmez.
+        const after = Number(res.headers.get('retry-after'))
+        if (res.status !== 429 || !res.headers.has('retry-after') || !Number.isFinite(after) || attempt >= MAX_RETRIES) break
+        await res.body?.cancel().catch(() => {})
+        await sleep(wait(Math.min(Math.max(after, 1), 30)), signal)
+      }
       if (!res.ok) {
         const hint = opts.models?.[tier] ? '' : ` (Bu katmana model atanmamış; Ayarlar > Model katmanları'ndan seçin.)`
-        throw new Error(`Ağ geçidi ${res.status}: ${(await res.text()).slice(0, 300)}${hint}`)
+        throw new Error(gatewayMessage(res.status, await res.text()) + hint)
       }
+      if (onDelta && res.body && res.headers.get('content-type')?.includes('text/event-stream')) return readStream(res, onDelta)
       const data = (await res.json()) as {
         choices?: { message?: { content?: string | null; tool_calls?: WireToolCall[] } }[]
         usage?: { prompt_tokens?: number; completion_tokens?: number }

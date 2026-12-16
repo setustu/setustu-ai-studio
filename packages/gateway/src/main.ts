@@ -29,6 +29,8 @@ const cwd = mkdtempSync(join(tmpdir(), 'setustu-gateway-run-'))
 const gateway = createGateway({
   port: () => port, key, apiKey, spawn, fetch: globalThis.fetch, env: process.env, cwd,
   claudeDir: join(homedir(), '.setustu-claude'),
+  // Aynı anda kaç model isteği (her biri bir CLI süreci). Fazlası sıraya girer.
+  concurrency: Number(process.env.SETUSTU_GATEWAY_CONCURRENCY) || 3,
 })
 const server = createServer((req, res) => { void gateway.handle(req, res) })
 server.on('error', (e: NodeJS.ErrnoException) => {

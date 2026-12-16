@@ -103,3 +103,17 @@ test('kendi parolasını değiştirir; yanlış mevcut parola reddedilir', async
   assert.equal((await req(b, '/api/auth/password', { method: 'POST', body: JSON.stringify({ current: 'gizli-parola-5678', next: 'yepyeni-parola-1' }) })).status, 200)
   assert.equal((await req(b, '/api/jobs')).status, 200) // bu oturum açık kalır
 })
+
+test('akan yanıt parçası (delta) dinleyiciye gider ama geçmişe ve kayda girmez', async () => {
+  const { JobStore } = await import('./jobs.ts')
+  const store = new JobStore()
+  const job = store.create('görev', 'd', 'chat', null, 'auto', null, null)
+  const seen: string[] = []
+  const sub = await store.subscribe(job.id, (e) => seen.push(e.type))
+  store.emit(job.id, { type: 'delta', text: 'Mer' })
+  store.emit(job.id, { type: 'message', role: 'assistant', content: 'Merhaba' })
+  assert.deepEqual(seen, ['delta', 'message'])
+  const again = await store.subscribe(job.id, () => {})
+  assert.ok(again && !again.past.some((e) => e.type === 'delta'))
+  sub?.unsubscribe(); again?.unsubscribe()
+})

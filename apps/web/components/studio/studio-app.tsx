@@ -23,7 +23,7 @@ import { TerminalPanel } from './terminal-panel'
 import { rememberedWorkspace, rememberWorkspace, useWorkspaces, WorkspacePicker } from './workspace-picker'
 import { desktopBridge } from '@/lib/desktop'
 import { buildDistribution, deptName, Distribution } from './distribution'
-import { Feed, PlanCard, UserMessage } from './feed'
+import { AgentMessage, Feed, PlanCard, UserMessage } from './feed'
 import { EMPTY, lastScript, pendingApproval, reduce, type JobView } from './job-view'
 import { OutputPanel } from './output-panel'
 import { PANEL_WIDTH, ResizableSidebarProvider, ResizeHandle, useStoredWidth } from './resize'
@@ -198,6 +198,12 @@ export function StudioApp() {
     const el = scroller.current
     if (el) el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' })
   }, [view.feed.length, view.status])
+
+  // Yanıt akarken: kullanıcı alttaysa alta yapışık kal (yukarı kaydırdıysa dokunma).
+  useEffect(() => {
+    const el = scroller.current
+    if (el && view.draft && el.scrollHeight - el.scrollTop - el.clientHeight < 160) el.scrollTop = el.scrollHeight
+  }, [view.draft])
 
   /** Paneli açar (yoksa sekme ekler) ve öne getirir. */
   const showPane = useCallback((p: Panel) => {
@@ -529,7 +535,8 @@ export function StudioApp() {
                   {task && <UserMessage text={task} onEdit={editMessage} {...(firstAt(view.feed, task) ? { at: firstAt(view.feed, task)! } : {})} />}
                   {view.plan.length > 0 && <PlanCard plan={view.plan} />}
                   <Feed feed={dropFirstUser(view.feed, task)} onEdit={editMessage} onOpenFile={openFile} onDecide={(id, a) => void decide(id, a)} deciding={deciding} />
-                  {running && !approval && (
+                  {view.draft && <div aria-live="off"><AgentMessage text={view.draft} streaming /></div>}
+                  {running && !approval && !view.draft && (
                     <div className="flex items-center gap-2 pl-9 text-sm text-muted-foreground" role="status">
                       <span className="flex gap-1" aria-hidden>
                         {[0, 150, 300].map((d) => <span key={d} className="size-1.5 rounded-full bg-muted-foreground/60 motion-safe:animate-bounce" style={{ animationDelay: `${d}ms` }} />)}

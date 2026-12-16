@@ -97,6 +97,8 @@ export class JobStore {
   emit(id: string, e: JobEvent): void {
     const r = this.live.get(id)
     if (!r) return
+    // Akan yanıt parçası yalnız o an bağlı olanlara gider; kayda ve geçmişe girmez.
+    if (e.type === 'delta') { for (const l of r.listeners) l(e); return }
     // Konuşma mesajlarına zaman damgası (arayüzde saat olarak görünür).
     if ((e.type === 'user_message' || e.type === 'message') && !e.at) e = { ...e, at: new Date().toISOString() }
     if (e.type === 'status') r.job.status = e.status
