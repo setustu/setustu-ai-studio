@@ -4,7 +4,7 @@
 
 - Faz 3 (MVP), Claude Code, dal `feat/faz3` (GitHub'a push edildi; depo herkese açık, sunucu IP'si depoda yok). Son iş: masaüstünde yerel çalışma alanları ve uygulama içi terminal (aşağıda).
 
-## Kullanıcı yalıtımı ve roller (2026-12-16) · commit edildi, canlıya ALINMADI
+## Kullanıcı yalıtımı ve roller (2026-12-16) · canlıda
 - İş (`ownerId`), proje (`ownerId`) ve hafıza olgusu (`owner`) sahibine bağlı; kural `apps/server/src/owner.ts` (`canSee`). Sahipsiz eski kayıtlar yöneticinin. Giriş kapalıyken tek yerel kullanıcı (`LOCAL`) her şeyi görür.
 - Başkasının işine tüm `/api/jobs/:id/*` rotaları, onay kararı ve izin değişikliği 404 döner. İş listesi (pg: `owner_id` sütunu + indeks; dosya kalıcılığı: süzgeç) kullanıcıya göre.
 - Hatırlama (recall) yalnız işin sahibinin görebildiği konuşmalardan parça getirir; hafıza ekleme/unutma/silme sahibine göre, 300 sınırı kullanıcı başına.
@@ -13,8 +13,9 @@
 - Canlı tarayıcı oturumu (sid) ilk açana bağlı.
 - Arayüz: Ayarlar > Hesabım (parola), Ayarlar > Kullanıcılar (yönetici); üye model hesapları/bağlantı/katman/sınır bölümlerini görmez (`users-panel.tsx`, `settings-app.tsx`).
 - Doğrulamalar: 7 pakette tsc temiz; server 62 test (+5 Postgres atlandı; yeni `isolation.test.ts` 5 test), web 14, agent 30, shared 4. Arayüz tarayıcıda denenmedi.
-- Açık riskler: canlıda iki hesap var (ikisi de ko…@setustu.com maskesinde); işaret yoksa yalnız ilki yönetici olur ve eski işleri yalnız o görür. Bilge değerlendirme kayıtları hâlâ ortak. Cihaz/sid sahiplik haritaları bellekte.
-- Sıradaki adım: kullanıcının yönetici kararıyla deploy.
+- Açık riskler: Bilge değerlendirme kayıtları hâlâ ortak. Cihaz/sid sahiplik haritaları bellekte.
+- Canlı: deploy edildi (sağlık denetimi geçti, `/api/users` oturumsuz 401). Kullanıcı kararıyla canlıdaki iki hesap da `admin: true` işaretlendi (yalnız bu alan değişti).
+- Sıradaki adım: kullanıcı Ayarlar > Kullanıcılar ve Hesabım'ı canlıda denesin; mükerrer hesabı isterse silsin.
 
 ## Yerel çalışma alanları ve uygulama içi terminal (2026-12-16)
 - Karar (kullanıcı): "Sunucu + yerel araçlar". Arayüz, modeller ve hesaplar sunucuda kalıyor; ajanın dosya ve komut araçları masaüstü uygulaması açıkken kullanıcının seçtiği klasörde çalışıyor. Terminal: gerçek kabuk (zsh/PowerShell) sekmeler hâlinde, ajanın komutları "Ajan" sekmesinde canlı.
