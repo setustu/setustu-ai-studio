@@ -1,0 +1,33 @@
+# /opt/stacks/setustu-studio/compose.yaml
+# Dışarıya kapı açılmaz: Nginx Proxy Manager "proxy" ağından setustu-studio:8787 adresine yönlendirir.
+services:
+  studio:
+    build: ./app
+    image: setustu-studio:latest
+    container_name: setustu-studio
+    restart: unless-stopped
+    environment:
+      PUBLIC_URL: https://studio.esensogutma.com
+    env_file:
+      - path: ./studio.env
+        required: false
+    volumes:
+      - studio-data:/data
+      - ./guncelleme:/data/guncelleme:ro
+    networks:
+      - proxy
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 3g
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+
+networks:
+  proxy:
+    external: true
+
+volumes:
+  studio-data:

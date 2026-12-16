@@ -8,6 +8,7 @@ type Listener = (sid: string, state: unknown) => void
 
 contextBridge.exposeInMainWorld('setustuDesktop', {
   platform: process.platform,
+  remote: process.argv.includes('--setustu-remote=1'),
   browser: {
     attach: (sid: string) => ipcRenderer.invoke('browser:attach', sid),
     detach: (sid: string) => ipcRenderer.invoke('browser:detach', sid),
@@ -20,8 +21,19 @@ contextBridge.exposeInMainWorld('setustuDesktop', {
       return () => { ipcRenderer.off('browser:state', fn) }
     },
   },
-  // Setüstü AI Gateway yönetimi. Gateway anahtarı sayfaya hiç gelmez (yalnız maskeli hali); kopyalama ana süreçte.
-  gateway: {
+  // Otomatik güncelleme durumu ve eylemleri.
+  update: {
+    state: () => ipcRenderer.invoke('update:state'),
+    check: () => ipcRenderer.invoke('update:check'),
+    install: () => ipcRenderer.invoke('update:install'),
+    onState: (cb: (state: unknown) => void) => {
+      const fn = (_e: IpcRendererEvent, state: unknown) => cb(state)
+      ipcRenderer.on('update:state', fn)
+      return () => { ipcRenderer.off('update:state', fn) }
+    },
+  },
+  // Setüstü AI Gateway yönetimi (yalnız yerel sunucu kipinde). Anahtar sayfaya hiç gelmez; kopyalama ana süreçte.
+  gateway: process.argv.includes('--setustu-remote=1') ? undefined : {
     state: () => ipcRenderer.invoke('gateway:state'),
     start: () => ipcRenderer.invoke('gateway:start'),
     stop: () => ipcRenderer.invoke('gateway:stop'),

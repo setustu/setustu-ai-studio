@@ -1,5 +1,8 @@
 {
   "name": "@setustu/desktop",
+  "version": "0.1.0",
+  "description": "Setüstü AI Studio masaüstü uygulaması",
+  "author": "Setüstü",
   "private": true,
   "type": "module",
   "main": "dist/main.mjs",
@@ -7,9 +10,17 @@
     "build": "tsc -p .",
     "dev": "tsc -p . && electron .",
     "typecheck": "tsc -p . --noEmit",
-    "test": "node --test 'src/**/*.test.ts'"
+    "test": "node --test 'src/**/*.test.ts'",
+    "dist:win": "tsc -p . && electron-builder --win --x64 --publish never",
+    "dist:mac": "tsc -p . && electron-builder --mac --publish never",
+    "bundle:server": "node scripts/bundle.mjs"
+  },
+  "dependencies": {
+    "electron-updater": "^6.8.11"
   },
   "devDependencies": {
-    "electron": "^45.7.0"
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.0",
+    "esbuild": "^0.28.2"
   }
 }

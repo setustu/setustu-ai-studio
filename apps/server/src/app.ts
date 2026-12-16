@@ -17,6 +17,7 @@ import {
   SUMMARY_MARK, type ChatMessage, type CompactOptions, type ModelClient, type Sandbox,
 } from '@setustu/agent'
 import { extractMemory, memoryPrompt, type MemoryStore } from './memory.ts'
+import { authRoutes, requireAuth, type AuthOptions } from './auth.ts'
 import { indexJob, recallBlock, type SearchIndex } from './recall.ts'
 import { JobStore, TERMINAL } from './jobs.ts'
 import type { Persistence } from './persistence.ts'
@@ -33,6 +34,8 @@ export interface Deps {
   persistence?: Persistence
   /** Sohbetler arası hafıza haritası. */
   memory?: MemoryStore
+  /** Verilirse /api/* oturum ister (yayın ortamı). */
+  auth?: AuthOptions
   /** Geçmiş konuşmalarda tam metin arama dizini. */
   search?: SearchIndex
   /** Bağlam sıkıştırma eşikleri; verilmezse COMPACT. */
@@ -224,7 +227,13 @@ const ASK_TOOLS = new Set(['write_file', 'generate_image', 'run_command', 'run_s
   }
 
   const app = new Hono()
-  app.use('/api/*', cors({ origin: d.allowedOrigins }))
+  app.use('/api/*', cors({ origin: d.allowedOrigins, credentials: true }))
+  if (d.auth) {
+    app.use('/api/*', requireAuth(d.auth))
+    authRoutes(app, d.auth)
+  } else {
+    app.get('/api/auth/me', (c) => c.json({ auth: false, email: null }))
+  }
 
   app.get('/api/health', (c) => c.json({ ok: true, skills: d.registry.list().length }))
 

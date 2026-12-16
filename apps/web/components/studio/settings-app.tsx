@@ -14,12 +14,13 @@ import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrig
 import { Separator } from '@/components/ui/separator'
 import { SidebarInset, SidebarTrigger } from '@/components/ui/sidebar'
 import { Skeleton } from '@/components/ui/skeleton'
-import { API, api } from '@/lib/api'
+import { API, api, logout, me, type Me } from '@/lib/api'
 import { cn } from '@/lib/utils'
 import { getTheme, setTheme, type ThemeMode } from '@/lib/theme'
 import { desktopBridge, type GatewayBridge } from '@/lib/desktop'
 import { GatewaySettings } from './gateway-settings'
 import { MemoryPanel } from './memory-panel'
+import { AppUpdatePanel } from './app-update'
 import { ResizableSidebarProvider } from './resize'
 import { AppSidebar } from './sidebar'
 
@@ -30,6 +31,7 @@ const SECTIONS = [
   { id: 'hafiza', label: 'Hafıza' },
   { id: 'gorunum', label: 'Görünüm' },
   { id: 'sunucu', label: 'Sunucu' },
+  { id: 'uygulama', label: 'Uygulama' },
 ] as const
 
 const TIER_INFO: { tier: Tier; label: string; hint: string }[] = [
@@ -93,6 +95,8 @@ export function SettingsApp() {
   const [testing, setTesting] = useState(false)
   const [showKey, setShowKey] = useState(false)
   const [skillCount, setSkillCount] = useState<number | null>(null)
+  const [account, setAccount] = useState<Me | null>(null)
+  useEffect(() => { void me().then(setAccount) }, [])
   const [theme, setThemeState] = useState<ThemeMode>('system')
   const [active, setActive] = useState<string>(SECTIONS[0].id)
   // Masaüstü uygulamasında Gateway bölümü görünür (köprü ilk boyamadan sonra okunur).
@@ -425,7 +429,7 @@ export function SettingsApp() {
                 <Section id="sunucu" title="Sunucu" description="Arayüzün bağlandığı Studio sunucusu.">
                   <dl className="grid gap-x-6 gap-y-3 text-sm sm:grid-cols-[10rem_1fr]">
                     <dt className="text-muted-foreground">Adres</dt>
-                    <dd className="font-mono text-[13px] break-all">{API}</dd>
+                    <dd className="font-mono text-[13px] break-all">{API || (typeof window !== 'undefined' ? window.location.origin : '')}</dd>
                     <dt className="text-muted-foreground">Durum</dt>
                     <dd className="flex items-center gap-1.5">
                       {loadError ? <><XCircle className="size-4 text-destructive" aria-hidden />Ulaşılamıyor</> : <><CheckCircle2 className="size-4 text-success" aria-hidden />Bağlı</>}
@@ -434,6 +438,16 @@ export function SettingsApp() {
                     <dd className="tabular-nums">{skillCount ?? '…'}</dd>
                   </dl>
                   <p className="text-xs text-muted-foreground">Adres derleme sırasında <code className="font-mono">NEXT_PUBLIC_STUDIO_API</code> ile belirlenir (apps/web/.env.local).</p>
+                  {account?.auth && account.email && (
+                    <div className="flex flex-wrap items-center gap-3 text-sm">
+                      <span className="text-muted-foreground">Oturum: <span className="text-foreground">{account.email}</span></span>
+                      <Button variant="outline" size="sm" onClick={() => void logout()}>Çıkış yap</Button>
+                    </div>
+                  )}
+                </Section>
+
+                <Section id="uygulama" title="Uygulama" description="Masaüstü uygulamasının sürümü. Yeni sürüm Setüstü sunucusundan arka planda iner; yeniden başlatınca kurulur.">
+                  <AppUpdatePanel />
                 </Section>
               </div>
             )}

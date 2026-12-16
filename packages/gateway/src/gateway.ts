@@ -8,6 +8,7 @@ import { mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promise
 import { join } from 'node:path'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { createInterface } from 'node:readline'
+import { jpegCommand, resolveCommand } from './command.ts'
 
 export type Spawn = (command: string, args: string[], options: SpawnOptions) => ChildProcess
 
@@ -26,6 +27,8 @@ export interface GatewayDeps {
   cwd: string
   /** Gateway'e özel Claude oturum dizini (ana Claude Code profilinden ayrı). */
   claudeDir: string
+  /** Varsayılan process.platform; Windows'ta CLI'lar .exe olarak aranır, JPEG PowerShell ile yapılır. */
+  platform?: NodeJS.Platform
   chatTimeoutMs?: number
   imageTimeoutMs?: number
   discoverTimeoutMs?: number
@@ -422,7 +425,7 @@ export function createGateway(d: GatewayDeps) {
     const code = await p.closed
     if (signal.aborted) throw signal.reason
     if (/usage limit|rate limit|quota|429/i.test(failure + p.stderr())) throw new GatewayError(429, 'ChatGPT hesabının görsel kullanım sınırı doldu')
-    const dir = thread && /^[\w-]+$/.test(thread) ? join(d.env.CODEX_HOME || join(d.env.HOME ?? '', '.codex'), 'generated_images', thread) : ''
+    const dir = thread && /^[\w-]+$/.test(thread) ? join(d.env.CODEX_HOME || join(d.env.HOME ?? d.env.USERPROFILE ?? '', '.codex'), 'generated_images', thread) : ''
     const files = dir ? await readdir(dir).catch(() => [] as string[]) : []
     const pick = files.filter((f) => /\.(png|jpe?g|webp)$/i.test(f)).sort().at(-1)
     if (code !== 0 || !pick) {
@@ -433,12 +436,15 @@ export function createGateway(d: GatewayDeps) {
     return input.format === 'jpeg' && !/\.jpe?g$/i.test(pick) ? toJpeg(raw, signal) : raw
   }
 
-  /** macOS sips ile JPEG'e çevirir (ek bağımlılık yok). */
+  /** JPEG'e çevirir: macOS'ta sips, Windows'ta PowerShell (ek bağımlılık yok). */
   async function toJpeg(img: Uint8Array, signal: AbortSignal): Promise<Uint8Array> {
     const tmp = await mkdtemp(join(d.cwd, 'img-'))
     try {
       await writeFile(join(tmp, 'in.png'), img)
-      const p = launch('sips', ['-s', 'format', 'jpeg', '-s', 'formatOptions', '90', join(tmp, 'in.png'), '--out', join(tmp, 'out.jpg')], d.env, signal)
+      const [cmd, args] = (d.platform ?? process.platform) === 'win32'
+        ? ['powershell.exe', jpegCommand(join(tmp, 'in.png'), join(tmp, 'out.jpg'))] as const
+        : ['sips', ['-s', 'format', 'jpeg', '-s', 'formatOptions', '90', join(tmp, 'in.png'), '--out', join(tmp, 'out.jpg')]] as const
+      const p = launch(cmd, [...args], d.env, signal)
       p.child.stdin?.end()
       const code = await p.closed
       if (signal.aborted) throw signal.reason
@@ -482,7 +488,7 @@ export function createGateway(d: GatewayDeps) {
 
   /** Alt süreci başlatır; iptal sinyalinde öldürür. stdout dışındaki çıktılar biriktirilir (günlüğe yazılmaz). */
   function launch(cmd: string, args: string[], env: NodeJS.ProcessEnv, signal: AbortSignal) {
-    const child = d.spawn(cmd, args, { cwd: d.cwd, env, stdio: ['pipe', 'pipe', 'pipe'] })
+    const child = d.spawn(resolveCommand(cmd, env, d.platform), args, { cwd: d.cwd, env, stdio: ['pipe', 'pipe', 'pipe'] })
     const kill = () => { child.kill('SIGTERM') }
     signal.addEventListener('abort', kill, { once: true })
     let stderr = ''

@@ -14,6 +14,8 @@ import { MemoryStore } from './memory.ts'
 import { backfill, SearchIndex } from './recall.ts'
 import { RemoteBrowsers } from './browser.ts'
 import { DesktopBrowsers } from './desktop.ts'
+import { staticFiles } from './static.ts'
+import { AuthStore } from './auth.ts'
 
 const here = (p: string) => fileURLToPath(new URL(p, import.meta.url))
 const env = process.env
@@ -64,7 +66,20 @@ const num = (v: string | undefined) => (v && Number.isInteger(Number(v)) && Numb
 const compactMax = num(env.COMPACT_MAX_TOKENS)
 const compactKeep = num(env.COMPACT_KEEP_TOKENS)
 
+// Yayın ortamı (PUBLIC_URL verilmiş): giriş zorunlu. AUTH=off yalnız bilerek kapatmak için.
+const publicUrl = env.PUBLIC_URL?.replace(/\/$/, '')
+const authOn = env.AUTH ? env.AUTH !== 'off' : !!publicUrl
+let auth: { store: AuthStore; publicUrl?: string } | undefined
+if (authOn) {
+  const store = await AuthStore.load(env.AUTH_FILE ?? here('../../../.data/auth.json'))
+  if (!store.hasUsers()) console.warn('Giriş açık ama kullanıcı yok: sunucuda `node create-user.mjs <e-posta>` ile bir kullanıcı aç.')
+  auth = { store, ...(publicUrl ? { publicUrl } : {}) }
+} else if (publicUrl) {
+  console.warn('UYARI: AUTH=off; Studio girişsiz yayında.')
+}
+
 const { app } = createApp({
+  ...(auth ? { auth } : {}),
   ...(compactMax ? { compact: { maxTokens: compactMax, keepTokens: compactKeep ?? Math.floor(compactMax / 4), keepToolOutputs: 6, clipChars: 2_000 } } : {}),
   projects,
   memory,
@@ -78,10 +93,26 @@ const { app } = createApp({
   settings,
   sandbox: dockerSandbox({ image: env.SANDBOX_IMAGE ?? 'python:3.12-alpine', timeoutMs: 60_000 }),
   jobsDir: env.JOBS_DIR ?? here('../../../.data/jobs'),
-  allowedOrigins: (env.ALLOWED_ORIGINS ?? 'http://localhost:3000').split(','),
+  allowedOrigins: (env.ALLOWED_ORIGINS ?? publicUrl ?? 'http://localhost:3000').split(','),
 })
 
+// Paketlenmiş masaüstü sürümü: arayüz dosyaları da bu sunucudan, aynı kökenden gelir.
+// Masaüstü uygulamasının güncelleme dosyaları (latest.yml, kurulum paketleri): girişsiz, yalnız okunur.
+if (env.UPDATES_DIR) {
+  const updates = staticFiles(env.UPDATES_DIR)
+  app.get('/guncelleme/*', async (c, next) => (await updates(c.req.path.slice('/guncelleme'.length) || '/', c.req.header('range'))) ?? next())
+}
+if (env.STATIC_DIR) {
+  const files = staticFiles(env.STATIC_DIR)
+  app.get('*', async (c, next) => {
+    if (c.req.path.startsWith('/api/')) return next()
+    return (await files(c.req.path)) ?? next()
+  })
+}
+
 const port = Number(env.PORT ?? 8787)
-serve({ fetch: app.fetch, hostname: '127.0.0.1', port }, () => {
-  console.log(`Setüstü AI Studio sunucusu http://127.0.0.1:${port} (${registry.list().length} skill)`)
+// Konteynerde 0.0.0.0 (yalnız iç Docker ağına açık, dışarıya kapı yayımlanmaz); başka her yerde yerel.
+const host = env.HOST ?? '127.0.0.1'
+serve({ fetch: app.fetch, hostname: host, port }, () => {
+  console.log(`Setüstü AI Studio sunucusu http://${host}:${port} (${registry.list().length} skill)`)
 })

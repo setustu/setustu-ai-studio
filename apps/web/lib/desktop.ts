@@ -3,6 +3,10 @@ import type { BrowserState } from '@setustu/shared'
 
 export interface DesktopBridge {
   platform: string
+  /** Arayüz uzak Setüstü sunucusundan geliyor. */
+  remote?: boolean
+  /** Otomatik güncelleme (yalnız masaüstü). */
+  update?: UpdateBridge
   browser: {
     attach(sid: string): Promise<BrowserState | null>
     detach(sid: string): Promise<null>
@@ -13,6 +17,15 @@ export interface DesktopBridge {
   }
   /** Setüstü AI Gateway yönetimi (yalnız masaüstü). Anahtar sayfaya gelmez; yalnız maskeli hali. */
   gateway?: GatewayBridge
+}
+
+export type UpdateStatus = 'disabled' | 'idle' | 'checking' | 'downloading' | 'ready' | 'latest' | 'error'
+export interface UpdateState { status: UpdateStatus; version: string; next: string | null; percent: number | null; message: string; checkedAt: string | null }
+export interface UpdateBridge {
+  state(): Promise<UpdateState | null>
+  check(): Promise<UpdateState | null>
+  install(): Promise<boolean>
+  onState(cb: (s: UpdateState) => void): () => void
 }
 
 export type GatewayStatus = 'stopped' | 'starting' | 'running' | 'error'

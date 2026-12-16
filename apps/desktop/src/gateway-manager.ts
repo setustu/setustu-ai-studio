@@ -16,8 +16,11 @@ export interface GatewayState {
 export interface TestResult { ok: boolean; message: string; reply?: string }
 
 export interface ManagerDeps {
-  /** Gateway giriş dosyası (packages/gateway/src/main.ts). */
+  /** Gateway giriş dosyası (packages/gateway/src/main.ts ya da paketteki gateway.mjs). */
   entry: string
+  /** Çalıştırıcı; verilmezse PATH'teki node. Pakette Electron'un kendisi (ELECTRON_RUN_AS_NODE). */
+  node?: { command: string; env?: NodeJS.ProcessEnv }
+  platform?: NodeJS.Platform
   port: number
   spawn: (cmd: string, args: string[], o: SpawnOptions) => ChildProcess
   readFile: (path: string) => string
@@ -43,7 +46,8 @@ export function mask(key: string): string {
 }
 
 /** Finder'dan açılışta PATH kısa olur; CLI'ların ve Node'un bulunduğu dizinler eklenir. */
-export function gatewayPath(home: string, current = ''): string {
+export function gatewayPath(home: string, current = '', platform: NodeJS.Platform = process.platform): string {
+  if (platform === 'win32') return current
   const dirs = [`${home}/.local/bin`, '/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/bin', ...current.split(':')]
   return [...new Set(dirs.filter(Boolean))].join(':')
 }
@@ -95,14 +99,17 @@ export class GatewayManager {
     this.set('starting', 'Başlıyor…')
     const env: NodeJS.ProcessEnv = {
       ...this.d.env,
-      PATH: gatewayPath(this.d.home, this.d.env.PATH),
+      PATH: gatewayPath(this.d.home, this.d.env.PATH, this.d.platform),
+      ...this.d.node?.env,
       SETUSTU_GATEWAY_PORT: String(this.d.port),
       SETUSTU_GATEWAY_PARENT: '1',
     }
     delete env.OPENAI_API_KEY
     delete env.CODEX_API_KEY
     if (this.apiKey) env.OPENAI_API_KEY = this.apiKey
-    const child = this.d.spawn('/usr/bin/env', ['node', this.d.entry], { env, cwd: this.d.home, stdio: ['pipe', 'pipe', 'pipe'] })
+    const child = this.d.node
+      ? this.d.spawn(this.d.node.command, [this.d.entry], { env, cwd: this.d.home, stdio: ['pipe', 'pipe', 'pipe'] })
+      : this.d.spawn('/usr/bin/env', ['node', this.d.entry], { env, cwd: this.d.home, stdio: ['pipe', 'pipe', 'pipe'] })
     this.child = child
     let reason = ''
     let out = ''

@@ -144,3 +144,9 @@
   from { transform: translateX(-100%); }
   to { transform: translateX(300%); }
 }
+
+/* Giriş sayfası maskotu: yavaş, küçük bir süzülme (motion-safe ile yalnız hareket isteyenlere). */
+@keyframes maskot {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-10px); }
+}

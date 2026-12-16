@@ -11,6 +11,7 @@ import {
 } from '@/components/ui/sidebar'
 import { SidebarResizeHandle } from './resize'
 import { StatusDot } from './status'
+import { UpdateReadyNotice } from './app-update'
 
 interface Props {
   jobs: Job[] | null
@@ -121,6 +122,7 @@ export function AppSidebar({ jobs, activeId, onSelect, onNew, current }: Props) 
       </SidebarContent>
 
       <SidebarFooter>
+        <UpdateReadyNotice />
         <SidebarMenu>
           <SidebarMenuItem>
             <SidebarMenuButton asChild tooltip="Ayarlar" isActive={current === 'settings'} {...(current === 'settings' ? { 'aria-current': 'page' as const } : {})}>

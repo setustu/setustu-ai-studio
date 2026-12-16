@@ -3,14 +3,14 @@
 import { randomBytes } from 'node:crypto'
 import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 
 export function keyPath(dir = tmpdir()): string {
   return join(dir, `setustu-gateway-${process.getuid?.() ?? 0}`, 'local.key')
 }
 
 export function ensureKey(file = keyPath()): string {
-  const dir = file.slice(0, file.lastIndexOf('/'))
+  const dir = dirname(file)
   mkdirSync(dir, { recursive: true, mode: 0o700 })
   chmodSync(dir, 0o700)
   try {

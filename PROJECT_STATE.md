@@ -2,7 +2,35 @@
 
 ## Aktif işler
 
-- Faz 3 (MVP), Claude Code, dal `feat/faz3`. Kalıcılık, konuşma ve UX brief commit edildi (bu dosyayı içeren commit); arayüz ve uçtan uca deneme sürüyor.
+- Faz 3 (MVP), Claude Code, dal `feat/faz3`. Son iş (sunucu yapısı, giriş, güncelleme, paketler) commit edildi (bu dosyayı içeren commit), push edilmedi. Kalıcılık, konuşma ve UX brief commit edildi (bu dosyayı içeren commit); arayüz ve uçtan uca deneme sürüyor.
+
+## studio.esensogutma.com yapısı, giriş, otomatik güncelleme, Windows ve Mac paketleri (2026-12-16) · commit edildi, push edilmedi (feat/faz3)
+- Yapılanlar:
+  - Tek adres yapısı: sunucu arayüzü (`STATIC_DIR`, `apps/server/src/static.ts`), API'yi ve güncelleme dosyalarını (`UPDATES_DIR` → `/guncelleme/*`) aynı kökenden sunuyor. Arayüz `STUDIO_EXPORT=1` ile statik dışa aktarılıyor (`apps/web/.next-export/`).
+  - Kendi giriş sistemi (`apps/server/src/auth.ts`). Parolalar scrypt ile saklanıyor, oturum kimliğinin yalnız SHA-256 özeti tutuluyor ve oturum 30 gün sürüyor. Çerez HttpOnly ve SameSite=Lax, https'te Secure. Giriş denemesi IP ve e-posta başına 15 dakikada 8 ile sınırlı. GET dışındaki isteklerde Origin denetimi var. `PUBLIC_URL` verilince giriş kendiliğinden açılıyor (`AUTH=off` ile kapanır). Kullanıcı aracı: `create-user.ts` (`--liste`, `--sil`).
+  - Arayüz: `/giris` sayfası, 401'de girişe yönlendirme (`apps/web/lib/api.ts`), Ayarlar > Sunucu'da oturum ve "Çıkış yap", giriş gerektirmeyen `/indir` sayfası (sürümü `latest*.yml` dosyasından okuyor).
+  - Masaüstü: paketlenmiş uygulama varsayılan olarak `https://studio.esensogutma.com` adresini açıyor; uzak kipte yerel Gateway ve CDP kapısı kapalı. Sunucuya ulaşılamazsa açıklayıcı bir hata sayfası gösteriliyor.
+  - Otomatik güncelleme: `apps/desktop/src/updater.ts` (electron-updater, generic besleme `https://studio.esensogutma.com/guncelleme/`). Uygulama açıldıktan 15 sn sonra, ardından 4 saatte bir denetliyor. Güncelleme arka planda iniyor. Kenar çubuğunda "Yeni sürüm hazır" bildirimi ve Ayarlar > Uygulama bölümü var.
+  - Paketler (`apps/desktop/electron-builder.yml`, sürüm 0.1.0): `release/setustu-studio-setup-0.1.0.exe` (Windows x64, NSIS) ile Mac için arm64 ve x64 `.dmg` ve `.zip`. Mac paketi ad-hoc imzalı ve kendini güncelleyemiyor (Developer ID yok).
+  - Sunucu adresi bilerek depoda yok (depo herkese açık): yerelde `.data/sunucu.txt`, git'e girmez.
+  - VPS (<sunucu-ip>, Ubuntu 24.04, paylaşımlı; 80/443 portlarını `/opt/stacks/core` altındaki Nginx Proxy Manager tutuyor): Studio, `/opt/stacks/setustu-studio` altında tek konteyner olarak çalışıyor (`setustu-studio`, `proxy` ağı, dışarıya port açık değil, 3 GB bellek sınırı). Konteynerde sunucu ve gateway birlikte, Claude ve Codex CLI'ları kurulu. Veriler `setustu-studio_studio-data` biriminde. Dosyalar: `deploy/Dockerfile`, `entrypoint.sh`, `compose.yaml`, `deploy.sh`, `publish-release.sh`, README. Sunucu `HOST` ortam değişkeniyle 0.0.0.0'ı dinleyebiliyor (varsayılan 127.0.0.1). SSH anahtarı `~/.ssh/id_ed25519_setustu` (ssh config'de `setustu-vps`).
+  - DNS: Cloudflare'de `studio.esensogutma.com` için A kaydı açıldı (<sunucu-ip>, proxy kapalı, kayıt kimliği 49d6ef4d43e55a67d9f83de5454080d7).
+  - Ajanların kod çalıştırma kutusu sunucuda kapalı. Docker soketi paylaşılan sunucuda tüm sitelere erişim vereceği için bağlanmadı.
+  - Windows düzeltmeleri: `.exe` çözümleme ve PowerShell ile JPEG dönüşümü (`packages/gateway/src/command.ts`), `key.ts` dosyasında `dirname`.
+- Doğrulamalar (sunucu): `deploy.sh` ile sunucuda konteyner derlendi, sağlıklı; NPM konteynerinden `/giris` 200, `/api/skills` 401. Sunucudaki 45 konteynerin hepsi ayakta, setustu.com, korayakarsu.com ve kahveoyunlari.com cevap veriyor. İmaj daha önce yerelde de derlenip denendi.
+- Doğrulamalar (yerel): 7 pakette tsc temiz. Testler: shared 4, agent 28, gateway 20, skills 3, server 42, web 15, desktop 13, hepsi geçti. Dağıtım paketi yerelde VPS düzeniyle denendi (gateway ve `run-server.sh` ayrı süreçler). Sayfalar 200, oturumsuz API 401, yanlış parola 401, başka Origin 403, doğru giriş 200 ve HttpOnly çerez, oturumla 88 skill, çıkıştan sonra 401, yol aşımı 404 döndü; sunucu gateway anahtarını aldı. Giriş ve indirme sayfaları tarayıcıda görüldü. Mac arm64 paketi açıldı ve uzak adrese bağlanmaya çalıştı (DNS kaydı henüz yok).
+- Açık riskler:
+  - Studio kullanıcısı ve Claude/ChatGPT girişleri henüz yapılmadı (kullanıcı yapacak, komutlar deploy/README.md'de).
+  - Windows paketi gerçek bir Windows makinesinde denenmedi. Paketler imzasız: Windows'ta SmartScreen uyarısı, Mac kendini güncelleyemiyor.
+  - Ajan tarayıcı paneli ve kod çalıştırma kutusu sunucuda çalışmıyor.
+  - macOS paket adı ASCII (`Setustu AI Studio.app`); "ü" içeren adla Electron açılışta çöküyordu. Görünen ad Türkçe.
+- Canlı (2026-12-16): NPM yönlendirmesi ve SSL kullanıcı tarafından eklendi; https://studio.esensogutma.com açık. `/`, `/giris`, `/indir`, `/api/health` 200, `/api/skills` 401. Giriş sayfası maskotlu iki sütunlu tasarımla yenilendi (`apps/web/components/studio/login-form.tsx`, görsel `public/brand/maskot.webp`); geniş ekran, mobil ve hata durumu tarayıcıda görüldü. Dockerfile artık `/app` izinlerini düzeltiyor (600 izinli görsel 500 hatası vermişti).
+- Giriş hatası düzeltildi: `AuthStore` kullanıcı dosyasını yalnız açılışta okuyordu; sunucu çalışırken `create-user` ile açılan hesap görülmüyor ve doğru bilgiler 401 alıyordu. Artık her işlemde dosyanın değişme zamanına bakıp yeniden okuyor; kendi yazımından sonra zamanı güncelliyor (test eklendi). Kullanıcı hesabı (ko…@setustu.com) sunucuda var.
+- Statik dosyalar artık akış olarak gönderiliyor ve tek aralıklı Range destekleniyor (206/416); önce 120 MB'lık paketler belleğe okunuyordu. Canlıda aralık isteği 206, tam indirme 200 (122849352 bayt), `latest.yml` sunuluyor; konteyner belleği 82 MB.
+- Masaüstü paketleri yayımlandı: `/opt/stacks/setustu-studio/guncelleme` (exe, iki dmg, iki zip, blockmap'ler, latest*.yml).
+- Doğrulama (commit öncesi): tsc 7 pakette temiz; testler shared 4, agent 28, gateway 20, skills 3, server 44, web 15, desktop 13 geçti.
+- Giriş hâlâ 401 (16 Ara, 15:11 ve 15:36): kayıt sağlam (e-posta ASCII, scrypt özeti tam), yani büyük olasılıkla `create-user` parolayı terminalden görünmez karakterlerle aldı. Eklenenler: başarısız girişte nedeni (kullanıcı yok / parola uyuşmadı) maskeli e-postayla loglama, `create-user`'da kaçış dizisi ve kontrol karakteri ayıklama, kaydedilen parola uzunluğunu gösterme, iki tarafta NFC normalleştirme. Canlıda. Loglar üç denemede "parola uyuşmadı" gösterdi; kullanıcı parolayı yeniden belirledi ve 15:54'te giriş başarılı oldu.
+- Sıradaki adım (eski): kullanıcı ilk Studio hesabını `docker exec -it setustu-studio node /app/server/create-user.mjs <e-posta>` ile açacak, ardından Claude/ChatGPT CLI girişleri yapılacak. Güncelleme beslemesi dışarıdan denenecek.
 
 ## Sohbetler arası hafıza haritası ve geçmiş konuşma araması (2026-12-16) · commit edildi (feat/faz3, push yok)
 - Yapılanlar:

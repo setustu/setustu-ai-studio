@@ -7,17 +7,25 @@ import { readFileSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import updaterPkg from 'electron-updater'
 import { GatewayManager, type GatewayState } from './gateway-manager.ts'
+import { UpdateController } from './updater.ts'
 import { allowedScheme, device as parseDevice, normalize, privateHost, rect as parseRect, SID, type Device, type Rect } from './policy.ts'
 
-const STUDIO_URL = process.env.STUDIO_URL ?? 'http://localhost:3300'
-const STUDIO_API = (process.env.STUDIO_API ?? 'http://localhost:8788').replace(/\/$/, '')
+// Paketlenmiş uygulama arayüzü ve API'yi Setüstü sunucusundan alır; geliştirmede yerel sunucular.
+const DEFAULT_REMOTE = 'https://studio.esensogutma.com'
+const STUDIO_URL = (process.env.STUDIO_URL ?? (app.isPackaged ? DEFAULT_REMOTE : 'http://localhost:3300')).replace(/\/$/, '')
+const STUDIO_API = (process.env.STUDIO_API ?? (app.isPackaged ? STUDIO_URL : 'http://localhost:8788')).replace(/\/$/, '')
+/** Uzak sunucu: yerel Gateway ve ajan tarayıcı kapısı kullanılmaz (sunucu bu makineye erişemez). */
+const REMOTE = !/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(new URL(STUDIO_URL).origin)
 const PARTITION = 'persist:setustu-web'
 
 // Ajanın kullanması için hata ayıklama kapısı; yalnız bu makineden erişilir. Hazır olmadan ayarlanmalı.
 const CDP_PORT = 20_000 + Math.floor(Math.random() * 30_000)
-app.commandLine.appendSwitch('remote-debugging-port', String(CDP_PORT))
-app.commandLine.appendSwitch('remote-debugging-address', '127.0.0.1')
+if (!REMOTE) {
+  app.commandLine.appendSwitch('remote-debugging-port', String(CDP_PORT))
+  app.commandLine.appendSwitch('remote-debugging-address', '127.0.0.1')
+}
 
 interface BrowserState {
   url: string; title: string; loading: boolean; canGoBack: boolean; canGoForward: boolean
@@ -215,6 +223,26 @@ function registerGatewayIpc() {
   })
 }
 
+// --- Otomatik güncelleme: paketlenmiş sürümde Setüstü sunucusundaki /guncelleme/ adresinden.
+let updates: UpdateController | null = null
+function setupUpdates() {
+  const { autoUpdater } = updaterPkg
+  const feed = process.env.SETUSTU_UPDATE_URL
+  if (feed) autoUpdater.setFeedURL({ provider: 'generic', url: feed })
+  updates = new UpdateController({
+    updater: autoUpdater,
+    version: app.getVersion(),
+    disabledReason: app.isPackaged || process.env.SETUSTU_UPDATE_DEV === '1' ? null : 'Geliştirme sürümünde otomatik güncelleme kapalı.',
+    onChange: (st) => { if (win && !win.isDestroyed()) win.webContents.send('update:state', st) },
+  })
+  if (process.env.SETUSTU_UPDATE_DEV === '1') autoUpdater.forceDevUpdateConfig = true
+  updates.start()
+  const ok = (e: IpcMainInvokeEvent) => trusted(e) && updates
+  ipcMain.handle('update:state', (e) => (ok(e) ? updates!.state() : null))
+  ipcMain.handle('update:check', (e) => (ok(e) ? updates!.check() : null))
+  ipcMain.handle('update:install', (e) => (ok(e) ? updates!.install() : false))
+}
+
 function registerIpc() {
   registerGatewayIpc()
   handle('browser:attach', (v) => {
@@ -338,6 +366,7 @@ function createWindow() {
     backgroundColor: '#0b0b0c',
     webPreferences: {
       preload: fileURLToPath(new URL('./preload.cjs', import.meta.url)),
+      additionalArguments: [`--setustu-remote=${REMOTE ? 1 : 0}`],
       contextIsolation: true, sandbox: true, nodeIntegration: false,
     },
   })
@@ -353,6 +382,13 @@ function createWindow() {
   // Pencere kapanınca Gateway de kapanır; pencere yeniden açılınca (Dock) otomatik başlatma açıksa yeniden başlar.
   win.on('closed', () => { win = null; views.clear(); shown = null; gateway?.kill() })
   if (gateway?.state().autostart) void gateway.start()
+  // Sunucuya ulaşılamazsa boş hata sayfası yerine açıklama ve yeniden dene.
+  win.webContents.on('did-fail-load', (_e, code, desc, url, main) => {
+    if (!main || code === -3 || !win) return
+    const html = `<!doctype html><meta charset="utf-8"><title>Setüstü AI Studio</title><body style="font:15px system-ui;background:#0b0b0c;color:#eee;display:grid;place-items:center;height:100vh;margin:0"><div style="text-align:center;max-width:28rem"><h1 style="font-size:18px">Studio sunucusuna ulaşılamıyor</h1><p style="color:#aaa">${STUDIO_URL.replace(/[<>&"]/g, '')} adresine bağlanılamadı (${String(desc).replace(/[<>&"]/g, '')}). İnternet bağlantını kontrol edip yeniden dene.</p><p><a href="${STUDIO_URL}" style="color:#7cc4ff">Yeniden dene</a></p></div>`
+    if (url.startsWith('data:')) return
+    void win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`)
+  })
   void win.loadURL(STUDIO_URL)
 }
 
@@ -366,7 +402,7 @@ function guardSession() {
 }
 
 app.whenReady().then(() => {
-  console.log(`Setüstü AI Studio masaüstü: arayüz ${STUDIO_URL}, sunucu ${STUDIO_API}, ajan kapısı 127.0.0.1:${CDP_PORT}`)
+  console.log(`Setüstü AI Studio masaüstü ${app.getVersion()}: arayüz ${STUDIO_URL}, sunucu ${STUDIO_API}${REMOTE ? ' (uzak)' : `, ajan kapısı 127.0.0.1:${CDP_PORT}`}`)
   app.setName('Setüstü AI Studio')
   if (process.platform === 'darwin') {
     const icon = nativeImage.createFromPath(ICON)
@@ -374,9 +410,12 @@ app.whenReady().then(() => {
   }
   guardSession()
   registerIpc()
+  setupUpdates()
   createWindow()
-  createGatewayManager()
-  void connectServer()
+  if (!REMOTE) {
+    createGatewayManager()
+    void connectServer()
+  }
   app.on('activate', () => { if (!win) createWindow() })
 })
 

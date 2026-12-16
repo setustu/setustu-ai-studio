@@ -1,0 +1,46 @@
+# Setüstü AI Studio masaüstü paketleri. Uygulama arayüzü ve API'yi https://studio.esensogutma.com'dan alır;
+# güncellemeler aynı sunucunun /guncelleme/ klasöründen gelir (latest.yml, latest-mac.yml, paketler).
+appId: com.setustu.studio
+# Dosya ve klasör adları ASCII: macOS'ta "ü" dosya adında ayrıştırılmış (NFD) yazılınca Electron yardımcı
+# süreçlerini bulamayıp açılışta çöküyor. Kullanıcının gördüğü ad aşağıda Info.plist ve kısayollarda Türkçe.
+productName: Setustu AI Studio
+copyright: Setüstü
+directories:
+  output: release
+  buildResources: build
+files:
+  - dist/**
+  - assets/**
+  - package.json
+asar: true
+artifactName: setustu-studio-${version}-${os}-${arch}.${ext}
+publish:
+  - provider: generic
+    url: https://studio.esensogutma.com/guncelleme/
+win:
+  target:
+    - target: nsis
+      arch: [x64]
+  icon: assets/icon.png
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  shortcutName: Setüstü AI Studio
+  uninstallDisplayName: Setüstü AI Studio
+  artifactName: setustu-studio-setup-${version}.${ext}
+mac:
+  target:
+    - target: dmg
+      arch: [arm64, x64]
+    - target: zip
+      arch: [arm64, x64]
+  category: public.app-category.productivity
+  extendInfo:
+    CFBundleDisplayName: Setüstü AI Studio
+  # Developer ID yok: ad-hoc imza. Uygulama açılır (ilk açılışta sağ tık > Aç), ama macOS'ta kendini güncelleyemez.
+  # Developer ID alınınca bu satır kaldırılır, CSC_NAME ile imzalanır ve notarize edilir.
+  identity: "-"
+  hardenedRuntime: false
+  icon: assets/icon.png
