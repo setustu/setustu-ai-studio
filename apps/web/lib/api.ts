@@ -42,3 +42,31 @@ export async function logout(): Promise<void> {
   await fetch(`${API}/api/auth/logout`, { method: 'POST', credentials: 'include' }).catch(() => {})
   window.location.assign('/giris')
 }
+
+// Model hesapları (Claude, ChatGPT): sunucudaki CLI oturumları.
+export type Provider = 'claude' | 'chatgpt'
+export interface LoginFlow {
+  provider: Provider
+  state: 'waiting' | 'checking' | 'done' | 'failed'
+  url: string | null
+  userCode: string | null
+  needsCode: boolean
+  message: string | null
+}
+export interface Account { provider: Provider; connected: boolean; method: string | null; expiresAt: string | null; flow: LoginFlow | null }
+
+async function call<T>(path: string, init?: RequestInit): Promise<T> {
+  const r = await guarded(`${API}${path}`, { ...init, headers: { 'content-type': 'application/json', ...init?.headers } })
+  const d = (await r.json().catch(() => null)) as (T & { error?: string }) | null
+  if (!r.ok) throw new Error(d?.error ?? `HTTP ${r.status}`)
+  return d as T
+}
+
+export const accountsApi = {
+  list: () => call<Account[]>('/api/accounts'),
+  start: (p: Provider) => call<LoginFlow>(`/api/accounts/${p}/login`, { method: 'POST' }),
+  flow: (p: Provider) => call<LoginFlow | null>(`/api/accounts/${p}/login`),
+  cancel: (p: Provider) => call<{ ok: true }>(`/api/accounts/${p}/login`, { method: 'DELETE' }),
+  code: (code: string) => call<LoginFlow>('/api/accounts/claude/code', { method: 'POST', body: JSON.stringify({ code }) }),
+  logout: (p: Provider) => call<Omit<Account, 'flow'>>(`/api/accounts/${p}/logout`, { method: 'POST' }),
+}

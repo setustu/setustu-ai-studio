@@ -21,10 +21,12 @@ import { desktopBridge, type GatewayBridge } from '@/lib/desktop'
 import { GatewaySettings } from './gateway-settings'
 import { MemoryPanel } from './memory-panel'
 import { AppUpdatePanel } from './app-update'
+import { AccountsPanel } from './accounts-panel'
 import { ResizableSidebarProvider } from './resize'
 import { AppSidebar } from './sidebar'
 
 const SECTIONS = [
+  { id: 'hesaplar', label: 'Model hesapları' },
   { id: 'baglanti', label: 'Model bağlantısı' },
   { id: 'katmanlar', label: 'Model katmanları' },
   { id: 'sinirlar', label: 'Çalışma sınırları' },
@@ -235,6 +237,10 @@ export function SettingsApp() {
 
             {form && saved && (
               <div className="flex flex-col gap-6">
+                <Section id="hesaplar" title="Model hesapları" description="Studio modellere bu hesaplarla ulaşır. Giriş Claude ve OpenAI'ın kendi sayfasında yapılır; parolan Studio'ya gelmez.">
+                  <AccountsPanel />
+                </Section>
+
                 <Section id="baglanti" title="Model bağlantısı" description="Ajan modellere bu OpenAI uyumlu ağ geçidi üzerinden ulaşır.">
                   <Field id="gw-url" label="Ağ geçidi adresi" error={errors.gatewayUrl}>
                     <Input

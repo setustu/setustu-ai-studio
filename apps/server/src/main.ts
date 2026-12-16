@@ -16,6 +16,7 @@ import { RemoteBrowsers } from './browser.ts'
 import { DesktopBrowsers } from './desktop.ts'
 import { staticFiles } from './static.ts'
 import { AuthStore } from './auth.ts'
+import { Accounts } from './accounts.ts'
 
 const here = (p: string) => fileURLToPath(new URL(p, import.meta.url))
 const env = process.env
@@ -79,7 +80,12 @@ if (authOn) {
   console.warn('UYARI: AUTH=off; Studio girişsiz yayında.')
 }
 
+// Hesap bağlama, sunucunun CLI oturumlarını değiştirir: yalnız giriş açıkken ya da yalnız bu makineden erişilebilirken açılır.
+const loopback = ['127.0.0.1', 'localhost', '::1'].includes(env.HOST ?? '127.0.0.1')
+const accounts = env.ACCOUNTS !== 'off' && (auth || loopback) ? new Accounts() : undefined
+
 const { app } = createApp({
+  ...(accounts ? { accounts } : {}),
   ...(auth ? { auth } : {}),
   ...(compactMax ? { compact: { maxTokens: compactMax, keepTokens: compactKeep ?? Math.floor(compactMax / 4), keepToolOutputs: 6, clipChars: 2_000 } } : {}),
   projects,

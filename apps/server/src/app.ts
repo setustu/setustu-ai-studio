@@ -1,7 +1,7 @@
 // HTTP API. Kimlik doğrulama henüz yok (ADR 0001, açık karar 2): sunucu yalnız 127.0.0.1'de dinler.
 import { mkdir } from 'node:fs/promises'
 import { extname, join } from 'node:path'
-import { Hono } from 'hono'
+import { Hono, type Context } from 'hono'
 import { cors } from 'hono/cors'
 import { streamSSE } from 'hono/streaming'
 import { ApprovalDecision, BilgeFeedbackInput, BilgeTranslateRequest, BrowserAction, BrowseRequest, CreateJobRequest, SetPermission, CreateProject, SendMessageRequest, SettingsUpdate, UpdateProject, type JobEvent, type JobMode, type Tier } from '@setustu/shared'
@@ -18,6 +18,7 @@ import {
 } from '@setustu/agent'
 import { extractMemory, memoryPrompt, type MemoryStore } from './memory.ts'
 import { authRoutes, requireAuth, type AuthOptions } from './auth.ts'
+import { isProvider, type Accounts } from './accounts.ts'
 import { indexJob, recallBlock, type SearchIndex } from './recall.ts'
 import { JobStore, TERMINAL } from './jobs.ts'
 import type { Persistence } from './persistence.ts'
@@ -50,6 +51,8 @@ export interface Deps {
   desktop?: DesktopBrowsers
   /** Bilge çeviri modeli (Gateway model kimliği) ve yerel değerlendirme kaydı. */
   bilge?: { model?: string; feedback: FeedbackStore }
+  /** Claude/ChatGPT CLI oturumlarını arayüzden bağlama. */
+  accounts?: Accounts
 }
 
 /** Çalışan işin bellekteki durumu. */
@@ -516,6 +519,46 @@ const ASK_TOOLS = new Set(['write_file', 'generate_image', 'run_command', 'run_s
   })
 
   // Ayarlar. Anahtar yalnız yazılır; okuma "kayıtlı mı" bilgisini döner.
+  // Model hesapları. Yalnız oturum açmış Studio kullanıcısı erişir (requireAuth /api/* üstünde).
+  const accounts = d.accounts
+  const noAccounts = (c: Context) => c.json({ error: 'Hesap bağlama bu sunucuda kapalı' }, 404)
+  app.get('/api/accounts', async (c) => {
+    if (!accounts) return noAccounts(c)
+    const list = await accounts.list()
+    return c.json(list.map((a) => ({ ...a, flow: accounts.flow(a.provider) })))
+  })
+  app.post('/api/accounts/:p/login', async (c) => {
+    const p = c.req.param('p')
+    if (!accounts) return noAccounts(c)
+    if (!isProvider(p)) return c.json({ error: 'Bilinmeyen sağlayıcı' }, 404)
+    return c.json(await accounts.start(p))
+  })
+  app.get('/api/accounts/:p/login', (c) => {
+    const p = c.req.param('p')
+    if (!accounts) return noAccounts(c)
+    if (!isProvider(p)) return c.json({ error: 'Bilinmeyen sağlayıcı' }, 404)
+    return c.json(accounts.flow(p))
+  })
+  app.delete('/api/accounts/:p/login', (c) => {
+    const p = c.req.param('p')
+    if (!accounts) return noAccounts(c)
+    if (!isProvider(p)) return c.json({ error: 'Bilinmeyen sağlayıcı' }, 404)
+    accounts.cancel(p)
+    return c.json({ ok: true })
+  })
+  app.post('/api/accounts/claude/code', async (c) => {
+    if (!accounts) return noAccounts(c)
+    const body = (await c.req.json().catch(() => null)) as { code?: unknown } | null
+    if (typeof body?.code !== 'string') return c.json({ error: 'code gerekli' }, 400)
+    return c.json(await accounts.submitCode(body.code))
+  })
+  app.post('/api/accounts/:p/logout', async (c) => {
+    const p = c.req.param('p')
+    if (!accounts) return noAccounts(c)
+    if (!isProvider(p)) return c.json({ error: 'Bilinmeyen sağlayıcı' }, 404)
+    return c.json(await accounts.logout(p))
+  })
+
   app.get('/api/settings', (c) => (d.settings ? c.json(d.settings.public()) : c.json({ error: 'Ayarlar bu sunucuda kapalı' }, 404)))
   app.put('/api/settings', async (c) => {
     if (!d.settings) return c.json({ error: 'Ayarlar bu sunucuda kapalı' }, 404)
