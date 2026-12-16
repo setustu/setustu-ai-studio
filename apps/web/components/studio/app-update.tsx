@@ -22,7 +22,12 @@ export function AppUpdatePanel() {
   const st = useAppUpdate()
   const [busy, setBusy] = useState(false)
   const u = desktopBridge()?.update
-  if (!u || !st) return <p className="text-sm text-muted-foreground">Sürüm ve güncelleme bilgisi masaüstü uygulamasında görünür.</p>
+  if (!u || !st) return (
+    <div className="grid gap-3">
+      <p className="text-sm text-muted-foreground">Studio'yu Windows ve Mac'te ayrı bir uygulama olarak da kullanabilirsin. Masaüstü uygulaması yeni sürümleri kendisi kurar.</p>
+      <div><Button asChild variant="outline" size="sm"><a href="/indir"><Download aria-hidden />Masaüstü uygulamasını indir</a></Button></div>
+    </div>
+  )
   const checked = st.checkedAt ? stamp(st.checkedAt) : null
   async function check() { setBusy(true); await u!.check(); setBusy(false) }
   return (
