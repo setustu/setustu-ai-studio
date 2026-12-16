@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
 import { Barlow, Geist, Geist_Mono } from 'next/font/google'
+import Script from 'next/script'
 import { THEME_SCRIPT } from '@/lib/theme'
 import './globals.css'
 
@@ -14,7 +15,8 @@ export default function RootLayout({ children }: { children: ReactNode }) {
   return (
     <html lang="tr" className={`${sans.variable} ${heading.variable} ${mono.variable}`} suppressHydrationWarning>
       <head>
-        <script dangerouslySetInnerHTML={{ __html: THEME_SCRIPT }} />
+        {/* Tema ilk boyamadan önce uygulanır (koyu temada beyaz yanıp sönme olmasın). */}
+        <Script id="tema" strategy="beforeInteractive">{THEME_SCRIPT}</Script>
       </head>
       {/* Tarayıcı eklentileri (ör. ColorZilla) body’ye öznitelik ekler; uyuşmazlık uyarısı onlardan gelir. */}
       <body className="font-sans" suppressHydrationWarning>{children}</body>

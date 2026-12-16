@@ -1,0 +1,166 @@
+// Yerel çalışma alanları: masaüstü uygulaması kullanıcının seçtiği klasörleri bildirir; ajanın dosya ve
+// komut araçları bu klasörlerde, kullanıcının bilgisayarında çalışır. Sunucu yalnız çağrıyı iletir ve
+// sonucu bekler; klasör içeriği sunucuda saklanmaz.
+import { randomUUID } from 'node:crypto'
+import type { Tool } from '@setustu/agent'
+import type { RegisterWorkspaces, Workspace, WorkspaceInfo } from '@setustu/shared'
+
+export type WorkOp = 'list' | 'read' | 'write' | 'exec'
+export interface WorkCall { type: 'call'; id: string; workspace: string; op: WorkOp; input: Record<string, unknown> }
+export type WorkEvent = WorkCall | { type: 'cancel'; id: string }
+
+interface Device { owner: string; name: string; platform: string; workspaces: WorkspaceInfo[]; listeners: Set<(e: WorkEvent) => void> }
+interface Pending { device: string; resolve: (v: unknown) => void; reject: (e: Error) => void; timer: NodeJS.Timeout }
+
+export class LocalWorkspaces {
+  private readonly devices = new Map<string, Device>()
+  private readonly pending = new Map<string, Pending>()
+
+  /** Cihaz ilk kaydedenin (giriş yapmış kullanıcının) olur; başkası aynı kimlikle kaydolamaz, dinleyemez, yanıtlayamaz. */
+  private device(id: string, owner: string): Device | null {
+    let d = this.devices.get(id)
+    if (!d) { d = { owner, name: '', platform: '', workspaces: [], listeners: new Set() }; this.devices.set(id, d) }
+    return d.owner === owner ? d : null
+  }
+
+  register(r: RegisterWorkspaces, owner: string): boolean {
+    const d = this.device(r.device, owner)
+    if (!d) return false
+    d.name = r.deviceName
+    d.platform = r.platform
+    d.workspaces = r.workspaces
+    return true
+  }
+
+  /** Uygulamanın çağrı akışı. Son dinleyici ayrılınca o cihazdaki bekleyen çağrılar düşer. */
+  subscribe(device: string, owner: string, on: (e: WorkEvent) => void): (() => void) | null {
+    const d = this.device(device, owner)
+    if (!d) return null
+    d.listeners.add(on)
+    return () => {
+      d.listeners.delete(on)
+      if (d.listeners.size) return
+      for (const [id, p] of this.pending) if (p.device === device) this.settle(id, new Error('Masaüstü uygulamasıyla bağlantı koptu'))
+    }
+  }
+
+  /** Yalnız bu kullanıcının cihazlarındaki alanlar. */
+  list(owner: string): Workspace[] {
+    const out: Workspace[] = []
+    for (const [device, d] of this.devices) {
+      if (d.owner !== owner) continue
+      for (const w of d.workspaces) out.push({ ...w, device, deviceName: d.name, platform: d.platform, online: d.listeners.size > 0 })
+    }
+    return out.sort((a, b) => a.name.localeCompare(b.name, 'tr'))
+  }
+
+  get(id: string, owner: string): Workspace | undefined { return this.list(owner).find((w) => w.id === id) }
+
+  /** Alanın sahibi (çağrıyı iletmek için; iş oluşturulurken sahiplik ayrıca denetlenir). */
+  private find(id: string): { w: WorkspaceInfo; device: string; d: Device } | undefined {
+    for (const [device, d] of this.devices) {
+      const w = d.workspaces.find((x) => x.id === id)
+      if (w) return { w, device, d }
+    }
+    return undefined
+  }
+
+  ownerOf(id: string): string | undefined { return this.find(id)?.d.owner }
+
+  call(workspace: string, op: WorkOp, input: Record<string, unknown>, timeoutMs = 60_000, signal?: AbortSignal): Promise<unknown> {
+    const f = this.find(workspace)
+    if (!f) return Promise.reject(new Error('Çalışma alanı bulunamadı'))
+    const { w, d } = f
+    if (!d.listeners.size) return Promise.reject(new Error(`"${w.name}" çalışma alanının bulunduğu bilgisayarda Studio masaüstü uygulaması açık değil`))
+    const id = randomUUID()
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        for (const l of d.listeners) l({ type: 'cancel', id })
+        this.settle(id, new Error('Masaüstü uygulaması yanıt vermedi (süre doldu)'))
+      }, timeoutMs)
+      this.pending.set(id, { device: f.device, resolve, reject, timer })
+      signal?.addEventListener('abort', () => {
+        for (const l of d.listeners) l({ type: 'cancel', id })
+        this.settle(id, new Error('İş durduruldu'))
+      }, { once: true })
+      for (const l of d.listeners) l({ type: 'call', id, workspace, op, input })
+    })
+  }
+
+  /** Uygulamadan gelen sonuç. Yalnız çağrının gönderildiği cihaz yanıtlayabilir. */
+  answer(id: string, device: string, owner: string, body: { ok: boolean; result?: unknown; error?: string }): boolean {
+    const p = this.pending.get(id)
+    if (!p || p.device !== device || this.devices.get(device)?.owner !== owner) return false
+    this.settle(id, body.ok ? undefined : new Error(body.error || 'Masaüstü uygulaması hata döndü'), body.result)
+    return true
+  }
+
+  private settle(id: string, err?: Error, result?: unknown): void {
+    const p = this.pending.get(id)
+    if (!p) return
+    clearTimeout(p.timer)
+    this.pending.delete(id)
+    if (err) p.reject(err)
+    else p.resolve(result)
+  }
+}
+
+const str = (v: unknown, field: string): string => {
+  if (typeof v !== 'string' || !v) throw new Error(`${field} gerekli`)
+  return v
+}
+
+export interface CommandResult { exitCode: number; stdout: string; stderr: string; ms: number }
+
+/** Yerel çalışma alanında çalışan dosya ve komut araçları. */
+export function workspaceTools(ws: LocalWorkspaces, workspace: string, o: {
+  signal?: AbortSignal
+  onCommand?: (r: CommandResult & { command: string }) => void
+}): Tool[] {
+  const call = (op: WorkOp, input: Record<string, unknown>, ms?: number) => ws.call(workspace, op, input, ms, o.signal)
+  return [
+    {
+      name: 'list_files',
+      description: 'Çalışma alanındaki dosya ve klasörleri listeler. path verilmezse kök; .git, node_modules gibi klasörler atlanır.',
+      parameters: { type: 'object', properties: { path: { type: 'string' }, depth: { type: 'number', description: '1-4, varsayılan 2' } } },
+      run: async (i) => String(await call('list', { path: typeof i.path === 'string' ? i.path : '', depth: typeof i.depth === 'number' ? i.depth : 2 })),
+    },
+    {
+      name: 'read_file',
+      description: 'Çalışma alanındaki bir dosyayı okur (yol köke göre göreli).',
+      parameters: { type: 'object', properties: { path: { type: 'string' } }, required: ['path'] },
+      run: async (i) => String(await call('read', { path: str(i.path, 'path') })),
+    },
+    {
+      name: 'write_file',
+      description: 'Çalışma alanına dosya yazar ya da var olan dosyanın tamamını değiştirir. Önceki hâli uygulamada yedeklenir.',
+      parameters: { type: 'object', properties: { path: { type: 'string' }, content: { type: 'string' } }, required: ['path', 'content'] },
+      run: async (i) => {
+        const content = typeof i.content === 'string' ? i.content : i.content != null && typeof i.content === 'object' ? JSON.stringify(i.content, null, 2) + '\n' : null
+        if (content === null) throw new Error('content metin olmalı')
+        return String(await call('write', { path: str(i.path, 'path'), content }))
+      },
+    },
+    {
+      name: 'run_command',
+      description: 'Kullanıcının bilgisayarında, çalışma alanı klasöründe kabuk komutu çalıştırır (macOS/Linux: sh, Windows: PowerShell). '
+        + 'Ağ açıktır ve gerçek dosyalar değişir: her komut kullanıcı onayından geçer. Uzun süren sunucu/izleyici başlatma; çıktısı biten komutlar kullan.',
+      parameters: { type: 'object', properties: { command: { type: 'string' } }, required: ['command'] },
+      needsApproval: true,
+      run: async (i) => {
+        const command = str(i.command, 'command')
+        if (command.length > 4000) throw new Error('Komut çok uzun (en çok 4000 karakter)')
+        const r = (await call('exec', { command, timeoutMs: 120_000 }, 130_000)) as CommandResult
+        o.onCommand?.({ command, ...r })
+        return `çıkış kodu: ${r.exitCode}\n--- stdout ---\n${r.stdout.slice(0, 20_000)}\n--- stderr ---\n${r.stderr.slice(0, 5_000)}`
+      },
+    },
+  ]
+}
+
+export function workspacePrompt(w: Workspace): string {
+  return `\n\n## Çalışma alanı\nBu iş kullanıcının bilgisayarındaki "${w.name}" klasöründe yürür (${w.path}, ${w.platform || 'bilinmeyen sistem'}). `
+    + 'read_file, write_file ve list_files bu klasöre göre göreli yol alır; dosyalar doğrudan kullanıcının diskinde değişir. '
+    + 'Önce list_files ile yapıyı gör, değiştireceğin dosyayı okumadan yazma. run_command her seferinde kullanıcıya sorulur; '
+    + 'silme, taşıma ve geri alınamaz komutlardan kaçın, gerekiyorsa nedenini açıkça yaz.'
+}

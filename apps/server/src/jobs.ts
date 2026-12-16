@@ -37,13 +37,14 @@ export class JobStore {
     r.writes = r.writes.then(() => write(p)).catch(this.onWriteError)
   }
 
-  create(task: string, tier: Job['tier'], mode: Job['mode'] = 'work', projectId: string | null = null, permission: Job['permission'] = 'auto'): Job {
+  create(task: string, tier: Job['tier'], mode: Job['mode'] = 'work', projectId: string | null = null, permission: Job['permission'] = 'auto', workspaceId: string | null = null): Job {
     const job: Job = {
       id: randomUUID(),
       task,
       tier,
       mode,
       projectId,
+      workspaceId,
       permission,
       status: 'queued',
       createdAt: new Date().toISOString(),

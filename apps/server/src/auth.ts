@@ -192,7 +192,10 @@ export function requireAuth(o: AuthOptions): MiddlewareHandler {
       if (from && from !== origin) return c.json({ error: 'Geçersiz köken' }, 403)
     }
     if (OPEN.has(c.req.path)) return next()
-    if (!o.store.user(getCookie(c, COOKIE))) return c.json({ error: 'Giriş gerekli' }, 401)
+    const u = o.store.user(getCookie(c, COOKIE))
+    if (!u) return c.json({ error: 'Giriş gerekli' }, 401)
+    // Rotalar isteği yapan kullanıcıyı bilsin (ör. çalışma alanı sahipliği).
+    c.set('userEmail', u.email)
     return next()
   }
 }
@@ -224,4 +227,8 @@ export function authRoutes(app: { post: Function; get: Function }, o: AuthOption
     const u = o.store.user(getCookie(c, COOKIE))
     return u ? c.json({ auth: true, email: u.email }) : c.json({ auth: true, email: null }, 401)
   })
+}
+
+declare module 'hono' {
+  interface ContextVariableMap { userEmail?: string }
 }

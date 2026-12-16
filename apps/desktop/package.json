@@ -1,6 +1,6 @@
 {
   "name": "@setustu/desktop",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Setüstü AI Studio masaüstü uygulaması",
   "author": "Setüstü",
   "private": true,
@@ -16,6 +16,7 @@
     "bundle:server": "node scripts/bundle.mjs"
   },
   "dependencies": {
+    "@lydell/node-pty": "^1.1.0",
     "electron-updater": "^6.8.11"
   },
   "devDependencies": {

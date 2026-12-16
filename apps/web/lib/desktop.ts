@@ -17,6 +17,37 @@ export interface DesktopBridge {
   }
   /** Setüstü AI Gateway yönetimi (yalnız masaüstü). Anahtar sayfaya gelmez; yalnız maskeli hali. */
   gateway?: GatewayBridge
+  /** Bu bilgisayardaki çalışma klasörleri (eski sürümlerde yok). */
+  workspaces?: WorkspacesBridge
+  /** Uygulama içi terminal (eski sürümlerde yok). */
+  terminal?: TerminalBridge
+}
+
+export interface LocalWorkspace { id: string; name: string; path: string }
+export type BridgeStatus = 'connecting' | 'online' | 'signed-out' | 'offline'
+export interface WorkspacesBridge {
+  list(): Promise<{ workspaces: LocalWorkspace[]; status: BridgeStatus } | null>
+  add(): Promise<LocalWorkspace | null>
+  remove(id: string): Promise<boolean | null>
+  rename(id: string, name: string): Promise<boolean | null>
+  reveal(id: string): Promise<boolean | null>
+  reconnect(): Promise<boolean | null>
+  onStatus(cb: (s: BridgeStatus) => void): () => void
+}
+
+export interface TerminalInfo { id: string; title: string; cwd: string; workspaceId: string | null; alive: boolean }
+/** Ajanın bu bilgisayarda çalıştırdığı komutun canlı çıktısı. */
+export interface AgentOutput { id: string; workspace: string; command: string; chunk?: string; done?: { exitCode: number; ms: number } }
+export interface TerminalBridge {
+  available(): Promise<{ ok: boolean; error: string | null } | null>
+  list(): Promise<(TerminalInfo & { buffer: string })[] | null>
+  create(o: { workspaceId?: string; cols?: number; rows?: number }): Promise<TerminalInfo | null>
+  write(id: string, data: string): Promise<boolean | null>
+  resize(id: string, cols: number, rows: number): Promise<boolean | null>
+  close(id: string): Promise<boolean | null>
+  onData(cb: (id: string, chunk: string) => void): () => void
+  onExit(cb: (id: string, code: number) => void): () => void
+  onAgent(cb: (o: AgentOutput) => void): () => void
 }
 
 export type UpdateStatus = 'disabled' | 'idle' | 'checking' | 'downloading' | 'ready' | 'latest' | 'error'

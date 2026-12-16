@@ -7,3 +7,9 @@ allowBuilds:
   electron: true
   electron-winstaller: set this to true or false
   esbuild: set this to true or false
+
+# Masaüstü paketleri Mac'ten iki işletim sistemi ve iki mimari için üretilir: node-pty gibi yerel
+# modüllerin tüm hazır ikilileri kurulsun.
+supportedArchitectures:
+  os: [current, darwin, win32]
+  cpu: [current, arm64, x64]

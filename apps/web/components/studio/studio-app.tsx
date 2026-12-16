@@ -2,7 +2,7 @@
 import Link from 'next/link'
 // Canlı stüdyo: sunucu API'sine bağlı iş ekranı.
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react'
-import { FileText, FolderKanban, Globe, Maximize2, Minimize2, Moon, MoreHorizontal, PanelRight, Plus, RefreshCw, ShieldCheck, Sun, TerminalSquare, Users, WifiOff, X } from 'lucide-react'
+import { FileText, FolderKanban, Globe, HardDrive, Maximize2, Minimize2, Moon, MoreHorizontal, PanelRight, Plus, RefreshCw, ShieldCheck, Sun, TerminalSquare, Users, WifiOff, X } from 'lucide-react'
 import { JobEvent, type FileEntry, type Job, type JobMode, type Permission, type Project, type SkillSummary, type Tier } from '@setustu/shared'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -20,6 +20,8 @@ import { BrowserPanel } from './browser-panel'
 import { Composer } from './composer'
 import { ModeSwitch } from './mode-switch'
 import { TerminalPanel } from './terminal-panel'
+import { rememberedWorkspace, rememberWorkspace, useWorkspaces, WorkspacePicker } from './workspace-picker'
+import { desktopBridge } from '@/lib/desktop'
 import { buildDistribution, deptName, Distribution } from './distribution'
 import { Feed, PlanCard, UserMessage } from './feed'
 import { EMPTY, lastScript, pendingApproval, reduce, type JobView } from './job-view'
@@ -73,6 +75,13 @@ export function StudioApp() {
   const [newProject, setNewProject] = useState<string | null>(null)
   const [presetSkill, setPresetSkill] = useState<string | null>(null)
   const [newPermission, setNewPermission] = useState<Permission>('auto')
+  // Yeni işin çalışma yeri: sunucu (null) ya da bilgisayardaki bir klasör; son seçim hatırlanır.
+  const workspaces = useWorkspaces()
+  const [newWorkspace, setNewWorkspaceState] = useState<string | null>(null)
+  useEffect(() => setNewWorkspaceState(rememberedWorkspace()), [])
+  const setNewWorkspace = useCallback((id: string | null) => { setNewWorkspaceState(id); rememberWorkspace(id) }, [])
+  // Masaüstünde terminal sekmesi baştan açık durur (kendi kabuğunu açmak için).
+  useEffect(() => { if (desktopBridge()?.terminal) setOpenPanes((o) => (o.includes('terminal') ? o : [...o, 'terminal'])) }, [])
   useEffect(() => {
     const p = localStorage.getItem('setustu-permission')
     if (p === 'ask' || p === 'auto' || p === 'full') setNewPermission(p)
@@ -254,12 +263,15 @@ export function StudioApp() {
   }
   const activeProject = activeJob?.projectId ? projects.find((p) => p.id === activeJob.projectId) : undefined
   const pendingProject = newProject ? projects.find((p) => p.id === newProject) : undefined
+  // Panelde gösterilen çalışma yeri: açık işte işin klasörü, yeni işte seçilen klasör.
+  const shownWorkspaceId = activeJob ? activeJob.workspaceId ?? null : newMode === 'work' ? newWorkspace : null
+  const shownWorkspace = shownWorkspaceId ? workspaces.list.find((w) => w.id === shownWorkspaceId) ?? null : null
 
   async function submit(text: string, opts: { tier: Tier; skill: string | null }): Promise<boolean> {
     setNotice(null)
     try {
       if (!activeId) {
-        const job = await api.createJob({ task: text, tier: opts.tier, mode: newMode, permission: newPermission, ...(opts.skill ? { skill: opts.skill } : {}), ...(newProject ? { projectId: newProject } : {}) })
+        const job = await api.createJob({ task: text, tier: opts.tier, mode: newMode, permission: newPermission, ...(opts.skill ? { skill: opts.skill } : {}), ...(newProject ? { projectId: newProject } : {}), ...(newWorkspace && newMode === 'work' ? { workspaceId: newWorkspace } : {}) })
         setJobs((list) => [job, ...(list ?? []).filter((j) => j.id !== job.id)])
         setActiveId(job.id)
         void refreshJobs()
@@ -445,7 +457,7 @@ export function StudioApp() {
       )}
       {openPanes.includes('terminal') && (
         <TabsContent value="terminal" id="pane-terminal" aria-labelledby="tab-terminal" className="min-h-0 flex-1">
-          <TerminalPanel commands={view.commands} running={isBusy(view.status)} />
+          <TerminalPanel commands={view.commands} running={isBusy(view.status)} workspace={shownWorkspace} />
         </TabsContent>
       )}
     </Tabs>
@@ -534,6 +546,19 @@ export function StudioApp() {
             <div className="shrink-0 px-4 pb-3 md:px-8">
               <div className="mx-auto w-full max-w-3xl">
                 {!activeId && notice && <p role="alert" className="mb-2 text-sm text-destructive">{notice}</p>}
+                {(!activeId && !isChat) || shownWorkspace ? (
+                  <div className="mb-2 flex flex-wrap gap-2">
+                    {!activeId && !isChat
+                      ? <WorkspacePicker value={newWorkspace} onChange={setNewWorkspace} ws={workspaces} />
+                      : shownWorkspace && (
+                        <span className="inline-flex h-7 max-w-full items-center gap-1.5 rounded-full border bg-background px-2.5 text-xs" title={shownWorkspace.path}>
+                          <HardDrive className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+                          <span className="text-muted-foreground">Çalışma yeri:</span><span className="truncate">{shownWorkspace.name}</span>
+                          {!shownWorkspace.online && <span className="text-warning">(uygulama kapalı)</span>}
+                        </span>
+                      )}
+                  </div>
+                ) : null}
                 {!activeId && pendingProject && (
                   <div className="mb-2 flex">
                     <span className="inline-flex h-7 items-center gap-1.5 rounded-full border bg-background pr-1 pl-2.5 text-xs">

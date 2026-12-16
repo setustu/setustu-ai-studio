@@ -83,6 +83,23 @@ export const Permission = z.enum(['ask', 'auto', 'full'])
 export type Permission = z.infer<typeof Permission>
 export const SetPermission = z.object({ permission: Permission })
 
+/** Masaüstü uygulamasının bildirdiği yerel çalışma klasörü. */
+export const WorkspaceInfo = z.object({
+  id: z.string().min(1).max(100),
+  name: z.string().min(1).max(200),
+  path: z.string().min(1).max(1000),
+})
+export type WorkspaceInfo = z.infer<typeof WorkspaceInfo>
+export const RegisterWorkspaces = z.object({
+  device: z.string().min(1).max(100),
+  deviceName: z.string().max(200).default(''),
+  platform: z.string().max(20).default(''),
+  workspaces: WorkspaceInfo.array().max(100),
+})
+export type RegisterWorkspaces = z.infer<typeof RegisterWorkspaces>
+export const Workspace = WorkspaceInfo.extend({ device: z.string(), deviceName: z.string(), platform: z.string(), online: z.boolean() })
+export type Workspace = z.infer<typeof Workspace>
+
 export const CreateJobRequest = z.object({
   task: z.string().min(1).max(20_000),
   tier: Tier.default('d'),
@@ -90,6 +107,7 @@ export const CreateJobRequest = z.object({
   mode: JobMode.default('work'),
   projectId: z.string().optional(),
   permission: Permission.default('auto'),
+  workspaceId: z.string().max(100).optional(),
 })
 export type CreateJobRequest = z.infer<typeof CreateJobRequest>
 
@@ -110,6 +128,8 @@ export const Job = z.object({
   /** Eski kayıtlarda alan yok: iş modu sayılır. */
   mode: JobMode.default('work'),
   projectId: z.string().nullable().default(null),
+  /** Yerel çalışma alanı (masaüstü klasörü); yoksa iş sunucudaki iş klasöründe çalışır. */
+  workspaceId: z.string().nullable().default(null),
   permission: Permission.default('auto'),
   status: JobStatus,
   createdAt: z.string(),

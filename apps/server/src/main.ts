@@ -17,6 +17,7 @@ import { DesktopBrowsers } from './desktop.ts'
 import { staticFiles } from './static.ts'
 import { AuthStore } from './auth.ts'
 import { Accounts } from './accounts.ts'
+import { LocalWorkspaces } from './workspaces.ts'
 
 const here = (p: string) => fileURLToPath(new URL(p, import.meta.url))
 const env = process.env
@@ -86,6 +87,7 @@ const accounts = env.ACCOUNTS !== 'off' && (auth || loopback) ? new Accounts() :
 
 const { app } = createApp({
   ...(accounts ? { accounts } : {}),
+  workspaces: new LocalWorkspaces(),
   ...(auth ? { auth } : {}),
   ...(compactMax ? { compact: { maxTokens: compactMax, keepTokens: compactKeep ?? Math.floor(compactMax / 4), keepToolOutputs: 6, clipChars: 2_000 } } : {}),
   projects,

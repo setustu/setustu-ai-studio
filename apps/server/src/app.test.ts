@@ -381,3 +381,65 @@ test('hafıza: etiket ayıklanır, kaydedilir, yeni sohbette bilinir; geçmiş k
   assert.equal(del.status, 200)
   assert.equal(memory.list().length, 1)
 })
+
+test('yerel çalışma alanı: iş klasöre bağlanır, araç çağrıları uygulamaya gider, komut onay ister', async () => {
+  const { LocalWorkspaces } = await import('./workspaces.ts')
+  const workspaces = new LocalWorkspaces()
+  const { app, store } = createApp({
+    registry, sandbox, jobsDir: await mkdtemp(join(tmpdir(), 'jobs-')), allowedOrigins: [], workspaces,
+    model: model([
+      { name: 'read_file', args: { path: 'README.md' } },
+      { name: 'write_file', args: { path: 'notlar.md', content: 'yeni' } },
+      { name: 'run_command', args: { command: 'ls' } },
+    ]),
+  })
+  // Giriş kapalıyken yalnız bu makineden kabul edilir.
+  const env = { incoming: { socket: { remoteAddress: '127.0.0.1', remotePort: 5000, remoteFamily: 'IPv4' } } }
+  const json = (method: string, body: object) => ({ method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+  assert.equal((await app.request('/api/desktop/workspaces', json('PUT', { device: 'mac1', workspaces: [] }))).status, 403)
+  const reg = await app.request('/api/desktop/workspaces', json('PUT', { device: 'mac1', deviceName: 'iMac', platform: 'darwin', workspaces: [{ id: 'w1', name: 'site', path: '/Users/k/site' }] }), env)
+  assert.equal(reg.status, 200)
+
+  // Uygulama tarafı: akıştan gelen çağrıyı yanıtlar.
+  const calls: { op: string; input: Record<string, unknown> }[] = []
+  const stream = await app.request('/api/desktop/work?device=mac1', {}, env)
+  assert.equal(stream.status, 200)
+  const reader = stream.body!.getReader()
+  void (async () => {
+    const dec = new TextDecoder()
+    let buf = ''
+    for (;;) {
+      const { value, done } = await reader.read()
+      if (done) return
+      buf += dec.decode(value, { stream: true })
+      let i
+      while ((i = buf.indexOf('\n\n')) !== -1) {
+        const data = buf.slice(0, i).split('\n').find((l) => l.startsWith('data:'))?.slice(5).trim()
+        buf = buf.slice(i + 2)
+        const e = data ? JSON.parse(data) as { type: string; id: string; op: string; input: Record<string, unknown> } : null
+        if (e?.type !== 'call') continue
+        calls.push({ op: e.op, input: e.input })
+        const result = e.op === 'read' ? '# Site' : e.op === 'write' ? 'Yazıldı: notlar.md' : { exitCode: 0, stdout: 'README.md\n', stderr: '', ms: 3 }
+        await app.request(`/api/desktop/work/${e.id}?device=mac1`, json('POST', { ok: true, result }), env)
+      }
+    }
+  })()
+  assert.equal(((await (await app.request('/api/workspaces')).json()) as { online: boolean }[])[0]?.online, true)
+
+  assert.equal((await app.request('/api/jobs', json('POST', { task: 'x', tier: 'e', workspaceId: 'yok' }))).status, 400)
+  const res = await app.request('/api/jobs', json('POST', { task: 'siteyi düzenle', tier: 'e', workspaceId: 'w1', permission: 'auto' }))
+  assert.equal(res.status, 201)
+  const { id, workspaceId } = (await res.json()) as { id: string; workspaceId: string }
+  assert.equal(workspaceId, 'w1')
+  await until(async () => (await store.get(id))?.status === 'needs_approval')
+  const past = (await store.subscribe(id, () => {}))!.past
+  const ask = past.find((e) => e.type === 'approval')
+  assert.ok(ask && ask.type === 'approval')
+  assert.match(ask.request.reason, /"site" klasöründe/)
+  await app.request(`/api/approvals/${ask.request.id}`, json('POST', { approved: true }))
+  await until(async () => (await store.get(id))?.status === 'done')
+  assert.deepEqual(calls.map((c) => c.op), ['read', 'write', 'exec'])
+  const events = (await store.subscribe(id, () => {}))!.past
+  assert.ok(events.some((e) => e.type === 'terminal' && e.command === 'ls' && e.stdout.includes('README')))
+  await reader.cancel()
+})

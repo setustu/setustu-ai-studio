@@ -1,6 +1,6 @@
 // Sunucu adresi ve istemci: tüm sayfalar aynı istemciyi kullanır.
 // Boş adres: arayüz ve API aynı kökenden gelir (yayın ve masaüstü paketi).
-import { createClient } from '@setustu/shared'
+import { createClient, type Workspace } from '@setustu/shared'
 
 export const API = process.env.NEXT_PUBLIC_STUDIO_API ?? 'http://127.0.0.1:8787'
 
@@ -69,4 +69,9 @@ export const accountsApi = {
   cancel: (p: Provider) => call<{ ok: true }>(`/api/accounts/${p}/login`, { method: 'DELETE' }),
   code: (code: string) => call<LoginFlow>('/api/accounts/claude/code', { method: 'POST', body: JSON.stringify({ code }) }),
   logout: (p: Provider) => call<Omit<Account, 'flow'>>(`/api/accounts/${p}/logout`, { method: 'POST' }),
+}
+
+// Yerel çalışma alanları: masaüstü uygulamalarının sunucuya bildirdiği klasörler (çevrimiçi olanlar kullanılabilir).
+export const workspacesApi = {
+  list: () => call<Workspace[]>('/api/workspaces'),
 }

@@ -46,7 +46,15 @@ function spawnRun(o: DockerSandboxOptions, args: string[], jobDir: string): Prom
     child.stdout.on('data', (b: Buffer) => { if (stdout.length < 200_000) stdout += b.toString() })
     child.stderr.on('data', (b: Buffer) => { if (stderr.length < 50_000) stderr += b.toString() })
     const timer = setTimeout(() => child.kill('SIGKILL'), o.timeoutMs ?? 60_000)
-    child.on('error', (e) => { clearTimeout(timer); reject(e) })
+    child.on('error', (e) => {
+      clearTimeout(timer)
+      // Docker yoksa model sebebi anlasın ve aynı aracı tekrar tekrar denemesin.
+      if ((e as NodeJS.ErrnoException).code === 'ENOENT') {
+        return resolve({ exitCode: 127, stdout: '', stderr: 'Bu ortamda betik ve komut çalıştırma kapalı (yalıtılmış çalışma ortamı kurulu değil). '
+          + 'run_script ve run_command araçlarını bu işte yeniden deneme; işi betiksiz, kendi bilginle tamamla ve yanıtında bunu belirt.' })
+      }
+      reject(e)
+    })
     child.on('close', (code, signal) => {
       clearTimeout(timer)
       const missing = /No such image/i.test(stderr)

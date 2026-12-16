@@ -13,6 +13,9 @@ files:
   - assets/**
   - package.json
 asar: true
+# Terminal (node-pty) yerel modülü ve yardımcı süreci asar dışında kalmalı; yoksa çalıştırılamaz.
+asarUnpack:
+  - node_modules/@lydell/**
 artifactName: setustu-studio-${version}-${os}-${arch}.${ext}
 publish:
   - provider: generic

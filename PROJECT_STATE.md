@@ -2,7 +2,19 @@
 
 ## Aktif işler
 
-- Faz 3 (MVP), Claude Code, dal `feat/faz3`. Son iş (sunucu yapısı, giriş, güncelleme, paketler) commit edildi (bu dosyayı içeren commit), push edilmedi. Kalıcılık, konuşma ve UX brief commit edildi (bu dosyayı içeren commit); arayüz ve uçtan uca deneme sürüyor.
+- Faz 3 (MVP), Claude Code, dal `feat/faz3` (GitHub'a push edildi; depo herkese açık, sunucu IP'si depoda yok). Son iş: masaüstünde yerel çalışma alanları ve uygulama içi terminal (aşağıda).
+
+## Yerel çalışma alanları ve uygulama içi terminal (2026-12-16)
+- Karar (kullanıcı): "Sunucu + yerel araçlar". Arayüz, modeller ve hesaplar sunucuda kalıyor; ajanın dosya ve komut araçları masaüstü uygulaması açıkken kullanıcının seçtiği klasörde çalışıyor. Terminal: gerçek kabuk (zsh/PowerShell) sekmeler hâlinde, ajanın komutları "Ajan" sekmesinde canlı.
+- Sunucu: `apps/server/src/workspaces.ts` (`LocalWorkspaces`: cihaz kaydı, SSE çağrı akışı, yanıt, süre/iptal; `workspaceTools`: list_files, read_file, write_file, run_command, onay zorunlu). Rotalar: `GET /api/workspaces`, `PUT /api/desktop/workspaces`, `GET /api/desktop/work?device=`, `POST /api/desktop/work/:id?device=` (giriş açıksa oturum çereziyle, kapalıysa yalnız 127.0.0.1). İşte `workspaceId` alanı (şema, jobs, pg sütunu `workspace_id`); sistem metnine çalışma alanı bölümü ekleniyor; onay kartında komutun hangi klasörde çalışacağı yazıyor.
+- Sahiplik: cihaz, onu ilk kaydeden giriş yapmış kullanıcıya bağlı (`requireAuth` kullanıcı e-postasını isteğe ekliyor). Başka kullanıcı o cihazın klasörlerini göremez, iş açamaz, kaydı ezemez, çağrı akışını dinleyemez, yanıt taklit edemez (test var). Cihaz listesi yalnız bellekte; sunucu yeniden başlayınca uygulama yeniden kaydoluyor.
+- Masaüstü: `src/workspaces.ts` (klasör deposu `userData/workspaces.json`, yol içerme kontrolü sembolik bağlantı dahil, ağaç listesi, ikili dosya reddi, yazmadan önce `userData/yedekler/<alan>` altına yedek, kabukta komut), `src/work-bridge.ts` (oturum çereziyle bağlanan köprü), `src/terminals.ts` (`@lydell/node-pty`). IPC `ws:*`, `term:*`; preload `workspaces`, `terminal`.
+- Web: `workspace-picker.tsx` (yazma kutusunun üstünde "Çalışma yeri" seçici, klasör ekle/aç/kaldır), `terminal-panel.tsx` yeniden yazıldı (xterm; Ajan sekmesi + kabuk sekmeleri). Kök layout'taki tema betiği `next/script` beforeInteractive'e taşındı (React uyarısı).
+- Uçtan uca deneme hatası düzeltmeleri: `write_file` nesne içeriği JSON metni olarak yazıyor (önce 0 baytlık dosya çıkıyordu); Docker yoksa `run_script`/`run_command` modele açıklayıcı mesaj dönüyor.
+- Paket: sürüm 0.2.0 (dmg/zip arm64+x64, Windows exe; derleme çıktısı `&` içermeyen bir klasöre yazılmalı, electron-builder yoldaki `&`'i reddediyor), `asarUnpack` node-pty, `pnpm-workspace.yaml` `supportedArchitectures` (darwin/win32, arm64/x64).
+- Doğrulamalar: 7 pakette tsc temiz. Testler: server 57 (+5 Postgres atlandı), agent 30, shared 4, web 14, desktop 20 (+1 gerçek pty testi kum havuzunda atlanıyor, dışarıda geçti). Yerelde Electron geliştirme sürümü yerel sunucuya bağlandı: sunucu klasörü "çevrimiçi" gördü, seçici klasörü listeledi, terminal o klasörde zsh açtı. Gerçek modelle yerel klasörde iş ÇALIŞTIRILMADI (yerel gateway anahtarı kullanılamadı); bu akış sunucu rota testiyle (sahte model) doğrulandı.
+- Açık riskler: xterm'e klavye girdisi elle denenmedi; Windows'ta PowerShell ve node-pty gerçek makinede denenmedi; Mac paketi imzasız olduğu için kendini güncelleyemiyor (0.2.0 elle indirilmeli).
+- Sıradaki adım: canlıya deploy + 0.2.0 paketlerini yayımlama (henüz yapılmadı), ardından kullanıcıyla canlıda bir klasörde gerçek iş denemesi.
 
 ## studio.esensogutma.com yapısı, giriş, otomatik güncelleme, Windows ve Mac paketleri (2026-12-16) · commit edildi, push edilmedi (feat/faz3)
 - Yapılanlar:

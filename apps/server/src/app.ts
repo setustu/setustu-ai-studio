@@ -4,7 +4,7 @@ import { extname, join } from 'node:path'
 import { Hono, type Context } from 'hono'
 import { cors } from 'hono/cors'
 import { streamSSE } from 'hono/streaming'
-import { ApprovalDecision, BilgeFeedbackInput, BilgeTranslateRequest, BrowserAction, BrowseRequest, CreateJobRequest, SetPermission, CreateProject, SendMessageRequest, SettingsUpdate, UpdateProject, type JobEvent, type JobMode, type Tier } from '@setustu/shared'
+import { ApprovalDecision, BilgeFeedbackInput, BilgeTranslateRequest, BrowserAction, BrowseRequest, CreateJobRequest, RegisterWorkspaces, SetPermission, CreateProject, SendMessageRequest, SettingsUpdate, UpdateProject, type JobEvent, type JobMode, type Tier } from '@setustu/shared'
 import type { Registry } from '@setustu/skills'
 import { getConnInfo } from '@hono/node-server/conninfo'
 import type { DesktopBrowsers } from './desktop.ts'
@@ -19,6 +19,7 @@ import {
 import { extractMemory, memoryPrompt, type MemoryStore } from './memory.ts'
 import { authRoutes, requireAuth, type AuthOptions } from './auth.ts'
 import { isProvider, type Accounts } from './accounts.ts'
+import { workspacePrompt, workspaceTools, type LocalWorkspaces } from './workspaces.ts'
 import { indexJob, recallBlock, type SearchIndex } from './recall.ts'
 import { JobStore, TERMINAL } from './jobs.ts'
 import type { Persistence } from './persistence.ts'
@@ -53,6 +54,8 @@ export interface Deps {
   bilge?: { model?: string; feedback: FeedbackStore }
   /** Claude/ChatGPT CLI oturumlarını arayüzden bağlama. */
   accounts?: Accounts
+  /** Masaüstü uygulamalarının bildirdiği yerel çalışma klasörleri. */
+  workspaces?: LocalWorkspaces
 }
 
 /** Çalışan işin bellekteki durumu. */
@@ -99,12 +102,22 @@ export function createApp(d: Deps) {
   /** Sohbet araçsız konuşur; iş ajanın tüm araçlarıyla çalışır. */
   function toolsFor(id: string, mode: JobMode, dir: string) {
     if (mode === 'chat') return []
+    const ws = store.peek(id)?.workspaceId
+    // Yerel çalışma alanında dosya ve komut araçları kullanıcının bilgisayarında çalışır.
+    const local = ws && d.workspaces
+      ? workspaceTools(d.workspaces, ws, {
+        ...(state(id).controller ? { signal: state(id).controller!.signal } : {}),
+        onCommand: (r) => store.emit(id, { type: 'terminal', ...r }),
+      })
+      : [
+        ...fileTools(dir, (w) => store.emit(id, { type: 'file', ...w })),
+        scriptTool(d.registry, d.sandbox, dir),
+        ...(d.sandbox.exec ? [terminalTool(d.sandbox, dir, (r) => store.emit(id, { type: 'terminal', ...r }))] : []),
+      ]
     return [
       ...skillTools(d.registry),
-      ...fileTools(dir, (w) => store.emit(id, { type: 'file', ...w })),
+      ...local,
       ...(d.settings ? [imageTool(settingsImages(d.settings, d.fetchImpl), dir, (w) => store.emit(id, { type: 'file', ...w }))] : []),
-      scriptTool(d.registry, d.sandbox, dir),
-      ...(d.sandbox.exec ? [terminalTool(d.sandbox, dir, (r) => store.emit(id, { type: 'terminal', ...r }))] : []),
       browseTool((v) => store.emit(id, { type: 'browse', ...v }), d.fetchImpl ? { fetchImpl: d.fetchImpl } : {}),
       ...(d.browsers || d.desktop ? browserTools(agentBrowsers, browserSession(id)) : []),
       planTool((items) => store.emit(id, { type: 'plan', items })),
@@ -122,11 +135,15 @@ const ASK_TOOLS = new Set(['write_file', 'generate_image', 'run_command', 'run_s
     if (p === 'full') return false
     return !!t.needsApproval || (p === 'ask' && ASK_TOOLS.has(t.name))
   }
-  function describeAsk(a: { action: string; reason: string; tool: string; input: Record<string, unknown> }): { action: string; reason: string } {
+  function describeAsk(a: { action: string; reason: string; tool: string; input: Record<string, unknown> }, id?: string): { action: string; reason: string } {
     const s = (v: unknown) => (typeof v === 'string' ? v : JSON.stringify(v ?? ''))
     if (a.tool === 'write_file') return { action: `Dosya yaz: ${s(a.input.path)}`, reason: `${s(a.input.content).length} karakter yazılacak.` }
     if (a.tool === 'generate_image') return { action: `Görsel üret: ${s(a.input.path)}`, reason: `ChatGPT görsel modeline istem gönderilir: "${s(a.input.prompt).slice(0, 160)}"` }
-    if (a.tool === 'run_command') return { action: `Komut çalıştır: ${s(a.input.command).slice(0, 200)}`, reason: 'Ağsız kum havuzunda, iş klasöründe çalışır.' }
+    if (a.tool === 'run_command') {
+      const w = id ? store.peek(id)?.workspaceId : null
+      const where = w ? d.workspaces?.get(w, d.workspaces.ownerOf(w) ?? '') : undefined
+      return { action: `Komut çalıştır: ${s(a.input.command).slice(0, 200)}`, reason: where ? `Bilgisayarında, "${where.name}" klasöründe (${where.path}) çalışır; ağ açıktır.` : 'Ağsız kum havuzunda, iş klasöründe çalışır.' }
+    }
     if (a.tool === 'browser_click') return { action: `Tarayıcıda tıkla: ${s(a.input.element)}`, reason: `Öğe ${s(a.input.ref)}` }
     if (a.tool === 'browser_type') return { action: `Tarayıcıda yaz: ${s(a.input.element)}`, reason: `"${s(a.input.text).slice(0, 200)}"${a.input.submit === true ? ' ve gönder' : ''}` }
     if (a.tool === 'browser_select') return { action: `Tarayıcıda seç: ${s(a.input.element)}`, reason: s(a.input.values) }
@@ -198,7 +215,7 @@ const ASK_TOOLS = new Set(['write_file', 'generate_image', 'run_command', 'run_s
           tools: toolsFor(id, mode, dir),
           requiresApproval: (t) => needsAsk(id, t),
           approve: (a) => {
-            const { action, reason } = describeAsk(a)
+            const { action, reason } = describeAsk(a, id)
             return store.askApproval(id, action, reason)
           },
           onEvent: (e) => emitWithMemory(id, e),
@@ -245,14 +262,17 @@ const ASK_TOOLS = new Set(['write_file', 'generate_image', 'run_command', 'run_s
   app.post('/api/jobs', async (c) => {
     const parsed = CreateJobRequest.safeParse(await c.req.json().catch(() => null))
     if (!parsed.success) return c.json({ error: parsed.error.issues }, 400)
-    const { task, tier, skill, mode, projectId } = parsed.data
+    const { task, tier, skill, mode, projectId, workspaceId } = parsed.data
     if (skill && !d.registry.get(skill)) return c.json({ error: `Bilinmeyen skill: ${skill}` }, 400)
+    // Yalnız kendi bilgisayarındaki klasörde iş açılabilir.
+    const workspace = workspaceId ? d.workspaces?.get(workspaceId, whoAmI(c)) : undefined
+    if (workspaceId && !workspace) return c.json({ error: 'Bilinmeyen çalışma alanı' }, 400)
     const project = projectId ? projects.get(projectId) : undefined
     if (projectId && !project) return c.json({ error: 'Bilinmeyen proje' }, 400)
     // Sohbette skill talimatı sistem metnine girer; işte ajan skill'i kendisi yükler.
     const base = mode === 'chat' ? chatPrompt(skill ? { name: skill, body: await d.registry.body(skill) } : undefined) : systemPrompt(d.registry.list())
-    const system = withProject(base, project)
-    const job = store.create(task, tier, mode, project?.id ?? null, parsed.data.permission)
+    const system = withProject(base, project) + (workspace && mode === 'work' ? workspacePrompt(workspace) : '')
+    const job = store.create(task, tier, mode, project?.id ?? null, parsed.data.permission, workspace?.id ?? null)
     store.emit(job.id, { type: 'user_message', content: task })
     run(job.id, skill && mode === 'work' ? `${task}\n\n(Kullanılacak skill: ${skill})` : task, tier, mode, system)
     return c.json(job, 201)
@@ -369,6 +389,50 @@ const ASK_TOOLS = new Set(['write_file', 'generate_image', 'run_command', 'run_s
     })
   })
 
+  // Yerel çalışma alanları. Uygulama oturum çereziyle bağlanır (giriş açıksa requireAuth geçerli);
+  // giriş kapalıyken yalnız bu makineden kabul edilir.
+  /** İsteği yapan: girişte kullanıcının e-postası, giriş kapalıyken tek yerel kullanıcı. */
+  const whoAmI = (c: Context): string => (d.auth ? c.get('userEmail') ?? '' : 'yerel')
+  const wsOk = (c: Context) => !!d.workspaces && (!!d.auth || local(c))
+  app.get('/api/workspaces', (c) => c.json(d.workspaces?.list(whoAmI(c)) ?? []))
+  app.put('/api/desktop/workspaces', async (c) => {
+    if (!wsOk(c)) return c.json({ error: 'Yasak' }, 403)
+    const parsed = RegisterWorkspaces.safeParse(await c.req.json().catch(() => null))
+    if (!parsed.success) return c.json({ error: parsed.error.issues }, 400)
+    if (!d.workspaces!.register(parsed.data, whoAmI(c))) return c.json({ error: 'Bu cihaz başka bir kullanıcıya kayıtlı' }, 403)
+    return c.json({ ok: true as const })
+  })
+  app.get('/api/desktop/work', (c) => {
+    const device = c.req.query('device') ?? ''
+    if (!wsOk(c) || !/^[\w-]{1,100}$/.test(device)) return c.json({ error: 'Yasak' }, 403)
+    const queue: string[] = []
+    let wake: (() => void) | undefined
+    const off = d.workspaces!.subscribe(device, whoAmI(c), (e) => { queue.push(JSON.stringify(e)); wake?.() })
+    if (!off) return c.json({ error: 'Bu cihaz başka bir kullanıcıya kayıtlı' }, 403)
+    return streamSSE(c, async (stream) => {
+      stream.onAbort(() => { off(); wake?.() })
+      await stream.writeSSE({ event: 'ready', data: '{"type":"ready"}' })
+      while (!stream.aborted) {
+        const e = queue.shift()
+        if (!e) {
+          await Promise.race([new Promise<void>((r) => { wake = r }), new Promise((r) => setTimeout(r, 25_000))])
+          if (!queue.length && !stream.aborted) await stream.writeSSE({ event: 'ping', data: '{"type":"ping"}' })
+          continue
+        }
+        await stream.writeSSE({ event: 'message', data: e })
+      }
+      off()
+    })
+  })
+  app.post('/api/desktop/work/:id', async (c) => {
+    const device = c.req.query('device') ?? ''
+    if (!wsOk(c)) return c.json({ error: 'Yasak' }, 403)
+    const b = (await c.req.json().catch(() => null)) as { ok?: unknown; result?: unknown; error?: unknown } | null
+    if (!b || typeof b.ok !== 'boolean') return c.json({ error: 'Geçersiz yanıt' }, 400)
+    const done = d.workspaces!.answer(c.req.param('id'), device, whoAmI(c), { ok: b.ok, result: b.result, ...(typeof b.error === 'string' ? { error: b.error.slice(0, 2000) } : {}) })
+    return done ? c.json({ ok: true as const }) : c.json({ error: 'Çağrı bulunamadı' }, 404)
+  })
+
   app.post('/api/browse', async (c) => {
     const parsed = BrowseRequest.safeParse(await c.req.json().catch(() => null))
     if (!parsed.success) return c.json({ error: 'Adres gerekli' }, 400)
@@ -427,7 +491,8 @@ const ASK_TOOLS = new Set(['write_file', 'generate_image', 'run_command', 'run_s
       // Mod değişince konuşmanın sistem metni yeni moda göre yenilenir; geçmiş korunur.
       const history = s.history ?? (await d.persistence?.loadHistory(id)) ?? []
       const project = job.projectId ? projects.get(job.projectId) : undefined
-      const system = withProject(want === 'chat' ? chatPrompt() : systemPrompt(d.registry.list()), project)
+      const wsp = job.workspaceId ? d.workspaces?.get(job.workspaceId, d.workspaces.ownerOf(job.workspaceId) ?? '') : undefined
+      const system = withProject(want === 'chat' ? chatPrompt() : systemPrompt(d.registry.list()), project) + (wsp && want === 'work' ? workspacePrompt(wsp) : '')
       if (history[0]?.role === 'system') history[0] = { role: 'system', content: system }
       else history.unshift({ role: 'system', content: system })
       s.history = history

@@ -1,15 +1,20 @@
 // Setüstü AI Studio masaüstü uygulaması. Web arayüzünü bir pencerede açar; panel tarayıcısı ekran akışı yerine
 // pencereye gömülü gerçek bir tarayıcı görünümüdür (WebContentsView). Ajan aynı görünümü sunucu üzerinden
 // CDP ile kullanır: uygulama, yalnız 127.0.0.1'de dinleyen hata ayıklama kapısını sunucuya bildirir.
-import { app, BrowserWindow, clipboard, ipcMain, nativeImage, session, shell, WebContentsView, type IpcMainInvokeEvent, type WebContents } from 'electron'
+import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, session, shell, WebContentsView, type IpcMainInvokeEvent, type WebContents } from 'electron'
 import { spawn } from 'node:child_process'
 import { readFileSync, writeFileSync } from 'node:fs'
-import { homedir } from 'node:os'
+import { randomUUID } from 'node:crypto'
+import { createRequire } from 'node:module'
+import { homedir, hostname } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import updaterPkg from 'electron-updater'
 import { GatewayManager, type GatewayState } from './gateway-manager.ts'
 import { UpdateController } from './updater.ts'
+import { Terminals, type SpawnPty } from './terminals.ts'
+import { WorkBridge, type AgentOutput } from './work-bridge.ts'
+import { WorkspaceStore } from './workspaces.ts'
 import { allowedScheme, device as parseDevice, normalize, privateHost, rect as parseRect, SID, type Device, type Rect } from './policy.ts'
 
 // Paketlenmiş uygulama arayüzü ve API'yi Setüstü sunucusundan alır; geliştirmede yerel sunucular.
@@ -223,6 +228,82 @@ function registerGatewayIpc() {
   })
 }
 
+// --- Yerel çalışma alanları ve terminal. Klasör listesi uygulama verisinde; ajan çağrıları sunucudan köprüyle gelir.
+let store: WorkspaceStore | null = null
+let bridge: WorkBridge | null = null
+let terminals: Terminals | null = null
+let ptyError: string | null = null
+/** Bu kurulumun kalıcı kimliği: sunucu çağrıyı doğru bilgisayara yollar. */
+function deviceId(): string {
+  const f = join(app.getPath('userData'), 'device-id')
+  try { const v = readFileSync(f, 'utf8').trim(); if (/^[\w-]{8,100}$/.test(v)) return v } catch { /* ilk açılış */ }
+  const id = randomUUID()
+  writeFileSync(f, id)
+  return id
+}
+const sendWin = (channel: string, ...args: unknown[]) => { if (win && !win.isDestroyed()) win.webContents.send(channel, ...args) }
+
+async function setupWorkspaces() {
+  store = await new WorkspaceStore(join(app.getPath('userData'), 'workspaces.json')).load()
+  bridge = new WorkBridge({
+    api: STUDIO_API,
+    // Arayüzün oturum çereziyle (giriş yapılmış kullanıcı) sunucuya bağlanır.
+    fetch: ((url: string, init?: RequestInit) => session.defaultSession.fetch(url, { ...init, credentials: 'include' })) as typeof fetch,
+    store,
+    device: deviceId(),
+    deviceName: hostname().replace(/\.local$/, '').slice(0, 200),
+    platform: process.platform,
+    backupDir: (id) => join(app.getPath('userData'), 'yedekler', id),
+    onAgentOutput: (o: AgentOutput) => sendWin('term:agent', o),
+    onStatus: (st) => sendWin('ws:status', st),
+    log: (m) => console.log(m),
+  })
+  bridge.start()
+  try {
+    const pty = createRequire(import.meta.url)('@lydell/node-pty') as { spawn: SpawnPty }
+    terminals = new Terminals(pty.spawn, { data: (id, c) => sendWin('term:data', id, c), exit: (id, code) => sendWin('term:exit', id, code) })
+  } catch (e) {
+    ptyError = (e as Error).message
+    console.error(`Terminal açılamıyor: ${ptyError}`)
+  }
+}
+
+function registerWorkspaceIpc() {
+  const on = (channel: string, fn: (arg: unknown, arg2: unknown, arg3: unknown) => unknown) =>
+    ipcMain.handle(channel, (e, a: unknown, b: unknown, c: unknown) => (trusted(e) ? fn(a, b, c) : null))
+  const str = (v: unknown, max = 200) => (typeof v === 'string' && v.length <= max ? v : '')
+  on('ws:list', () => ({ workspaces: store?.list() ?? [], status: bridge?.status ?? 'offline' }))
+  on('ws:add', async () => {
+    if (!win || !store) return null
+    const r = await dialog.showOpenDialog(win, { title: 'Çalışma klasörü seç', properties: ['openDirectory', 'createDirectory'], buttonLabel: 'Çalışma alanı yap' })
+    if (r.canceled || !r.filePaths[0]) return null
+    const w = await store.add(r.filePaths[0])
+    void bridge?.announce()
+    return w
+  })
+  on('ws:remove', async (id) => { await store?.remove(str(id)); void bridge?.announce(); return true })
+  on('ws:rename', async (id, name) => { await store?.rename(str(id), str(name)); void bridge?.announce(); return true })
+  on('ws:reveal', (id) => { const w = store?.get(str(id)); if (w) void shell.openPath(w.path); return !!w })
+  // Giriş yapıldıktan sonra arayüz köprüyü beklemeden yeniden bağlar.
+  on('ws:reconnect', () => { bridge?.kick(); return true })
+
+  on('term:available', () => ({ ok: !!terminals, error: ptyError }))
+  on('term:list', () => terminals?.list() ?? [])
+  on('term:create', (o) => {
+    if (!terminals) return null
+    const x = (o ?? {}) as { workspaceId?: unknown; cols?: unknown; rows?: unknown }
+    const w = typeof x.workspaceId === 'string' ? store?.get(x.workspaceId) : undefined
+    return terminals.create({
+      ...(w ? { cwd: w.path, workspaceId: w.id, title: w.name } : {}),
+      ...(typeof x.cols === 'number' ? { cols: x.cols } : {}),
+      ...(typeof x.rows === 'number' ? { rows: x.rows } : {}),
+    })
+  })
+  on('term:write', (id, data) => { if (typeof data === 'string') terminals?.write(str(id), data); return true })
+  on('term:resize', (id, cols, rows) => { terminals?.resize(str(id), Number(cols), Number(rows)); return true })
+  on('term:close', (id) => { terminals?.close(str(id)); return true })
+}
+
 // --- Otomatik güncelleme: paketlenmiş sürümde Setüstü sunucusundaki /guncelleme/ adresinden.
 let updates: UpdateController | null = null
 function setupUpdates() {
@@ -245,6 +326,7 @@ function setupUpdates() {
 
 function registerIpc() {
   registerGatewayIpc()
+  registerWorkspaceIpc()
   handle('browser:attach', (v) => {
     const prev = shown
     shown = v.sid
@@ -401,7 +483,7 @@ function guardSession() {
   s.on('will-download', (e) => e.preventDefault())
 }
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
   console.log(`Setüstü AI Studio masaüstü ${app.getVersion()}: arayüz ${STUDIO_URL}, sunucu ${STUDIO_API}${REMOTE ? ' (uzak)' : `, ajan kapısı 127.0.0.1:${CDP_PORT}`}`)
   app.setName('Setüstü AI Studio')
   if (process.platform === 'darwin') {
@@ -409,6 +491,7 @@ app.whenReady().then(() => {
     if (!icon.isEmpty()) app.dock?.setIcon(icon)
   }
   guardSession()
+  await setupWorkspaces()
   registerIpc()
   setupUpdates()
   createWindow()
@@ -421,4 +504,4 @@ app.whenReady().then(() => {
 
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit() })
 // Uygulama kapanınca Gateway ve etkin alt süreci de kapanır (kapı boşalır).
-app.on('before-quit', () => { gateway?.kill() })
+app.on('before-quit', () => { gateway?.kill(); bridge?.stop(); terminals?.dispose() })

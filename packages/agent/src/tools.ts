@@ -37,7 +37,10 @@ export function fileTools(jobDir: string, onWrite?: (f: { path: string; version:
         required: ['path', 'content'],
       },
       run: async (i) => {
-        const w = await writeVersioned(jobDir, str(i.path, 'path'), typeof i.content === 'string' ? i.content : '')
+        // Model JSON dosyasında içeriği bazen nesne olarak verir; boş dosya yazmak yerine metne çevir.
+        const content = typeof i.content === 'string' ? i.content : i.content != null && typeof i.content === 'object' ? JSON.stringify(i.content, null, 2) + '\n' : null
+        if (content === null) throw new Error('content metin olmalı')
+        const w = await writeVersioned(jobDir, str(i.path, 'path'), content)
         onWrite?.(w)
         return `Yazıldı: ${w.path} (sürüm ${w.version}, ${w.bytes} bayt)`
       },

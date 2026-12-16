@@ -21,6 +21,43 @@ contextBridge.exposeInMainWorld('setustuDesktop', {
       return () => { ipcRenderer.off('browser:state', fn) }
     },
   },
+  // Yerel çalışma alanları (klasörler) ve uygulama içi terminal.
+  workspaces: {
+    list: () => ipcRenderer.invoke('ws:list'),
+    add: () => ipcRenderer.invoke('ws:add'),
+    remove: (id: string) => ipcRenderer.invoke('ws:remove', id),
+    rename: (id: string, name: string) => ipcRenderer.invoke('ws:rename', id, name),
+    reveal: (id: string) => ipcRenderer.invoke('ws:reveal', id),
+    reconnect: () => ipcRenderer.invoke('ws:reconnect'),
+    onStatus: (cb: (s: string) => void) => {
+      const fn = (_e: IpcRendererEvent, s: string) => cb(s)
+      ipcRenderer.on('ws:status', fn)
+      return () => { ipcRenderer.off('ws:status', fn) }
+    },
+  },
+  terminal: {
+    available: () => ipcRenderer.invoke('term:available'),
+    list: () => ipcRenderer.invoke('term:list'),
+    create: (o: { workspaceId?: string; cols?: number; rows?: number }) => ipcRenderer.invoke('term:create', o),
+    write: (id: string, data: string) => ipcRenderer.invoke('term:write', id, data),
+    resize: (id: string, cols: number, rows: number) => ipcRenderer.invoke('term:resize', id, cols, rows),
+    close: (id: string) => ipcRenderer.invoke('term:close', id),
+    onData: (cb: (id: string, chunk: string) => void) => {
+      const fn = (_e: IpcRendererEvent, id: string, chunk: string) => cb(id, chunk)
+      ipcRenderer.on('term:data', fn)
+      return () => { ipcRenderer.off('term:data', fn) }
+    },
+    onExit: (cb: (id: string, code: number) => void) => {
+      const fn = (_e: IpcRendererEvent, id: string, code: number) => cb(id, code)
+      ipcRenderer.on('term:exit', fn)
+      return () => { ipcRenderer.off('term:exit', fn) }
+    },
+    onAgent: (cb: (o: unknown) => void) => {
+      const fn = (_e: IpcRendererEvent, o: unknown) => cb(o)
+      ipcRenderer.on('term:agent', fn)
+      return () => { ipcRenderer.off('term:agent', fn) }
+    },
+  },
   // Otomatik güncelleme durumu ve eylemleri.
   update: {
     state: () => ipcRenderer.invoke('update:state'),
