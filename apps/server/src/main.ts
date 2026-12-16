@@ -24,7 +24,8 @@ const env = process.env
 const settings = await SettingsStore.load({
   gatewayUrl: env.GATEWAY_URL ?? 'http://127.0.0.1:8317/v1',
   gatewayKey: env.GATEWAY_KEY ?? '',
-  models: { e: env.MODEL_TIER_E ?? '', d: env.MODEL_TIER_D ?? '', g: env.MODEL_TIER_G ?? '' },
+  // Varsayılanlar gömülü ağ geçidinin Claude adları; Ayarlar > Model katmanları'ndan değiştirilebilir.
+  models: { e: env.MODEL_TIER_E ?? 'claude-haiku', d: env.MODEL_TIER_D ?? 'claude-sonnet', g: env.MODEL_TIER_G ?? 'claude-opus' },
   budgetUsd: Number(env.JOB_BUDGET_USD ?? 1),
   maxSteps: Number(env.JOB_MAX_STEPS ?? 30),
 }, env.SETTINGS_FILE ?? here('../../../.data/settings.json'))
