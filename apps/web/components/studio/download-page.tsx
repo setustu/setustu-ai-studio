@@ -45,7 +45,7 @@ export function DownloadPage() {
               <Button asChild><a href={link(macFile('arm64'))}><Download aria-hidden />Apple Silicon (M1 ve sonrası)</a></Button>
               <Button asChild variant="outline"><a href={link(macFile('x64'))}><Download aria-hidden />Intel</a></Button>
             </div>
-            <p className="text-sm text-muted-foreground">Sürüm {mac.version}, macOS 13 ve sonrası. İlk açılışta uygulamaya sağ tıklayıp Aç'ı seç. Mac sürümü şimdilik kendini güncelleyemiyor; yeni sürümü bu sayfadan indir.</p>
+            <p className="text-sm text-muted-foreground">Sürüm {mac.version}, macOS 13 ve sonrası. Uygulama henüz Apple onaylı değil, ilk açılışta "doğrulanamadı" uyarısı çıkar. Uyarıyı Bitti ile kapat, Sistem Ayarları → Gizlilik ve Güvenlik'te en alttaki Yine de Aç düğmesine bas ve parolanla onayla. Bu bir kez yapılır. Mac sürümü şimdilik kendini güncelleyemiyor; yeni sürümü bu sayfadan indir.</p>
           </>
         ) : <p className="text-sm text-muted-foreground">macOS sürümü henüz yayımlanmadı.</p>}
       </section>

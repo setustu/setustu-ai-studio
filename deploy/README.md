@@ -110,5 +110,6 @@ Betik önce paketleri, en son `latest.yml` ve `latest-mac.yml` dosyalarını yol
 
 - **Ajanların kod çalıştırma kutusu kapalı.** Bu özellik Docker'a erişim istiyor. Konteynere Docker soketini bağlamak, bu sunucudaki bütün sitelere tam erişim vermek anlamına gelir. Paylaşılan bir sunucuda bu yüzden açılmadı. Ajanlar kod çalıştırmak istediğinde araç hata döner, sohbet ve diğer araçlar çalışır.
 - **Mac uygulaması kendini güncelleyemez.** Apple, kendini güncelleyen uygulamalarda Developer ID imzası ister. Şimdiki paket ad-hoc imzalı. Mac kullanıcıları yeni sürümü `/indir` sayfasından kurar.
+- **Mac Gatekeeper uyarısı.** Paket Apple'a onaylatılmadığı (notarization) için ilk açılışta "Apple, kötü amaçlı yazılım içermediğini doğrulayamadı" uyarısı çıkar. macOS 15'ten beri sağ tıklayıp Aç demek yetmiyor: uyarı kapatılır, Sistem Ayarları > Gizlilik ve Güvenlik'te Yine de Aç seçilir. Kalıcı çözüm Apple Developer hesabıyla Developer ID imzası ve notarization; bu kendini güncellemeyi de açar.
 - **Windows SmartScreen uyarısı.** Kurulum dosyası imzasız olduğu için ilk kurulumda "Windows kişisel bilgisayarınızı korudu" uyarısı çıkar. Ek bilgi, ardından Yine de çalıştır ile geçilir.
 - **Ajan tarayıcı paneli** masaüstündeki yerel tarayıcıya bağlanıyordu. Uzak sunucuda bu panel çalışmaz.
