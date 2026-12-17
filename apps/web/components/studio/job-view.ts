@@ -2,7 +2,7 @@
 import type { ApprovalRequest, JobEvent, JobStatus, PlanItem } from '@setustu/shared'
 
 export type FeedItem =
-  | { k: 'user'; id: number; text: string; at?: string }
+  | { k: 'user'; id: number; text: string; at?: string; attachments?: AttachmentRef[] }
   | { k: 'say'; id: number; text: string; at?: string }
   | { k: 'tool'; id: number; tool: string; input: Record<string, unknown>; output?: string; hidden: boolean }
   | { k: 'file'; id: number; path: string; version: number; bytes: number }
@@ -11,6 +11,9 @@ export type FeedItem =
   | { k: 'ended'; id: number; status: 'failed' | 'cancelled' }
   | { k: 'memory'; id: number; added: string[]; removed: string[] }
   | { k: 'compacted'; id: number; mode: 'clipped' | 'summarized'; before: number; after: number }
+
+/** Mesaja eklenmiş dosya: iş klasöründeki yolu ve sürümü. */
+export interface AttachmentRef { path: string; version: number }
 
 export interface JobView {
   status: JobStatus | null
@@ -27,13 +30,15 @@ export interface JobView {
   commands: TerminalCommand[]
   /** Modelin şu an yazmakta olduğu yanıt; tam mesaj gelince boşalır. */
   draft: string
+  /** ekler/ altındaki dosyaların son sürümü (mesajdaki ek etiketleri için). */
+  attachVersions: Record<string, number>
   nextId: number
 }
 
 export type BrowseVisit = Omit<Extract<JobEvent, { type: 'browse' }>, 'type'> & { id: number }
 export type TerminalCommand = Omit<Extract<JobEvent, { type: 'terminal' }>, 'type'> & { id: number }
 
-export const EMPTY: JobView = { status: null, feed: [], plan: [], runs: [], fileTick: 0, lastFile: null, visits: [], commands: [], draft: '', nextId: 0 }
+export const EMPTY: JobView = { status: null, feed: [], plan: [], runs: [], fileTick: 0, lastFile: null, visits: [], commands: [], draft: '', attachVersions: {}, nextId: 0 }
 
 const TERMINAL: JobStatus[] = ['done', 'failed', 'cancelled']
 /** Akışta ayrıca gösterilen araçlar: plan kartı, dosya satırı ve onay kartı bunları zaten anlatır. */
@@ -48,8 +53,10 @@ export function reduce(prev: JobView, e: JobEvent): JobView {
   const id = v.nextId
   const add = (item: FeedItem): JobView => ({ ...v, feed: [...v.feed, item], nextId: id + 1 })
   switch (e.type) {
-    case 'user_message':
-      return add({ k: 'user', id, text: e.content, ...(e.at ? { at: e.at } : {}) })
+    case 'user_message': {
+      const attachments = e.attachments?.map((path) => ({ path, version: v.attachVersions[path] ?? 1 }))
+      return add({ k: 'user', id, text: e.content, ...(e.at ? { at: e.at } : {}), ...(attachments?.length ? { attachments } : {}) })
+    }
     case 'message':
       if (e.role === 'assistant') return add({ k: 'say', id, text: e.content, ...(e.at ? { at: e.at } : {}) })
       return attachToolOutput(v, e.content)
@@ -64,6 +71,8 @@ export function reduce(prev: JobView, e: JobEvent): JobView {
     case 'plan':
       return { ...v, plan: e.items }
     case 'file':
+      // Kullanıcının eklediği dosya akışta ayrı satır olmaz ve çıktı panelinde kendiliğinden açılmaz; mesajda etiket olarak görünür.
+      if (e.path.startsWith('ekler/')) return { ...v, fileTick: v.fileTick + 1, attachVersions: { ...v.attachVersions, [e.path]: e.version } }
       return { ...add({ k: 'file', id, path: e.path, version: e.version, bytes: e.bytes }), fileTick: v.fileTick + 1, lastFile: { path: e.path, version: e.version } }
     case 'approval':
       return add({ k: 'approval', id, request: e.request })

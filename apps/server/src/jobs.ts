@@ -120,6 +120,15 @@ export class JobStore {
     }
   }
 
+  /** İşi bellekten çıkarır (kalıcı silme ayrıca yapılır). Bekleyen yazmalar bitince döner. */
+  async forget(id: string): Promise<void> {
+    const r = this.live.get(id)
+    if (!r) return
+    this.live.delete(id)
+    r.listeners.clear()
+    await r.writes.catch(() => {})
+  }
+
   setStatus(id: string, status: JobStatus): void {
     this.emit(id, { type: 'status', status })
   }

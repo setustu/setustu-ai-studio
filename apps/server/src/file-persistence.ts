@@ -1,6 +1,6 @@
 // Dosya tabanlı kalıcılık (DATABASE_URL yokken): her iş kendi klasöründe. Tek süreç içindir.
 // <dir>/<id>/job.json, events.jsonl, history.json; onay kararları <dir>/approvals.jsonl.
-import { appendFile, mkdir, readdir, readFile, rename, writeFile } from 'node:fs/promises'
+import { appendFile, mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { Job, JobEvent, type ApprovalRequest } from '@setustu/shared'
 import type { ChatMessage } from '@setustu/agent'
@@ -43,6 +43,12 @@ export async function filePersistence(dir: string): Promise<Persistence> {
       await appendFile(join(jobDir(jobId), 'events.jsonl'), JSON.stringify(e) + '\n', 'utf8')
     },
     loadJob: readJob,
+    async deleteJob(id) {
+      if (!ID.test(id)) return
+      await historyWrites.get(id)?.catch(() => {})
+      historyWrites.delete(id)
+      await rm(jobDir(id), { recursive: true, force: true })
+    },
     async listJobs(limit, viewer) {
       const names = (await readdir(dir, { withFileTypes: true })).filter((d) => d.isDirectory() && ID.test(d.name)).map((d) => d.name)
       const jobs = (await Promise.all(names.map(readJob))).filter((j): j is Job => !!j)

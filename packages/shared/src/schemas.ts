@@ -110,6 +110,8 @@ export const CreateJobRequest = z.object({
   projectId: z.string().optional(),
   permission: Permission.default('auto'),
   workspaceId: z.string().max(100).optional(),
+  /** /api/uploads ile yüklenmiş ek kimlikleri. */
+  attachments: z.array(z.string().uuid()).max(5).optional(),
 })
 export type CreateJobRequest = z.infer<typeof CreateJobRequest>
 
@@ -160,8 +162,13 @@ export const SendMessageRequest = z.object({
   tier: Tier.optional(),
   /** Bitmiş işi sürdürürken Sohbet ↔ İş geçişi; konuşma geçmişi korunur. */
   mode: JobMode.optional(),
+  attachments: z.array(z.string().uuid()).max(5).optional(),
 })
 export type SendMessageRequest = z.infer<typeof SendMessageRequest>
+
+/** Yüklenen ek (henüz bir işe bağlanmamış). */
+export const Upload = z.object({ id: z.string().uuid(), name: z.string(), bytes: z.number().int().nonnegative() })
+export type Upload = z.infer<typeof Upload>
 
 export const SendMessageResult = z.object({ mode: z.enum(['steered', 'continued']) })
 export type SendMessageResult = z.infer<typeof SendMessageResult>
@@ -184,7 +191,11 @@ export type FileEntry = z.infer<typeof FileEntry>
 /** SSE ile istemcilere giden iş olayları. */
 export const JobEvent = z.discriminatedUnion('type', [
   z.object({ type: z.literal('status'), status: JobStatus }),
-  z.object({ type: z.literal('user_message'), content: z.string(), /** ISO zaman */ at: z.string().optional() }),
+  z.object({
+    type: z.literal('user_message'), content: z.string(), /** ISO zaman */ at: z.string().optional(),
+    /** Mesaja eklenen dosyaların iş klasöründeki yolları. */
+    attachments: z.array(z.string()).optional(),
+  }),
   z.object({ type: z.literal('message'), role: z.enum(['assistant', 'tool']), content: z.string(), at: z.string().optional() }),
   z.object({ type: z.literal('tool_call'), tool: z.string(), input: z.unknown() }),
   z.object({ type: z.literal('plan'), items: z.array(PlanItem) }),

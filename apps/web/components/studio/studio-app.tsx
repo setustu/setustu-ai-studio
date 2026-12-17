@@ -273,18 +273,19 @@ export function StudioApp() {
   const shownWorkspaceId = activeJob ? activeJob.workspaceId ?? null : newMode === 'work' ? newWorkspace : null
   const shownWorkspace = shownWorkspaceId ? workspaces.list.find((w) => w.id === shownWorkspaceId) ?? null : null
 
-  async function submit(text: string, opts: { tier: Tier; skill: string | null }): Promise<boolean> {
+  async function submit(text: string, opts: { tier: Tier; skill: string | null; attachments: string[] }): Promise<boolean> {
+    const att = opts.attachments.length ? { attachments: opts.attachments } : {}
     setNotice(null)
     try {
       if (!activeId) {
-        const job = await api.createJob({ task: text, tier: opts.tier, mode: newMode, permission: newPermission, ...(opts.skill ? { skill: opts.skill } : {}), ...(newProject ? { projectId: newProject } : {}), ...(newWorkspace && newMode === 'work' ? { workspaceId: newWorkspace } : {}) })
+        const job = await api.createJob({ task: text, tier: opts.tier, mode: newMode, permission: newPermission, ...(opts.skill ? { skill: opts.skill } : {}), ...(newProject ? { projectId: newProject } : {}), ...(newWorkspace && newMode === 'work' ? { workspaceId: newWorkspace } : {}), ...att })
         setJobs((list) => [job, ...(list ?? []).filter((j) => j.id !== job.id)])
         setActiveId(job.id)
         void refreshJobs()
         return true
       }
       const changeMode = mode === 'continue' && switchTo && switchTo !== jobMode ? switchTo : undefined
-      const r = await api.send(activeId, { content: text, ...(mode === 'continue' ? { tier: opts.tier } : {}), ...(changeMode ? { mode: changeMode } : {}) })
+      const r = await api.send(activeId, { content: text, ...att, ...(mode === 'continue' ? { tier: opts.tier } : {}), ...(changeMode ? { mode: changeMode } : {}) })
       if (changeMode) {
         const id = activeId
         setJobs((list) => list?.map((j) => (j.id === id ? { ...j, mode: changeMode } : j)) ?? list)
@@ -471,7 +472,7 @@ export function StudioApp() {
 
   return (
     <ResizableSidebarProvider>
-      <AppSidebar jobs={jobs} activeId={activeId} onSelect={setActiveId} onNew={() => setActiveId(null)} />
+      <AppSidebar jobs={jobs} activeId={activeId} onSelect={setActiveId} onNew={() => setActiveId(null)} onDeleted={(id) => { if (id === activeId) setActiveId(null); void refreshJobs() }} />
       <SidebarInset className="h-svh overflow-hidden">
         <header className="relative flex h-12 shrink-0 items-center gap-2 border-b px-3">
           <SidebarTrigger aria-label="Kenar çubuğunu aç/kapat" />
@@ -532,7 +533,7 @@ export function StudioApp() {
             <div ref={scroller} className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto">
               {activeId ? (
                 <div className="mx-auto grid w-full max-w-3xl grid-cols-[minmax(0,1fr)] gap-5 px-4 pt-6 pb-8 md:px-8">
-                  {task && <UserMessage text={task} onEdit={editMessage} {...(firstAt(view.feed, task) ? { at: firstAt(view.feed, task)! } : {})} />}
+                  {task && <UserMessage text={task} onEdit={editMessage} {...(firstAt(view.feed, task) ? { at: firstAt(view.feed, task)! } : {})} {...(firstAttachments(view.feed, task) ? { attachments: firstAttachments(view.feed, task)! } : {})} onOpenFile={openFile} />}
                   {view.plan.length > 0 && <PlanCard plan={view.plan} />}
                   <Feed feed={dropFirstUser(view.feed, task)} onEdit={editMessage} onOpenFile={openFile} onDecide={(id, a) => void decide(id, a)} deciding={deciding} />
                   {view.draft && <div aria-live="off"><AgentMessage text={view.draft} streaming /></div>}
@@ -614,6 +615,11 @@ export function StudioApp() {
 function firstAt(feed: JobView['feed'], task: string): string | undefined {
   const f = feed.find((x) => x.k === 'user')
   return f && f.k === 'user' && f.text === task ? f.at : undefined
+}
+
+function firstAttachments(feed: JobView['feed'], task: string) {
+  const f = feed.find((x) => x.k === 'user')
+  return f && f.k === 'user' && f.text === task ? f.attachments : undefined
 }
 
 /** İlk kullanıcı mesajı görevin kendisidir; başlıkta ayrıca gösterildiği için akıştan düşülür. */

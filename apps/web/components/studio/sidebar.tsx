@@ -1,13 +1,15 @@
 'use client'
 import { useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
-import { MessageCircle, FolderKanban, Inbox, Languages, LayoutGrid, Plus, Settings, Wallet } from 'lucide-react'
+import { MessageCircle, FolderKanban, Inbox, Languages, LayoutGrid, MoreHorizontal, Plus, Search, Settings, Trash2, Wallet, X } from 'lucide-react'
+import { api } from '@/lib/api'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import type { Job } from '@setustu/shared'
 import { Kbd, KbdGroup } from '@/components/ui/kbd'
 import { Skeleton } from '@/components/ui/skeleton'
 import {
   Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupLabel, SidebarHeader, SidebarMenu,
-  SidebarMenuBadge, SidebarMenuButton, SidebarMenuItem, SidebarRail, useSidebar,
+  SidebarInput, SidebarMenuAction, SidebarMenuBadge, SidebarMenuButton, SidebarMenuItem, SidebarRail, useSidebar,
 } from '@/components/ui/sidebar'
 import { SidebarResizeHandle } from './resize'
 import { StatusDot } from './status'
@@ -18,6 +20,8 @@ interface Props {
   activeId: string | null
   onSelect(id: string): void
   onNew(): void
+  /** İş silindikten sonra (etkin işse sayfa yeni işe döner). */
+  onDeleted?(id: string): void
   /** Bulunulan sayfa menüde işaretlenir. */
   current?: NavPage
 }
@@ -31,8 +35,36 @@ const NAV: { id: NavPage; href: string; label: string; icon: typeof Settings }[]
   { id: 'bilge', href: '/bilge', label: 'Bilge çeviri', icon: Languages },
 ]
 
-export function AppSidebar({ jobs, activeId, onSelect, onNew, current }: Props) {
+export function AppSidebar({ jobs, activeId, onSelect, onNew, onDeleted, current }: Props) {
   const { state } = useSidebar()
+  // Arama: başlıkta ve konuşma içeriğinde; yazmayı bırakınca sorgulanır.
+  const [query, setQuery] = useState('')
+  const [found, setFound] = useState<Job[] | null>(null)
+  const [searchError, setSearchError] = useState(false)
+  useEffect(() => {
+    const q = query.trim()
+    if (!q) { setFound(null); setSearchError(false); return }
+    let live = true
+    const t = setTimeout(() => {
+      api.jobs(50, undefined, q).then((r) => { if (live) { setFound(r); setSearchError(false) } }).catch(() => { if (live) setSearchError(true) })
+    }, 250)
+    return () => { live = false; clearTimeout(t) }
+  }, [query])
+  // Silinenler hemen listeden düşer; liste yenilenene kadar gizli kalır.
+  const [hidden, setHidden] = useState<Set<string>>(() => new Set())
+  const [confirming, setConfirming] = useState<string | null>(null)
+  const [deleteError, setDeleteError] = useState<string | null>(null)
+  async function remove(id: string) {
+    setDeleteError(null)
+    try {
+      await api.deleteJob(id)
+      setHidden((h) => new Set(h).add(id))
+      onDeleted?.(id)
+    } catch { setDeleteError('İş silinemedi. Bağlantıyı denetleyip yeniden dene.') }
+    setConfirming(null)
+  }
+  const searching = query.trim().length > 0
+  const list = (searching ? found : jobs)?.filter((j) => !hidden.has(j.id)) ?? null
   // ⌘⇧O (Windows/Linux: Ctrl+Shift+O) her sayfada yeni iş açar.
   const newRef = useRef(onNew)
   newRef.current = onNew
@@ -102,21 +134,53 @@ export function AppSidebar({ jobs, activeId, onSelect, onNew, current }: Props) 
           </SidebarMenu>
         </SidebarGroup>
         <SidebarGroup>
-          <SidebarGroupLabel>Son işler</SidebarGroupLabel>
-          <SidebarMenu>
-            {jobs === null && ['70%', '55%', '80%', '62%'].map((w) => (
+          <SidebarGroupLabel>{searching ? 'Arama sonuçları' : 'Son işler'}</SidebarGroupLabel>
+          <div role="search" className="relative mb-1 group-data-[collapsible=icon]:hidden">
+            <Search className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-muted-foreground" aria-hidden />
+            <SidebarInput
+              type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="İşlerde ara" aria-label="İşlerde ara"
+              onKeyDown={(e) => { if (e.key === 'Escape') setQuery('') }} className="h-8 pr-7 pl-7"
+            />
+            {searching && (
+              <button type="button" onClick={() => setQuery('')} aria-label="Aramayı temizle"
+                className="absolute top-1/2 right-1 flex size-6 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground">
+                <X className="size-3.5" aria-hidden />
+              </button>
+            )}
+          </div>
+          <SidebarMenu aria-live={searching ? 'polite' : undefined}>
+            {list === null && !searchError && ['70%', '55%', '80%', '62%'].map((w) => (
               <SidebarMenuItem key={w}><div className="flex h-8 items-center gap-2 px-2" aria-hidden><Skeleton className="size-4 rounded-md" /><Skeleton className="h-4" style={{ width: w }} /></div></SidebarMenuItem>
             ))}
-            {jobs?.length === 0 && <p className="px-2 py-1 text-xs text-muted-foreground group-data-[collapsible=icon]:hidden">Henüz iş yok.</p>}
-            {jobs?.map((j) => (
+            {searchError && <p className="px-2 py-1 text-xs text-destructive group-data-[collapsible=icon]:hidden">Arama yapılamadı.</p>}
+            {list?.length === 0 && (
+              <p className="px-2 py-1 text-xs text-muted-foreground group-data-[collapsible=icon]:hidden">{searching ? 'Eşleşen iş yok.' : 'Henüz iş yok.'}</p>
+            )}
+            {list?.map((j) => (
               <SidebarMenuItem key={j.id}>
                 <SidebarMenuButton isActive={j.id === activeId} tooltip={j.task} onClick={() => onSelect(j.id)} {...(j.id === activeId ? { 'aria-current': 'page' as const } : {})}>
                   <span className="flex size-4 items-center justify-center"><StatusDot status={j.status} /></span>
                   <span className="truncate">{j.task}</span>
-                  {j.mode === 'chat' && <MessageCircle className="ml-auto size-3.5 shrink-0 text-muted-foreground" aria-label="Sohbet" />}
+                  {j.mode === 'chat' && <MessageCircle className="ml-auto size-3.5 shrink-0 text-muted-foreground group-hover/menu-item:hidden" aria-label="Sohbet" />}
                 </SidebarMenuButton>
+                <DropdownMenu onOpenChange={(open) => { if (!open) setConfirming(null) }}>
+                  <DropdownMenuTrigger asChild>
+                    <SidebarMenuAction showOnHover aria-label={`${j.task}: işlemler`}><MoreHorizontal /></SidebarMenuAction>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent side="right" align="start" className="w-56">
+                    {confirming === j.id ? (
+                      <>
+                        <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">Konuşma ve dosyaları kalıcı olarak silinir. Geri alınamaz.</DropdownMenuLabel>
+                        <DropdownMenuItem variant="destructive" onSelect={() => void remove(j.id)}><Trash2 />Kalıcı olarak sil</DropdownMenuItem>
+                      </>
+                    ) : (
+                      <DropdownMenuItem variant="destructive" onSelect={(e) => { e.preventDefault(); setConfirming(j.id) }}><Trash2 />İşi sil</DropdownMenuItem>
+                    )}
+                  </DropdownMenuContent>
+                </DropdownMenu>
               </SidebarMenuItem>
             ))}
+            {deleteError && <p role="alert" className="px-2 py-1 text-xs text-destructive group-data-[collapsible=icon]:hidden">{deleteError}</p>}
           </SidebarMenu>
         </SidebarGroup>
       </SidebarContent>

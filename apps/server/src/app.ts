@@ -1,5 +1,6 @@
 // HTTP API. Kimlik doğrulama henüz yok (ADR 0001, açık karar 2): sunucu yalnız 127.0.0.1'de dinler.
-import { mkdir } from 'node:fs/promises'
+import { mkdir, rm } from 'node:fs/promises'
+import { randomUUID } from 'node:crypto'
 import { extname, join } from 'node:path'
 import { Hono, type Context } from 'hono'
 import { cors } from 'hono/cors'
@@ -13,7 +14,7 @@ import type { BrowserEvent, RemoteBrowsers } from './browser.ts'
 import { ProjectStore } from './projects.ts'
 import { BILGE_DEFAULT_MODEL, BilgeError, exportMarkdown, FeedbackStore, translate as bilgeTranslate } from './bilge.ts'
 import {
-  approvalTool, browseTool, chatPrompt, fileTools, imageTool, visit, withProject, listFiles, planTool, readVersion, runAgent, scriptTool, skillTools, systemPrompt, terminalTool,
+  approvalTool, browseTool, chatPrompt, fileTools, imageTool, visit, withProject, listFiles, planTool, readVersion, runAgent, writeVersioned, scriptTool, skillTools, systemPrompt, terminalTool,
   SUMMARY_MARK, type ChatMessage, type CompactOptions, type ModelClient, type Sandbox,
 } from '@setustu/agent'
 import { extractMemory, memoryPrompt, type MemoryStore } from './memory.ts'
@@ -65,7 +66,33 @@ interface RunState {
   inbox: string[]
   controller?: AbortController | undefined
   history?: ChatMessage[]
+  /** İş silindi: döngü bitince kayıt ve dizin güncellenmez. */
+  deleted?: boolean
 }
+
+/** Bir işe bağlanmayı bekleyen yüklenmiş dosya (bellekte, 1 saat). */
+interface PendingUpload { owner: string; name: string; data: Buffer; at: number }
+const UPLOAD_MAX_BYTES = 2 * 1024 * 1024
+const UPLOAD_TTL_MS = 60 * 60 * 1000
+const UPLOADS_PER_USER = 10
+/** Model mesajına gömülen ek metninin toplam sınırı (karakter). */
+const INLINE_BUDGET = 30_000
+
+/** Metin dosyası mı: geçerli UTF-8 ve NUL baytı yok. */
+export function asText(data: Buffer): string | null {
+  if (data.subarray(0, 8192).includes(0)) return null
+  try { return new TextDecoder('utf-8', { fatal: true }).decode(data).replace(/^\uFEFF/, '') } catch { return null }
+}
+
+/** Dosya adını tek parça, güvenli bir ada çevirir (yol ayırıcı ve denetim karakteri yok). */
+export function safeName(name: string): string {
+  const base = name.split(/[\\/]/).pop() ?? ''
+  const clean = base.replace(/[\u0000-\u001f<>:"|?*]/g, '').replace(/^\.+/, '').trim().slice(0, 120)
+  return clean || 'ek.txt'
+}
+
+/** Türkçe büyük/küçük harf ve aksan farkını yok sayan arama metni. */
+const fold = (s: string) => s.toLocaleLowerCase('tr').normalize('NFD').replace(/\p{M}/gu, '').replace(/ı/g, 'i')
 
 const MIME: Record<string, string> = {
   '.md': 'text/markdown; charset=utf-8', '.txt': 'text/plain; charset=utf-8', '.json': 'application/json; charset=utf-8',
@@ -86,6 +113,48 @@ export function createApp(d: Deps) {
     return s
   }
   const jobDir = (id: string) => join(d.jobsDir, id)
+
+  const uploads = new Map<string, PendingUpload>()
+  function sweepUploads(): void {
+    const old = Date.now() - UPLOAD_TTL_MS
+    for (const [k, u] of uploads) if (u.at < old) uploads.delete(k)
+  }
+  /** Kullanıcının bekleyen eklerini alır ve listeden çıkarır; biri yoksa hata metni döner. */
+  function takeUploads(owner: string, ids: string[] | undefined): PendingUpload[] | string {
+    if (!ids?.length) return []
+    sweepUploads()
+    const out: PendingUpload[] = []
+    for (const id of ids) {
+      const u = uploads.get(id)
+      if (!u || u.owner !== owner) return 'Ek bulunamadı; süresi dolmuş olabilir, yeniden ekle.'
+      out.push(u)
+    }
+    for (const id of ids) uploads.delete(id)
+    return out
+  }
+  /**
+   * Ekleri iş klasörüne (ekler/) yazar. inline: içerik model mesajına gömülür (sohbet ya da yerel klasör işi,
+   * ajan sunucudaki iş klasörünü okuyamaz); değilse ajana read_file ile okuması söylenir.
+   */
+  async function attach(id: string, files: PendingUpload[], inline: boolean): Promise<{ paths: string[]; note: string }> {
+    if (!files.length) return { paths: [], note: '' }
+    const paths: string[] = []
+    let budget = INLINE_BUDGET
+    let note = ''
+    for (const f of files) {
+      const w = await writeVersioned(jobDir(id), `ekler/${f.name}`, f.data)
+      store.emit(id, { type: 'file', ...w })
+      paths.push(w.path)
+      if (inline) {
+        const text = asText(f.data) ?? ''
+        const part = text.slice(0, Math.max(0, budget))
+        budget -= part.length
+        note += `\n\n--- Ekli dosya: ${w.path}${part.length < text.length ? ' (kırpıldı)' : ''} ---\n${part}\n--- ${w.path} sonu ---`
+      }
+    }
+    if (!inline) note = `\n\n(Ekli dosyalar iş klasöründe; gerekirse read_file ile oku: ${paths.join(', ')})`
+    return { paths, note }
+  }
 
   // Kullanıcı yalıtımı. Giriş kapalıyken tek yerel kullanıcı her şeyi görür.
   /** İsteği yapan kullanıcı. */
@@ -261,11 +330,12 @@ const ASK_TOOLS = new Set(['write_file', 'generate_image', 'run_command', 'run_s
           // Her adımda kayıt: iş yarıda kesilse de kaldığı yer bilinir.
           onHistory: (m) => {
             s.history = m
-            void d.persistence?.saveHistory(id, [...m]).catch(() => {})
+            if (!s.deleted) void d.persistence?.saveHistory(id, [...m]).catch(() => {})
           },
           ...budget(),
         })
         s.history = r.messages
+        if (s.deleted) return
         await d.persistence?.saveHistory(id, r.messages)
         store.setStatus(id, r.status)
       } catch (e) {
@@ -275,6 +345,7 @@ const ASK_TOOLS = new Set(['write_file', 'generate_image', 'run_command', 'run_s
         s.running = false
         s.controller = undefined
       }
+      if (s.deleted) return
       void reindex(id).catch(() => {})
       // Döngü bittikten hemen sonra gelen mesaj kaybolmasın.
       const late = s.inbox.splice(0)
@@ -308,9 +379,13 @@ const ASK_TOOLS = new Set(['write_file', 'generate_image', 'run_command', 'run_s
     // Sohbette skill talimatı sistem metnine girer; işte ajan skill'i kendisi yükler.
     const base = mode === 'chat' ? chatPrompt(skill ? { name: skill, body: await d.registry.body(skill) } : undefined) : systemPrompt(d.registry.list())
     const system = withProject(base, project) + (workspace && mode === 'work' ? workspacePrompt(workspace) : '')
+    const pending = takeUploads(me(c).id, parsed.data.attachments)
+    if (typeof pending === 'string') return c.json({ error: pending }, 400)
     const job = store.create(task, tier, mode, project?.id ?? null, parsed.data.permission, workspace?.id ?? null, me(c).id)
-    store.emit(job.id, { type: 'user_message', content: task })
-    run(job.id, skill && mode === 'work' ? `${task}\n\n(Kullanılacak skill: ${skill})` : task, tier, mode, system)
+    const att = await attach(job.id, pending, mode === 'chat' || !!workspace)
+    store.emit(job.id, { type: 'user_message', content: task, ...(att.paths.length ? { attachments: att.paths } : {}) })
+    const prompt = (skill && mode === 'work' ? `${task}\n\n(Kullanılacak skill: ${skill})` : task) + att.note
+    run(job.id, prompt, tier, mode, system)
     return c.json(job, 201)
   })
 
@@ -318,8 +393,19 @@ const ASK_TOOLS = new Set(['write_file', 'generate_image', 'run_command', 'run_s
     const n = Number(c.req.query('limit') ?? 30)
     const limit = Number.isInteger(n) && n > 0 && n <= 100 ? n : 30
     const project = c.req.query('project')
-    if (!project) return c.json(await store.list(limit, me(c)))
-    return c.json((await store.list(500, me(c))).filter((j) => j.projectId === project).slice(0, limit))
+    const q = (c.req.query('q') ?? '').trim().slice(0, 200)
+    if (!project && !q) return c.json(await store.list(limit, me(c)))
+    let jobs = await store.list(1000, me(c))
+    if (project) jobs = jobs.filter((j) => j.projectId === project)
+    if (q) {
+      // Başlıkta geçenler önce, sonra konuşma içeriğinde (arama dizini) geçenler.
+      const needle = fold(q)
+      const inTitle = jobs.filter((j) => fold(j.task).includes(needle))
+      const inBody = new Set((index?.search(q, { limit: 40 }) ?? []).map((h) => h.jobId))
+      const seen = new Set(inTitle.map((j) => j.id))
+      jobs = [...inTitle, ...jobs.filter((j) => !seen.has(j.id) && inBody.has(j.id))]
+    }
+    return c.json(jobs.slice(0, limit))
   })
 
   app.get('/api/skills/:name', async (c) => {
@@ -525,10 +611,14 @@ const ASK_TOOLS = new Set(['write_file', 'generate_image', 'run_command', 'run_s
     if (!parsed.success) return c.json({ error: parsed.error.issues }, 400)
     const job = await visibleJob(c, id)
     if (!job || !(await store.revive(id))) return c.json({ error: 'Bulunamadı' }, 404)
+    const pending = takeUploads(me(c).id, parsed.data.attachments)
+    if (typeof pending === 'string') return c.json({ error: pending }, 400)
     const s = state(id)
-    store.emit(id, { type: 'user_message', content: parsed.data.content })
+    const att = await attach(id, pending, (parsed.data.mode ?? job.mode) === 'chat' || !!job.workspaceId)
+    store.emit(id, { type: 'user_message', content: parsed.data.content, ...(att.paths.length ? { attachments: att.paths } : {}) })
+    const content = parsed.data.content + att.note
     if (s.running) {
-      s.inbox.push(parsed.data.content)
+      s.inbox.push(content)
       return c.json({ mode: 'steered' as const })
     }
     let mode = job.mode
@@ -545,8 +635,55 @@ const ASK_TOOLS = new Set(['write_file', 'generate_image', 'run_command', 'run_s
       store.setMode(id, want)
       mode = want
     }
-    run(id, parsed.data.content, parsed.data.tier ?? job.tier, mode)
+    run(id, content, parsed.data.tier ?? job.tier, mode)
     return c.json({ mode: 'continued' as const })
+  })
+
+  // İşi kalıcı siler: çalışıyorsa durdurur; konuşma, dosyalar ve arama kaydı gider. Hafıza olguları kalır.
+  app.delete('/api/jobs/:id', async (c) => {
+    const id = c.req.param('id')
+    if (!(await visibleJob(c, id))) return c.json({ error: 'Bulunamadı' }, 404)
+    const s = state(id)
+    s.deleted = true
+    s.inbox.length = 0
+    if (s.running) {
+      s.controller?.abort()
+      store.cancelApprovals(id)
+      for (let i = 0; i < 50 && s.running; i++) await new Promise((r) => setTimeout(r, 100))
+    }
+    await store.forget(id)
+    await d.persistence?.deleteJob(id)
+    index?.remove(id)
+    await rm(jobDir(id), { recursive: true, force: true })
+    states.delete(id)
+    return c.json({ ok: true as const })
+  })
+
+  // Ek yükleme: dosya bellekte bekler, iş açılırken ya da mesajla birlikte işe bağlanır.
+  app.post('/api/uploads', async (c) => {
+    const owner = me(c).id
+    sweepUploads()
+    if ([...uploads.values()].filter((u) => u.owner === owner).length >= UPLOADS_PER_USER) {
+      return c.json({ error: 'Bekleyen ek çok; önce gönder ya da birkaçını kaldır.' }, 429)
+    }
+    const form = await c.req.parseBody().catch(() => null)
+    const file = form?.['file']
+    if (!(file instanceof File)) return c.json({ error: 'Dosya yok' }, 400)
+    if (file.size > UPLOAD_MAX_BYTES) return c.json({ error: 'Dosya 2 MB sınırını aşıyor' }, 413)
+    const data = Buffer.from(await file.arrayBuffer())
+    if (asText(data) === null) {
+      return c.json({ error: 'Şimdilik yalnız metin dosyaları eklenebilir (txt, md, csv, json, kod…). PDF ve görsel desteği yok.' }, 415)
+    }
+    const id = randomUUID()
+    const name = safeName(file.name)
+    uploads.set(id, { owner, name, data, at: Date.now() })
+    return c.json({ id, name, bytes: data.length }, 201)
+  })
+
+  app.delete('/api/uploads/:id', (c) => {
+    const u = uploads.get(c.req.param('id'))
+    if (u && u.owner === me(c).id) uploads.delete(c.req.param('id'))
+    return c.json({ ok: true as const })
   })
 
   app.post('/api/jobs/:id/stop', async (c) => {

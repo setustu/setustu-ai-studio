@@ -13,7 +13,7 @@ import { Card } from '@/components/ui/card'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import { Progress } from '@/components/ui/progress'
 import { cn } from '@/lib/utils'
-import { describeTool, type FeedItem } from './job-view'
+import { describeTool, type AttachmentRef, type FeedItem } from './job-view'
 import { stamp } from './time-stamp'
 
 export function PlanCard({ plan }: { plan: PlanItem[] }) {
@@ -79,9 +79,25 @@ function MessageActions({ text, at, onEdit, align }: { text: string; at?: string
   )
 }
 
-export function UserMessage({ text, at, onEdit }: { text: string; at?: string; onEdit?: (text: string) => void }) {
+export function UserMessage({ text, at, onEdit, attachments, onOpenFile }: {
+  text: string; at?: string; onEdit?: (text: string) => void
+  attachments?: AttachmentRef[]; onOpenFile?: (path: string, version: number) => void
+}) {
   return (
     <div className="group/msg flex flex-col items-end">
+      {attachments && attachments.length > 0 && (
+        <ul className="mb-1.5 flex max-w-[85%] flex-wrap justify-end gap-1.5" aria-label="Ekler">
+          {attachments.map((a) => (
+            <li key={a.path}>
+              <button type="button" onClick={() => onOpenFile?.(a.path, a.version)} disabled={!onOpenFile}
+                className="flex max-w-64 items-center gap-1.5 rounded-lg border bg-card px-2 py-1 text-xs hover:bg-accent disabled:hover:bg-card">
+                <FileText className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+                <span className="truncate">{a.path.replace(/^ekler\//, '')}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
       <div className="max-w-[85%] rounded-2xl rounded-br-md bg-secondary px-4 py-2.5 text-[15px] leading-relaxed whitespace-pre-wrap">{text}</div>
       <MessageActions text={text} align="end" {...(at ? { at } : {})} {...(onEdit ? { onEdit: () => onEdit(text) } : {})} />
     </div>
@@ -198,7 +214,7 @@ export function Feed({ feed, onOpenFile, onDecide, deciding, onEdit }: {
       continue
     }
     switch (it.k) {
-      case 'user': blocks.push({ key: it.id, node: <UserMessage text={it.text} {...(it.at ? { at: it.at } : {})} {...(onEdit ? { onEdit } : {})} /> }); break
+      case 'user': blocks.push({ key: it.id, node: <UserMessage text={it.text} {...(it.at ? { at: it.at } : {})} {...(onEdit ? { onEdit } : {})} {...(it.attachments ? { attachments: it.attachments } : {})} onOpenFile={onOpenFile} /> }); break
       case 'say': blocks.push({ key: it.id, node: <AgentMessage text={it.text} {...(it.at ? { at: it.at } : {})} /> }); break
       case 'approval':
         blocks.push({

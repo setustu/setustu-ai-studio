@@ -18,6 +18,8 @@ export interface Persistence {
   loadHistory(id: string): Promise<ChatMessage[] | undefined>
   /** Sunucu yeniden başlarken yarım kalan işleri başarısız sayar. */
   failInterrupted(): Promise<number>
+  /** İşi, olaylarını, onaylarını ve geçmişini kalıcı olarak siler. */
+  deleteJob(id: string): Promise<void>
 }
 
 export const SCHEMA = `
@@ -106,6 +108,10 @@ export function pgPersistence(sql: postgres.Sql): Persistence {
                               order by created_at desc limit ${limit}`
         : await sql<JobRow[]>`select * from jobs order by created_at desc limit ${limit}`
       return rows.map(toJob)
+    },
+    async deleteJob(id) {
+      if (!/^[0-9a-f-]{36}$/i.test(id)) return
+      await sql`delete from jobs where id = ${id}` // olaylar ve onaylar cascade ile gider
     },
     async loadEvents(id) {
       if (!/^[0-9a-f-]{36}$/i.test(id)) return []

@@ -1,7 +1,7 @@
 // Üç istemcinin de kullandığı API istemcisi. Yalnız fetch kullanır (tarayıcı, React Native, Node).
 import { z } from 'zod'
 import {
-  ApprovalDecision, BilgeFeedback, BilgeFeedbackInput, BilgeStatus, BilgeTranslateRequest, BilgeTranslation, type BilgeTarget, MemoryFact, BrowsePage, type Permission, BrowseRequest, ConnectionTest, CreateJobRequest, CreateProject, FileEntry, Job, Project, SendMessageRequest, SendMessageResult, Settings, SettingsUpdate, SkillDetail, SkillSummary, UpdateProject,
+  ApprovalDecision, BilgeFeedback, BilgeFeedbackInput, BilgeStatus, BilgeTranslateRequest, BilgeTranslation, type BilgeTarget, MemoryFact, BrowsePage, type Permission, BrowseRequest, ConnectionTest, CreateJobRequest, CreateProject, FileEntry, Job, Project, SendMessageRequest, SendMessageResult, Settings, Upload, SettingsUpdate, SkillDetail, SkillSummary, UpdateProject,
 } from './schemas.ts'
 
 export interface StudioClient {
@@ -16,8 +16,14 @@ export interface StudioClient {
   deleteProject(id: string): Promise<void>
   createJob(req: z.input<typeof CreateJobRequest>): Promise<Job>
   job(id: string): Promise<Job>
-  /** En yeni işler; project verilirse yalnız o projenin işleri. */
-  jobs(limit?: number, project?: string): Promise<Job[]>
+  /** En yeni işler; project verilirse yalnız o projenin işleri, q verilirse başlık ve konuşmada arama. */
+  jobs(limit?: number, project?: string, q?: string): Promise<Job[]>
+  /** İşi kalıcı siler (konuşma, dosyalar). */
+  deleteJob(id: string): Promise<void>
+  /** Mesaja eklenecek metin dosyasını yükler; hata durumunda sunucunun mesajını taşıyan Error fırlatır. */
+  upload(file: Blob, name: string): Promise<Upload>
+  /** Gönderilmemiş eki bırakır. */
+  dropUpload(id: string): Promise<void>
   /** Çalışan işe yön verir ya da bitmiş işi sürdürür. */
   send(jobId: string, req: SendMessageRequest): Promise<SendMessageResult>
   stop(jobId: string): Promise<void>
@@ -72,12 +78,24 @@ export function createClient(baseUrl: string, fetchImpl: typeof fetch = fetch): 
     deleteProject: async (id) => { await call(`/api/projects/${encodeURIComponent(id)}`, Ok, { method: 'DELETE' }) },
     createJob: (req) => call('/api/jobs', Job, post(CreateJobRequest.parse(req))),
     job: (id) => call(job(id), Job),
-    jobs: (limit, project) => {
+    jobs: (limit, project, search) => {
       const q = new URLSearchParams()
       if (limit) q.set('limit', String(limit))
       if (project) q.set('project', project)
+      if (search) q.set('q', search)
       return call(`/api/jobs${q.size ? `?${q}` : ''}`, z.array(Job))
     },
+    deleteJob: async (id) => { await call(job(id), Ok, { method: 'DELETE' }) },
+    upload: async (file, name) => {
+      const fd = new FormData()
+      fd.append('file', file, name)
+      // Çok parçalı gövde: content-type'ı tarayıcı (sınırla birlikte) koyar.
+      const res = await fetchImpl(`${base}/api/uploads`, { method: 'POST', body: fd })
+      const data: unknown = await res.json().catch(() => null)
+      if (!res.ok) throw new Error((data as { error?: string } | null)?.error ?? `Dosya yüklenemedi (${res.status})`)
+      return Upload.parse(data)
+    },
+    dropUpload: async (id) => { await call(`/api/uploads/${encodeURIComponent(id)}`, Ok, { method: 'DELETE' }) },
     send: (id, req) => call(`${job(id)}/messages`, SendMessageResult, post(SendMessageRequest.parse(req))),
     stop: async (id) => { await call(`${job(id)}/stop`, Ok, post({})) },
     files: (id) => call(`${job(id)}/files`, z.array(FileEntry)),

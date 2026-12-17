@@ -93,3 +93,16 @@ test('akan yanıt: delta taslakta birikir, tam mesaj gelince taslak boşalır ve
   v = reduce(reduce(v, { type: 'delta', text: 'x' }), { type: 'tool_call', tool: 'read_file', input: {} })
   assert.equal(v.draft, '')
 })
+
+test('ekler: ekler/ dosyası akışa satır olarak girmez, mesajda sürümüyle etiket olur', () => {
+  const v = run([
+    { type: 'file', path: 'ekler/veri.csv', version: 2, bytes: 10 },
+    { type: 'user_message', content: 'Özetle', attachments: ['ekler/veri.csv'] },
+  ])
+  assert.deepEqual(v.feed.map((f) => f.k), ['user'])
+  const u = v.feed[0]!
+  assert.ok(u.k === 'user')
+  assert.deepEqual(u.attachments, [{ path: 'ekler/veri.csv', version: 2 }])
+  assert.equal(v.lastFile, null)
+  assert.equal(v.fileTick, 1)
+})
