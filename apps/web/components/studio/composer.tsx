@@ -107,7 +107,7 @@ export function Composer({ mode, kind, initialSkill, skills, busy, canStop, onSu
   useEffect(() => { loadModels().then(setModels).catch(() => {}) }, [])
   const chosenModel = choice.startsWith('m:') ? choice.slice(2) : null
   const tier: Tier = chosenModel ? lastTier : (choice as Tier)
-  // Katmanlara eşlenen adlar ayrıca listelenmez; katman takma adları (tier-e) hiç gösterilmez.
+  // Katmana eşli modeller de listelenir: işi Ayarlar'daki katman değişikliğinden bağımsız sabitler. Takma adlar (tier-e) gösterilmez.
   const extraModels = (models?.models ?? []).filter((m) => !/^tier-[edg]$/.test(m))
   if (chosenModel && !extraModels.includes(chosenModel)) extraModels.unshift(chosenModel)
   const [skill, setSkill] = useState<string>('auto')

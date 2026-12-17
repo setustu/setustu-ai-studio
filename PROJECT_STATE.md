@@ -4,13 +4,14 @@
 
 - Faz 3 (MVP), Claude Code, dal `feat/faz3` (GitHub'a push edildi; depo herkese açık, sunucu IP'si depoda yok). Son iş: masaüstünde yerel çalışma alanları ve uygulama içi terminal (aşağıda).
 
-## İş yeniden adlandırma ve iş başına model (2026-12-17) · commit edildi, canlıya ALINMADI
+## İş yeniden adlandırma ve iş başına model (2026-12-17) · canlıda
 - Ad: işe ayrı `title` alanı (task = ilk mesaj, değişmez). `PATCH /api/jobs/:id` {title, model, tier}; title: null özgün göreve döner. Arama başlık + görevde arar. Arayüz: kenar çubuğunda "…" → "Yeniden adlandır" ya da ada çift tıklama; Enter/odak kaybı kaydeder, Esc vazgeçer. Başlık, Projeler ve Kullanım ekranları da yeni adı gösterir.
 - Model: işe `model` alanı (null = katmanın Ayarlar'daki modeli). İş açarken `model` gönderilebilir; sonradan PATCH. Ajanın her model çağrısı (sıkıştırma dahil) bu adla gider. `GET /api/models`: ağ geçidinin /models listesi (60 sn önbellek; anahtar istemciye gitmez). Mesaj kutusundaki seçici: "Katman" (altında eşlendiği model) ve "Bu iş için model" grupları; sürdürürken seçilen katman/model işe kaydedilir.
 - pg: `title`, `model` kolonları eklendi (alter table … if not exists); upsert artık title/tier/model'i de günceller.
 - Doğrulamalar: 7 pakette tsc temiz; agent 34, gateway 25, shared 4, server 70 (2 yeni test), web 16, desktop 20. Tarayıcıda yerelde: yeniden adlandırma (menüden, Enter), yenilemeden sonra ad kalıyor, aramada bulunuyor, ilk mesaj değişmiyor; katman değiştirip gönderince iş tier=g kaydı. "Bu iş için model" grubu yerelde görülemedi (yerel ağ geçidi anahtarı eşleşmedi); sunucu testinde model çağrıya gidiyor.
 - Açık riskler: Ağ geçidi listesine ulaşılamazsa yalnız katmanlar görünür. Model adı ağ geçidinde yoksa iş, ağ geçidinin hatasıyla başarısız olur.
-- Sıradaki adım: kullanıcı kararıyla deploy + push; canlıda model listesinin göründüğünü kontrol et.
+- Canlı: deploy edildi, sağlık denetimi geçti; konteynerdeki ağ geçidi /models 200 ile claude-opus, claude-sonnet, claude-haiku, chatgpt döndü (anahtar yazdırılmadan, konteyner içinden). Arayüzde seçicinin canlıda açılması kullanıcı tarafından görülmedi.
+- Sıradaki adım: canlıda bir işte ChatGPT seçip yanıtın geldiğini gör.
 
 ## Token sayımı ve token tavanı (2026-12-17) · canlıda
 - Sorun: Claude/ChatGPT hesap yolu (CLI) kullanım bildirmiyordu; token sayacı hep 0'dı, dolar tavanı da maliyet bilinmediği için hiç çalışmıyordu.
