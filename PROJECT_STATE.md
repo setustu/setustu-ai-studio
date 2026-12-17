@@ -4,14 +4,15 @@
 
 - Faz 3 (MVP), Claude Code, dal `feat/faz3` (GitHub'a push edildi; depo herkese açık, sunucu IP'si depoda yok). Son iş: masaüstünde yerel çalışma alanları ve uygulama içi terminal (aşağıda).
 
-## Token sayımı ve token tavanı (2026-12-17) · commit edildi, canlıya ALINMADI
+## Token sayımı ve token tavanı (2026-12-17) · canlıda
 - Sorun: Claude/ChatGPT hesap yolu (CLI) kullanım bildirmiyordu; token sayacı hep 0'dı, dolar tavanı da maliyet bilinmediği için hiç çalışmıyordu.
 - Gateway: her yanıt OpenAI biçiminde `usage` taşır. Claude CLI'nin result olayındaki usage (önbellekten okunan/yazılan giriş dahil) kullanılır; ChatGPT (Codex) stderr'deki "tokens used" toplamından ayrılır; ikisi de yoksa 4 karakter ≈ 1 token tahmini. Akışta OpenAI'nin `include_usage` biçimi: boş `choices` ile son parça. HTTP sağlayıcılara `stream_options.include_usage` gider.
 - Ajan: ağ geçidi kullanım vermezse istemci aynı tahmini yapar (`withEstimate`). Yeni `tokenBudget`: çalıştırmada giriş+çıkış toplamı tavanı aşınca iş durur, nedeni akışta yazar. Dolar tavanı ayarda kalır (maliyet bildiren geçitte çalışır) ama arayüzden kaldırıldı.
 - Ayarlar: "Çalışma sınırları"nda dolar alanı yerine "Token tavanı" (varsayılan 2.000.000, 10.000–100.000.000; ortam `JOB_TOKEN_BUDGET`).
 - Doğrulamalar: 7 pakette tsc temiz; agent 34, gateway 25, shared 4, server 68, web 16. Tarayıcıda yerelde Ayarlar alanı ve sınır uyarısı denendi (kaydedilmedi). Gerçek Claude/ChatGPT CLI ile canlı token sayımı denenmedi.
 - Açık riskler: Codex'in stderr biçimi değişirse tahmine düşer. Tahmin kaba (Türkçe metinde gerçek token sayısından sapabilir).
-- Sıradaki adım: kullanıcı kararıyla deploy + push; canlıda bir iş çalıştırıp token sayacının dolduğunu gör.
+- Canlı: deploy edildi, sağlık denetimi geçti, yeni kod konteynerde (sunucu ve gateway paketlerinde). Canlı ayar dosyasında tokenBudget yok, varsayılan 2.000.000 geçerli. Gerçek hesapla token sayımı henüz görülmedi.
+- Sıradaki adım: canlıda bir iş çalıştırıp token sayacının dolduğunu gör.
 
 ## İş silme, arama ve dosya ekleme (2026-12-17) · canlıda
 - Silme: `DELETE /api/jobs/:id` (yalnız sahibi). Çalışıyorsa durdurur; konuşma, olaylar, onaylar, iş klasörü ve arama dizini kaydı gider (pg: `delete from jobs` + cascade; dosya kalıcılığı: klasör silinir). Hafıza olguları kalır. Arayüz: kenar çubuğunda iş satırındaki "…" menüsü, iki adımlı onay.
