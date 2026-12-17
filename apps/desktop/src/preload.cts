@@ -58,6 +58,18 @@ contextBridge.exposeInMainWorld('setustuDesktop', {
       return () => { ipcRenderer.off('term:agent', fn) }
     },
   },
+  // Yerel yedek: sunucunun şifreli gece yedeğini seçilen klasöre kaydeder.
+  backup: {
+    state: () => ipcRenderer.invoke('backup:state'),
+    run: () => ipcRenderer.invoke('backup:run'),
+    choose: () => ipcRenderer.invoke('backup:choose'),
+    reveal: () => ipcRenderer.invoke('backup:reveal'),
+    onState: (cb: (state: unknown) => void) => {
+      const fn = (_e: IpcRendererEvent, state: unknown) => cb(state)
+      ipcRenderer.on('backup:state', fn)
+      return () => { ipcRenderer.off('backup:state', fn) }
+    },
+  },
   // Otomatik güncelleme durumu ve eylemleri.
   update: {
     state: () => ipcRenderer.invoke('update:state'),

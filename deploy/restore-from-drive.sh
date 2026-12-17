@@ -47,6 +47,7 @@ scp -q "$@" "$work/$plain" "$work/$plain.sha256" "$HOST:/tmp/"
 if [ "${GERI_YUKLE:-}" = evet ]; then
   "${SSH[@]}" "$STACK/restore.sh '$remote_tmp' --yes"
 else
-  "${SSH[@]}" "$STACK/restore.sh '$remote_tmp'"
+  # Sunucu betiğinin "Geri yüklemek için: …" önerisi iş bitince silinen geçici dosyayı gösterir; gizlenir.
+  "${SSH[@]}" "$STACK/restore.sh '$remote_tmp'" | grep -v 'Geri yüklemek için: '
   log "Geri yüklemek için aynı komutu GERI_YUKLE=evet ile çalıştırın."
 fi

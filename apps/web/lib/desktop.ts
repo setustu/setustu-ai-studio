@@ -21,6 +21,25 @@ export interface DesktopBridge {
   workspaces?: WorkspacesBridge
   /** Uygulama içi terminal (eski sürümlerde yok). */
   terminal?: TerminalBridge
+  /** Şifreli yedeği bu bilgisayardaki klasöre otomatik kaydetme (eski sürümlerde yok). */
+  backup?: LocalBackupBridge
+}
+
+export interface LocalBackupState {
+  status: 'idle' | 'checking' | 'ok' | 'none' | 'not-admin' | 'error'
+  dir: string
+  lastSaved: { name: string; at: string } | null
+  lastCheck: string | null
+  message: string
+  count: number
+}
+export interface LocalBackupBridge {
+  state(): Promise<LocalBackupState | null>
+  run(): Promise<LocalBackupState | null>
+  /** Klasör seçme penceresi; vazgeçilirse mevcut durum döner. */
+  choose(): Promise<LocalBackupState | null>
+  reveal(): Promise<boolean>
+  onState(cb: (s: LocalBackupState) => void): () => void
 }
 
 export interface LocalWorkspace { id: string; name: string; path: string }

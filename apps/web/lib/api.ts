@@ -95,9 +95,13 @@ export interface BackupStatus {
   localCount: number
   drill: string | null
   remote: { enabled: boolean; target: string | null; lastSuccess: string | null; count: number }
+  /** Uygulamadan indirilebilen en yeni şifreli kopya. */
+  download: { name: string; createdAt: string; bytes: number; sha256: string } | null
 }
 export const backupApi = {
   status: () => call<BackupStatus>('/api/backup-status'),
+  /** Tarayıcı indirmesi için adres (oturum çereziyle). */
+  downloadUrl: `${API}/api/backups/latest`,
 }
 
 // Yerel çalışma alanları: masaüstü uygulamalarının sunucuya bildirdiği klasörler (çevrimiçi olanlar kullanılabilir).

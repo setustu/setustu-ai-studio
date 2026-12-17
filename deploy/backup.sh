@@ -9,8 +9,10 @@
 # Her çalışmada:
 #   1. Arşiv: $BACKUP_DIR/studio-<UTC>.tar.gz + .sha256 (yalnız root okur).
 #   2. Tatbikat: restore.sh arşivi canlıya dokunmadan açıp denetler. Geçmezse yedek başarısız sayılır.
-#   3. Uzak kopya (backup.env ile): age ile şifrelenir, rclone ile yollanır, Drive'daki md5 yerel
-#      şifreli dosyayla karşılaştırılır. Şifresiz yedek sunucudan çıkmaz.
+#   3. Şifreli kopya (age, backup.env'deki açık anahtar): en yenisi veri biriminin yedek/ klasörüne
+#      konur; uygulama yalnız bunu yöneticiye indirtir, masaüstü uygulaması her gün bilgisayara kaydeder.
+#      Uzak kopya (backup.env ile): rclone ile yollanır, Drive'daki md5 şifreli dosyayla karşılaştırılır.
+#      Şifresiz yedek sunucudan ve uygulamadan çıkmaz.
 #   4. Temizlik yalnız başarıdan sonra: yerelde $BACKUP_KEEP_DAYS günden eskiler (en yeni 7 kalır),
 #      uzakta $BACKUP_REMOTE_KEEP_DAYS günden eskiler (en az 30 kopya kalır).
 #   5. Durum: veri birimine backup-status.json yazılır; uygulama yöneticiye sorun varsa uyarı gösterir.
@@ -102,7 +104,7 @@ fi
 items=()
 while IFS= read -r f; do
   case "$f" in
-    guncelleme|run|home|backup-status.json|backup-status.json.tmp|lost+found) ;;
+    guncelleme|run|home|yedek|backup-status.json|backup-status.json.tmp|lost+found) ;;
     search.db) [ -z "$snap" ] && items+=("./$f") ;;
     search.db-*) ;;
     *) items+=("./$f") ;;
@@ -137,12 +139,26 @@ else
 fi
 LAST_OK=$(now)
 
-# 3. Uzak kopya: şifreli, yüklendikten sonra md5 karşılaştırılır.
+# 3. Şifreli kopya: uygulamadan indirilebilen en yeni kopya ve (varsa) Drive.
+enc_ok=""
+if [ -n "$RECIPIENT" ] && age -r "$RECIPIENT" -o "$out.age" "$out"; then
+  enc_ok=yes
+  dl="$VOL/yedek"
+  mkdir -p "$dl"
+  name="$(basename "$out").age"
+  cp "$out.age" "$dl/$name.tmp" && mv "$dl/$name.tmp" "$dl/$name"
+  jq -n --arg name "$name" --arg createdAt "$(now)" --argjson bytes "$(stat -c %s "$dl/$name")" \
+    --arg sha256 "$(sha256sum "$dl/$name" | cut -d' ' -f1)" '{name: $name, createdAt: $createdAt, bytes: $bytes, sha256: $sha256}' > "$dl/son.json.tmp"
+  mv "$dl/son.json.tmp" "$dl/son.json"
+  find "$dl" -maxdepth 1 -name 'studio-*.tar.gz.age' ! -name "$name" -delete
+  chown -R "$APP_UID:$APP_UID" "$dl"; chmod 700 "$dl"; chmod 600 "$dl"/*
+  log "İndirilebilir şifreli kopya: yedek/$name"
+fi
 remote_failed=""
 if [ -n "$REMOTE" ]; then
   if [ -z "$RECIPIENT" ]; then
     remote_error="BACKUP_AGE_RECIPIENT yok; şifresiz yedek sunucu dışına gönderilmez"
-  elif ! age -r "$RECIPIENT" -o "$out.age" "$out"; then
+  elif [ -z "$enc_ok" ]; then
     remote_error="Şifreleme başarısız"
   elif ! rclone copy --immutable "$out.age" "$REMOTE" 2>"$DEST/.rclone.err"; then
     remote_error="Yükleme başarısız: $(tail -1 "$DEST/.rclone.err")"
@@ -176,6 +192,10 @@ fi
 
 # 5. Durum.
 trap - ERR
+if [ -n "$RECIPIENT" ] && [ -z "$enc_ok" ]; then
+  write_status false "Şifreli kopya oluşturulamadı (age)"
+  exit 1
+fi
 if [ -n "$remote_failed" ]; then
   write_status false "Drive kopyası alınamadı: $remote_error"
   exit 1

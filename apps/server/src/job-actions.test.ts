@@ -2,7 +2,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { existsSync } from 'node:fs'
-import { mkdtemp } from 'node:fs/promises'
+import { mkdir, mkdtemp, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { ChatMessage, ModelClient, Sandbox } from '@setustu/agent'
@@ -15,7 +15,7 @@ import { ProjectStore } from './projects.ts'
 const registry: Registry = { list: () => [], get: () => undefined, body: async () => '' }
 const sandbox: Sandbox = { run: async () => ({ exitCode: 0, stdout: '', stderr: '' }) }
 
-async function setup() {
+async function setup(extra: { backupStatusFile?: string } = {}) {
   const seen: ChatMessage[][] = []
   const asked: (string | undefined)[] = []
   const model: ModelClient = { async chat({ messages, model: name }) { seen.push(messages); asked.push(name); return { content: 'Tamam', toolCalls: [], promptTokens: 1, completionTokens: 1, costUsd: null } } }
@@ -25,7 +25,7 @@ async function setup() {
   const jobsDir = await mkdtemp(join(tmpdir(), 'jobs-'))
   const persistence = await filePersistence(await mkdtemp(join(tmpdir(), 'state-')))
   const { app } = createApp({ registry, model, sandbox, persistence, projects: ProjectStore.memory(), jobsDir, allowedOrigins: [], auth: { store },
-    pdfText: async (data: Buffer) => (data.includes('BOS') ? '  ' : 'Fatura toplamı 1.250 TL') })
+    pdfText: async (data: Buffer) => (data.includes('BOS') ? '  ' : 'Fatura toplamı 1.250 TL'), ...extra })
   const cookie = async (email: string, password: string) => {
     const r = await app.request('/api/auth/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email, password }) })
     return `${COOKIE}=${/studio_oturum=([^;]+)/.exec(r.headers.get('set-cookie') ?? '')![1]}`
@@ -199,4 +199,26 @@ test('yedek durumu ucu yalnız yöneticiye açık; yedek düzeni olmayan sunucud
   assert.equal(r.status, 200)
   assert.equal(((await r.json()) as { state: string }).state, 'off')
   assert.equal((await req(b, '/api/backup-status')).status, 403)
+})
+
+test('şifreli yedek indirme: yönetici alır (sha256 başlığıyla), üye alamaz, yol içeren ad reddedilir', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'yedek-'))
+  const statusFile = join(dir, 'backup-status.json')
+  await mkdir(join(dir, 'yedek'))
+  const name = 'studio-20261217-034000.tar.gz.age'
+  const body = Buffer.from('age-encryption.org/v1 sahte şifreli içerik')
+  await writeFile(join(dir, 'yedek', name), body)
+  await writeFile(join(dir, 'yedek', 'son.json'), JSON.stringify({ name, createdAt: '2026-12-17T03:40:00Z', bytes: body.length, sha256: 'abc' }))
+  const { a, b, req } = await setup({ backupStatusFile: statusFile })
+  const r = await req(a, '/api/backups/latest')
+  assert.equal(r.status, 200)
+  assert.match(r.headers.get('content-disposition') ?? '', new RegExp(name.replace(/\./g, '\\.')))
+  assert.equal(r.headers.get('x-backup-sha256'), 'abc')
+  assert.deepEqual(Buffer.from(await r.arrayBuffer()), body)
+  assert.equal((await req(b, '/api/backups/latest')).status, 403)
+  const st = (await (await req(a, '/api/backup-status')).json()) as { download: { name: string; bytes: number } | null }
+  assert.deepEqual([st.download?.name, st.download?.bytes], [name, body.length])
+  // son.json başka bir dosyayı göstermeye çalışırsa hiçbir şey verilmez.
+  await writeFile(join(dir, 'yedek', 'son.json'), JSON.stringify({ name: '../backup-status.json', createdAt: '', bytes: 1, sha256: '' }))
+  assert.equal((await req(a, '/api/backups/latest')).status, 404)
 })

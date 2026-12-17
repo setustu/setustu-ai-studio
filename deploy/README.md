@@ -121,6 +121,16 @@ Uygulama şu durumlarda uyarır: son yedek başarısız oldu, son başarılı ye
 
 Şifreyi açan gizli anahtar sunucuda değil, Mac'te `~/.config/setustu-studio/yedek-age.key` dosyasındadır. **Bu dosyanın bir kopyası parola yöneticisinde durmalı.** Anahtar kaybolursa Drive'daki yedekler açılamaz. Sunucuya yalnız açık anahtar konur (`/opt/stacks/setustu-studio/backup.env`).
 
+### Bilgisayardaki kopya
+
+Her gece alınan yedeğin şifreli kopyası uygulamadan da alınabilir. Ayarlar > Yedekler bölümündeki "Son yedeği indir" düğmesi bunu yöneticiye indirir. Masaüstü uygulaması ise açıkken altı saatte bir yeni yedek olup olmadığına bakar ve varsa seçilen klasöre kaydeder. Varsayılan klasör `Belgeler/Setüstü Studio Yedekleri`; aynı bölümdeki "Klasör seç" ile değiştirilir. Klasörde en yeni 30 yedek kalır, klasördeki başka dosyalara dokunulmaz. İnen dosyanın sağlama değeri tutmazsa dosya kaydedilmez. Bilgisayara iki günden uzun süre kayıt yapılmazsa uygulama bunu da uyarı olarak gösterir.
+
+Sunucu bu kopyayı veri biriminde (`yedek/` klasörü) yalnız şifreli olarak tutar. Sunucuda şifreyi çözecek anahtar yoktur. İndirilen bir dosya, Drive'dakiyle aynı anahtarla açılır:
+
+```bash
+age -d -i ~/.config/setustu-studio/yedek-age.key -o studio.tar.gz studio-<zaman>.tar.gz.age
+```
+
 ### Geri yükleme
 
 Drive'daki en yeni yedeği Mac'ten tek komutla denetlemek için:

@@ -4,7 +4,17 @@
 
 - Faz 3 (MVP), Claude Code, dal `feat/faz3` (GitHub'a push edildi; depo herkese açık, sunucu IP'si depoda yok). Son iş: masaüstünde yerel çalışma alanları ve uygulama içi terminal (aşağıda).
 
-## Yedekte insan hatasını azaltan önlemler (2026-12-17) · yerelde commit edildi, canlıya ALINMADI, push edilmedi
+## Bilgisayara yedek (2026-12-17) · yerelde commit edildi, canlıya ALINMADI, push edilmedi, masaüstü sürümü yayımlanmadı
+- backup.sh: açık anahtar tanımlıysa şifreli kopya her zaman üretilir (Drive'dan bağımsız); en yenisi veri biriminde `yedek/<ad>.age` + `yedek/son.json` (ad, zaman, bayt, sha256), uid 10001, 700/600; eskiler silinir. `yedek/` yedeğe girmez. Şifreleme başarısızsa çalışma başarısız sayılır.
+- Sunucu: `GET /api/backups/latest` (yalnız yönetici) şifreli dosyayı akıtır (`x-backup-sha256` başlığı); `son.json`daki ad desene uymazsa ya da yol içerirse 404. `/api/backup-status` artık `download` alanı taşır.
+- Masaüstü: `local-backups.ts` açılıştan 1 dk sonra ve 6 saatte bir denetler; yeni yedek varsa seçilen klasöre `.part` üzerinden indirir, sha256 tutmazsa atar; en yeni 30 `studio-*.tar.gz.age` kalır, başka dosyalara dokunmaz. Ayar `userData/yerel-yedek.json`; varsayılan klasör `Belgeler/Setüstü Studio Yedekleri`. IPC: backup:state/run/choose/reveal, olay backup:state. Yönetici değilse 'not-admin' ile sessiz.
+- Arayüz: Ayarlar > Yedekler'de "Son yedeği indir" (web ve masaüstü) ve masaüstünde "Bu bilgisayardaki yedekler" (klasör, son kayıt, sayı, Klasör seç/Klasörü aç/Şimdi kaydet). Bilgisayardaki kayıt hata verirse ya da 48 saatten eskiyse kenar çubuğu uyarısına da düşer.
+- `restore-from-drive.sh`: denetim modunda, silinen geçici dosyayı gösteren yanıltıcı öneri satırı gizlendi.
+- Doğrulamalar: 7 pakette tsc temiz; server 78 (+1 indirme ucu), web 16, desktop 25 (+5 yerel yedek: indirme+sha, bozuk indirme, yönetici değil/kötü ad, klasör değiştirme+30 sınırı, yazılamayan klasör). Canlıda ÇALIŞTIRILMADI (deploy otomatik modda onay bekliyor). Elektron penceresinde elle denenmedi.
+- Canlı durum notu: önceki turda `RCLONE_CONFIG=/dev/null` ile Drive hatası benzetildi; canlı durum dosyası şu an "başarısız" gösteriyor (arayüz uyarısını görmek için bırakıldı). Bir sonraki normal backup.sh çalışması ya da gece 03:40 UTC çalışması bunu düzeltir.
+- Sıradaki adım: deploy + push; backup.sh'ı normal çalıştır (yedek/ klasörü, uyarının kalkması); oturum açıkken Ayarlar > Yedekler ve indirme düğmesi; masaüstü yeni sürüm (0.2.2) yayımlanınca klasör seçimi ve otomatik kayıt.
+
+## Yedekte insan hatasını azaltan önlemler (2026-12-17) · canlıda (deploy + push 2026-12-17)
 - backup.sh baştan yazıldı: veri biriminde hariç listesi (guncelleme, run, home, backup-status.json) dışındaki HER ŞEYİ yedekler (önceki sabit liste projects.json'u kaçırıyordu). Her gece: arşiv → restore.sh tatbikatı (geçmezse başarısız) → age şifreli Drive kopyası + md5 karşılaştırması → yalnız başarıdan sonra temizlik (yerelde 14 gün, en yeni 7 kalır; Drive'da 90 gün, en az 30 kalır) → veri birimine `backup-status.json` (uid 10001, 600). flock ile çakışma önlenir; ERR tuzağı başarısızlığı durum dosyasına yazar.
 - Sunucu: `backup-status.ts` + `GET /api/backup-status` (yalnız yönetici). Sorun: son çalışma başarısız, son başarılı yedek > 26 saat (cron silinmesi/sunucu kapanması da buraya düşer), Drive kapalı ya da > 26 saat, dosya yok/bozuk. Dockerfile: `BACKUP_STATUS_FILE`, ayrıca `BILGE_FEEDBACK_FILE=/data/bilge-feedback.jsonl` (önce birimin dışına, /.data'ya yazıyordu → her deploy'da kaybolurdu; canlıda dosya yoktu, kayıp yok).
 - Arayüz: yöneticiye kenar çubuğunda kırmızı "Yedekte sorun var" uyarısı (30 dk'da bir yenilenir), Ayarlar > Yedekler bölümünde ayrıntı.

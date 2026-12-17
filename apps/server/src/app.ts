@@ -1,5 +1,7 @@
 // HTTP API. Kimlik doğrulama henüz yok (ADR 0001, açık karar 2): sunucu yalnız 127.0.0.1'de dinler.
-import { readBackupStatus } from './backup-status.ts'
+import { latestDownload, readBackupStatus } from './backup-status.ts'
+import { createReadStream } from 'node:fs'
+import { Readable } from 'node:stream'
 import { execFile } from 'node:child_process'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -927,6 +929,21 @@ const ASK_TOOLS = new Set(['write_file', 'generate_image', 'run_command', 'run_s
 
   // Yedek durumu yalnız yöneticiye: arşiv adı ve hedef klasör iç bilgidir.
   app.get('/api/backup-status', async (c) => (isAdmin(c) ? c.json(await readBackupStatus(d.backupStatusFile)) : adminOnly(c)))
+  // En yeni yedeğin ŞİFRELİ kopyası (age). Sunucuda çözecek anahtar yoktur; yalnız yönetici indirir.
+  app.get('/api/backups/latest', async (c) => {
+    if (!isAdmin(c)) return adminOnly(c)
+    const dl = await latestDownload(d.backupStatusFile)
+    if (!dl) return c.json({ error: 'İndirilebilir yedek yok' }, 404)
+    return new Response(Readable.toWeb(createReadStream(dl.path)) as ReadableStream, {
+      headers: {
+        'content-type': 'application/octet-stream',
+        'content-length': String(dl.bytes),
+        'content-disposition': `attachment; filename="${dl.name}"`,
+        'x-backup-sha256': dl.sha256,
+        'cache-control': 'no-store',
+      },
+    })
+  })
 
   app.get('/api/settings', (c) => (d.settings ? c.json(d.settings.public()) : c.json({ error: 'Ayarlar bu sunucuda kapalı' }, 404)))
   app.put('/api/settings', async (c) => {

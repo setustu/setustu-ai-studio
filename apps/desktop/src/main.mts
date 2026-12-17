@@ -4,6 +4,7 @@
 import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, session, shell, WebContentsView, type IpcMainInvokeEvent, type WebContents } from 'electron'
 import { spawn } from 'node:child_process'
 import { readFileSync, writeFileSync } from 'node:fs'
+import { mkdir } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
 import { createRequire } from 'node:module'
 import { homedir, hostname } from 'node:os'
@@ -12,6 +13,7 @@ import { fileURLToPath } from 'node:url'
 import updaterPkg from 'electron-updater'
 import { GatewayManager, type GatewayState } from './gateway-manager.ts'
 import { UpdateController } from './updater.ts'
+import { LocalBackups } from './local-backups.ts'
 import { Terminals, type SpawnPty } from './terminals.ts'
 import { WorkBridge, type AgentOutput } from './work-bridge.ts'
 import { WorkspaceStore } from './workspaces.ts'
@@ -304,6 +306,37 @@ function registerWorkspaceIpc() {
   on('term:close', (id) => { terminals?.close(str(id)); return true })
 }
 
+// --- Yerel yedek: sunucunun şifreli gece yedeğini seçilen klasöre kaydeder (yalnız yönetici hesabıyla).
+let localBackups: LocalBackups | null = null
+async function setupLocalBackups() {
+  localBackups = await new LocalBackups({
+    api: STUDIO_API,
+    fetch: ((url: string, init?: RequestInit) => session.defaultSession.fetch(url, { ...init, credentials: 'include' })) as typeof fetch,
+    configFile: join(app.getPath('userData'), 'yerel-yedek.json'),
+    defaultDir: join(app.getPath('documents'), 'Setüstü Studio Yedekleri'),
+    onChange: (st) => sendWin('backup:state', st),
+  }).load()
+  localBackups.start()
+  const ok = (e: IpcMainInvokeEvent) => trusted(e) && localBackups
+  ipcMain.handle('backup:state', (e) => (ok(e) ? localBackups!.state() : null))
+  ipcMain.handle('backup:run', (e) => (ok(e) ? localBackups!.run() : null))
+  ipcMain.handle('backup:reveal', async (e) => {
+    if (!ok(e)) return false
+    const dir = localBackups!.state().dir
+    await mkdir(dir, { recursive: true }).catch(() => {})
+    return (await shell.openPath(dir)) === ''
+  })
+  ipcMain.handle('backup:choose', async (e) => {
+    if (!ok(e) || !win) return null
+    const r = await dialog.showOpenDialog(win, {
+      title: 'Yedeklerin kaydedileceği klasör', defaultPath: localBackups!.state().dir,
+      properties: ['openDirectory', 'createDirectory'], buttonLabel: 'Bu klasörü kullan',
+    })
+    if (r.canceled || !r.filePaths[0]) return localBackups!.state()
+    return localBackups!.setDir(r.filePaths[0])
+  })
+}
+
 // --- Otomatik güncelleme: paketlenmiş sürümde Setüstü sunucusundaki /guncelleme/ adresinden.
 let updates: UpdateController | null = null
 function setupUpdates() {
@@ -494,6 +527,7 @@ app.whenReady().then(async () => {
   await setupWorkspaces()
   registerIpc()
   setupUpdates()
+  await setupLocalBackups()
   createWindow()
   if (!REMOTE) {
     createGatewayManager()
