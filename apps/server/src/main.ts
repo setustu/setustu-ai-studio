@@ -103,6 +103,7 @@ const { app } = createApp({
   settings,
   sandbox: dockerSandbox({ image: env.SANDBOX_IMAGE ?? 'python:3.12-alpine', timeoutMs: 60_000 }),
   jobsDir: env.JOBS_DIR ?? here('../../../.data/jobs'),
+  ...(env.BACKUP_STATUS_FILE ? { backupStatusFile: env.BACKUP_STATUS_FILE } : {}),
   allowedOrigins: (env.ALLOWED_ORIGINS ?? publicUrl ?? 'http://localhost:3000').split(','),
 })
 

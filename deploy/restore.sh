@@ -37,7 +37,15 @@ docker run --rm --network none --user 0 -v "$work:/r:ro" --entrypoint node "$IMA
   const bad = []
   const json = (f) => { try { JSON.parse(fs.readFileSync(f, "utf8")) } catch (e) { bad.push(`${f}: ${e.message}`) } }
   json("/r/auth.json")
-  for (const f of ["/r/memory.json", "/r/settings.json"]) if (fs.existsSync(f)) json(f)
+  let lines = 0
+  for (const f of fs.readdirSync("/r")) {
+    const p = path.join("/r", f)
+    if (f.endsWith(".json") && f !== "auth.json") json(p)
+    if (f.endsWith(".jsonl")) for (const [i, line] of fs.readFileSync(p, "utf8").split("\n").entries()) {
+      if (!line.trim()) continue
+      try { JSON.parse(line); lines++ } catch { bad.push(`${p}:${i + 1}`) }
+    }
+  }
   let jobs = 0, events = 0
   if (fs.existsSync("/r/state")) for (const id of fs.readdirSync("/r/state")) {
     const d = path.join("/r/state", id)
@@ -74,7 +82,9 @@ log "Geri yükleme öncesi o anki verinin yedeği alınıyor"
 VOL=$(docker volume inspect "$VOLUME" -f '{{.Mountpoint}}')
 log "Konteyner durduruluyor"
 (cd "$STACK" && docker compose stop studio)
-for f in auth.json memory.json settings.json search.db state jobs; do rm -rf "${VOL:?}/$f"; done
+# Arşivdeki her üst düzey girdi silinip yerine konur; arşivde olmayanlar (home/, guncelleme/, run/) kalır.
+for f in $(ls -A "$work"); do rm -rf "${VOL:?}/$f"; done
+rm -f "$VOL"/search.db-wal "$VOL"/search.db-shm
 tar -C "$VOL" -xzf "$ARCHIVE"
 log "Konteyner başlatılıyor"
 (cd "$STACK" && docker compose start studio)

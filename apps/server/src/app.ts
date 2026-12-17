@@ -1,4 +1,5 @@
 // HTTP API. Kimlik doğrulama henüz yok (ADR 0001, açık karar 2): sunucu yalnız 127.0.0.1'de dinler.
+import { readBackupStatus } from './backup-status.ts'
 import { execFile } from 'node:child_process'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -62,6 +63,8 @@ export interface Deps {
   accounts?: Accounts
   /** Masaüstü uygulamalarının bildirdiği yerel çalışma klasörleri. */
   workspaces?: LocalWorkspaces
+  /** deploy/backup.sh'ın yazdığı yedek durum dosyası; verilmezse yedek durumu 'off'. */
+  backupStatusFile?: string
   /** PDF metni çıkarıcı; verilmezse pdftotext. */
   pdfText?: (data: Buffer) => Promise<string>
 }
@@ -921,6 +924,9 @@ const ASK_TOOLS = new Set(['write_file', 'generate_image', 'run_command', 'run_s
     if (!isProvider(p)) return c.json({ error: 'Bilinmeyen sağlayıcı' }, 404)
     return c.json(await accounts.logout(p))
   })
+
+  // Yedek durumu yalnız yöneticiye: arşiv adı ve hedef klasör iç bilgidir.
+  app.get('/api/backup-status', async (c) => (isAdmin(c) ? c.json(await readBackupStatus(d.backupStatusFile)) : adminOnly(c)))
 
   app.get('/api/settings', (c) => (d.settings ? c.json(d.settings.public()) : c.json({ error: 'Ayarlar bu sunucuda kapalı' }, 404)))
   app.put('/api/settings', async (c) => {

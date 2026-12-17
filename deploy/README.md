@@ -108,33 +108,36 @@ Betik önce paketleri, en son `latest.yml` ve `latest-mac.yml` dosyalarını yol
 
 ## 6. Yedekler
 
-`deploy.sh` yedek betiklerini her sürümde `/opt/stacks/setustu-studio/` klasörüne yollar. Sunucuda her gece 03:40 UTC'de (Türkiye saatiyle 06:40) şu satır çalışır:
+Yedekler kendi kendine çalışır; kimsenin günlük bir şey yapması ya da log okuması gerekmez. Bir şey ters giderse Studio, yöneticilere kenar çubuğunda kırmızı bir uyarı gösterir. Ayrıntı Ayarlar > Yedekler bölümündedir.
 
-```text
-40 3 * * * /opt/stacks/setustu-studio/backup.sh >> /var/log/setustu-studio-backup.log 2>&1 # setustu-studio-backup
+Her gece 03:40 UTC'de (Türkiye saatiyle 06:40) şunlar olur:
+
+1. Veri biriminin yedeği alınır. Sürüm dosyaları, geçici dosyalar ve Claude/ChatGPT oturumları dışında her şey yedeğe girer, ileride eklenen yeni veri dosyaları da. Oturumlar anahtar taşıdığı için dışarıda bırakıldı; kaybolurlarsa Ayarlar'dan yeniden bağlanır.
+2. Alınan yedek hemen canlıya dokunmadan açılıp denetlenir. Denetimden geçmeyen yedek başarısız sayılır.
+3. Yedek şifrelenip Google Drive'daki `setustu-studio-yedek` klasörüne yollanır. Drive'daki dosyanın sağlama değeri sunucudakiyle karşılaştırılır.
+4. Eskiler temizlenir, ama yalnız o gece her şey başarılıysa. Sunucuda 14 günden eskiler silinir, en yeni 7 yedek her zaman kalır. Drive'da 90 günden eskiler silinir, en az 30 kopya her zaman kalır.
+
+Uygulama şu durumlarda uyarır: son yedek başarısız oldu, son başarılı yedek 26 saatten eski (zamanlayıcı silindiyse ya da sunucu kapalıysa da böyle olur), Drive kopyası kapalı ya da 26 saatten eski. Zamanlayıcı her deploy'da yeniden kurulur. Deploy sonunda son yedeğin durumu da ekrana yazılır.
+
+Şifreyi açan gizli anahtar sunucuda değil, Mac'te `~/.config/setustu-studio/yedek-age.key` dosyasındadır. **Bu dosyanın bir kopyası parola yöneticisinde durmalı.** Anahtar kaybolursa Drive'daki yedekler açılamaz. Sunucuya yalnız açık anahtar konur (`/opt/stacks/setustu-studio/backup.env`).
+
+### Geri yükleme
+
+Drive'daki en yeni yedeği Mac'ten tek komutla denetlemek için:
+
+```bash
+deploy/restore-from-drive.sh root@<sunucu> -i ~/.ssh/id_ed25519_setustu
 ```
 
-Yedeğe giren dosyalar: kullanıcılar (`auth.json`), iş kayıtları (`state/`), iş dosyaları (`jobs/`), hafıza, ayarlar ve arama dizini. Arama dizini çalışırken alınan tutarlı bir kopyadır. Masaüstü sürüm dosyaları, geçici dosyalar ve Claude/ChatGPT oturumları yedeğe girmez. Oturumlar anahtar taşıdığı için dışarıda bırakıldı; kaybolurlarsa Ayarlar'dan yeniden bağlanır.
+Betik yedeği Drive'dan indirir, şifresini Mac'te çözer, sunucuya geçici olarak yollar ve canlıya dokunmadan denetler. Geri yüklemek için aynı komut `GERI_YUKLE=evet` ile çalıştırılır. Belirli bir yedek için `YEDEK=studio-<zaman>` eklenir. Geri yükleme önce o anki verinin yedeğini alır, konteyneri durdurur, verileri değiştirir ve sağlık denetimini bekler. Bu sırada site kısa bir süre kapalı kalır.
 
-Arşivler `/opt/backups/setustu-studio/` klasöründe durur ve yalnız root okuyabilir. Her arşivin yanında bir `.sha256` dosyası vardır. 14 günden eski arşivler silinir.
-
-Bir arşivi canlı veriye dokunmadan denetlemek için:
+Sunucunun kendi klasöründeki (`/opt/backups/setustu-studio/`) bir yedek için sunucuda:
 
 ```bash
 /opt/stacks/setustu-studio/restore.sh /opt/backups/setustu-studio/studio-<zaman>.tar.gz
 ```
 
-Bu komut sağlama toplamını, bütün JSON kayıtlarını ve arama dizininin bütünlüğünü denetler. Geri yüklemek için sona `--yes` eklenir. Betik önce o anki verinin yedeğini alır, konteyneri durdurur, yedeklenen dosyaları arşivdekilerle değiştirir ve sağlık denetimini bekler. Bu sırada site kısa bir süre kapalı kalır.
-
-Her yedek ayrıca şifrelenip Google Drive'daki `setustu-studio-yedek` klasörüne kopyalanır. Ayar `/opt/stacks/setustu-studio/backup.env` dosyasındadır: `BACKUP_RCLONE_REMOTE=gdrive:setustu-studio-yedek` ve `BACKUP_AGE_RECIPIENT` (age açık anahtarı). Arşiv sunucudan ancak şifrelenerek çıkar; anahtar tanımlı değilse uzak kopya atlanır. Drive'daki kopyalar silinmez, gerekirse elle temizlenir.
-
-Şifreyi açan gizli anahtar sunucuda değil, Mac'te `~/.config/setustu-studio/yedek-age.key` dosyasındadır. Bu dosyanın bir kopyası parola yöneticisinde durmalı. Anahtar kaybolursa Drive'daki yedekler açılamaz. Drive'daki bir yedeği açmak için:
-
-```bash
-age -d -i ~/.config/setustu-studio/yedek-age.key -o studio.tar.gz studio-<zaman>.tar.gz.age
-```
-
-Açılan arşiv sunucuya kopyalanıp `restore.sh` ile denetlenir ve geri yüklenir.
+Sona `--yes` eklenirse geri yükler.
 
 ## Bilinen sınırlar
 

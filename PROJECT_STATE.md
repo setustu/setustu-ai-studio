@@ -4,6 +4,14 @@
 
 - Faz 3 (MVP), Claude Code, dal `feat/faz3` (GitHub'a push edildi; depo herkese açık, sunucu IP'si depoda yok). Son iş: masaüstünde yerel çalışma alanları ve uygulama içi terminal (aşağıda).
 
+## Yedekte insan hatasını azaltan önlemler (2026-12-17) · yerelde commit edildi, canlıya ALINMADI, push edilmedi
+- backup.sh baştan yazıldı: veri biriminde hariç listesi (guncelleme, run, home, backup-status.json) dışındaki HER ŞEYİ yedekler (önceki sabit liste projects.json'u kaçırıyordu). Her gece: arşiv → restore.sh tatbikatı (geçmezse başarısız) → age şifreli Drive kopyası + md5 karşılaştırması → yalnız başarıdan sonra temizlik (yerelde 14 gün, en yeni 7 kalır; Drive'da 90 gün, en az 30 kalır) → veri birimine `backup-status.json` (uid 10001, 600). flock ile çakışma önlenir; ERR tuzağı başarısızlığı durum dosyasına yazar.
+- Sunucu: `backup-status.ts` + `GET /api/backup-status` (yalnız yönetici). Sorun: son çalışma başarısız, son başarılı yedek > 26 saat (cron silinmesi/sunucu kapanması da buraya düşer), Drive kapalı ya da > 26 saat, dosya yok/bozuk. Dockerfile: `BACKUP_STATUS_FILE`, ayrıca `BILGE_FEEDBACK_FILE=/data/bilge-feedback.jsonl` (önce birimin dışına, /.data'ya yazıyordu → her deploy'da kaybolurdu; canlıda dosya yoktu, kayıp yok).
+- Arayüz: yöneticiye kenar çubuğunda kırmızı "Yedekte sorun var" uyarısı (30 dk'da bir yenilenir), Ayarlar > Yedekler bölümünde ayrıntı.
+- deploy.sh: her deploy'da cron satırını yeniden kurar (diğer satırlara dokunmaz) ve sonda son yedek durumunu yazar. `deploy/restore-from-drive.sh`: Mac'ten tek komutla Drive'daki yedeği indirir, Mac'teki anahtarla çözer, sunucuda denetler; `GERI_YUKLE=evet` ile geri yükler.
+- Doğrulamalar: 7 pakette tsc temiz; server 77 (+4: durum değerlendirme 3, uç yetkisi 1), web 16; üç betikte `bash -n` temiz. Yeni backup.sh, restore-from-drive.sh ve arayüz canlıda ÇALIŞTIRILMADI (deploy otomatik modda onay bekliyor).
+- Sıradaki adım: deploy + push; canlıda backup.sh çalıştır (durum dosyası, tatbikat, md5), `RCLONE_CONFIG=/dev/null` ile Drive hatası benzet ve uyarının arayüzde çıktığını gör, sonra normal çalıştırıp uyarının kalktığını gör; restore-from-drive.sh'ı denetim modunda dene.
+
 ## Yedekleme (2026-12-17) · sunucuda kurulu, Drive'a şifreli kopya
 - Uzak kopya açıldı: `backup.env` → `BACKUP_RCLONE_REMOTE=gdrive:setustu-studio-yedek` (rclone `drive.file` kapsamı; aynı remote'u setathlon yedeği de kullanıyor, ayrı klasör) ve age açık anahtarı. Gizli anahtar yalnız Mac'te: `~/.config/setustu-studio/yedek-age.key` (600); kullanıcının parola yöneticisine kopyalaması gerekiyor. Drive'da saklama süresi yok (--immutable, silinmez; günlük ~4 KB).
 - Doğrulama: yedek Drive'a gitti (`.age`, 4277 bayt); Drive'dan indirilip Mac'teki anahtarla çözüldü, sha256 sunucudaki arşivle aynı, 9 girdi. Sunucuda `.age` geçici dosyası kalmadı.

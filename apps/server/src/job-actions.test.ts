@@ -192,3 +192,11 @@ test('pdftotext: gerçek araçla metin çıkarır (araç kuruluysa)', { skip: !p
   assert.match(await pdftotext(Buffer.from(pdf)), /Merhaba PDF/)
   await assert.rejects(pdftotext(Buffer.from('%PDF-bozuk')), /PDF okunamadı/)
 })
+
+test('yedek durumu ucu yalnız yöneticiye açık; yedek düzeni olmayan sunucuda kapalı', async () => {
+  const { a, b, req } = await setup()
+  const r = await req(a, '/api/backup-status')
+  assert.equal(r.status, 200)
+  assert.equal(((await r.json()) as { state: string }).state, 'off')
+  assert.equal((await req(b, '/api/backup-status')).status, 403)
+})

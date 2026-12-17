@@ -19,7 +19,10 @@ $SSH "$HOST" "mkdir -p $STACK/app $STACK/guncelleme"
 rsync -az --delete -e "$SSH" "$ROOT/apps/desktop/bundle/" "$HOST:$STACK/app/"
 rsync -az -e "$SSH" "$ROOT/deploy/compose.yaml" "$HOST:$STACK/compose.yaml"
 rsync -az -e "$SSH" "$ROOT/deploy/backup.sh" "$ROOT/deploy/restore.sh" "$HOST:$STACK/"
-$SSH "$HOST" "chmod 700 $STACK/backup.sh $STACK/restore.sh"
+# Gecelik yedek zamanlayıcısı her deploy'da yeniden kurulur: elle silinse ya da sunucu yeniden
+# kurulsa bile ilk deploy'la geri gelir (diğer cron satırlarına dokunulmaz).
+$SSH "$HOST" "chmod 700 $STACK/backup.sh $STACK/restore.sh
+(crontab -l 2>/dev/null | grep -v '# setustu-studio-backup'; echo '40 3 * * * $STACK/backup.sh >> /var/log/setustu-studio-backup.log 2>&1 # setustu-studio-backup') | crontab -"
 
 echo "4/4 İmaj derleniyor ve konteyner yenileniyor"
 $SSH "$HOST" "set -e; cd $STACK
@@ -27,7 +30,7 @@ docker compose build --pull -q
 docker compose up -d
 for i in \$(seq 1 30); do
   s=\$(docker inspect -f '{{.State.Health.Status}}' setustu-studio 2>/dev/null || echo yok)
-  [ \"\$s\" = healthy ] && { echo 'Sağlık denetimi geçti.'; exit 0; }
+  [ \"\$s\" = healthy ] && { echo 'Sağlık denetimi geçti.'; jq -r '\"Son yedek: \" + (.lastSuccess // \"yok\") + (if .ok then \"\" else \" · SORUN: \" + (.error // \"\") end)' \$(docker volume inspect setustu-studio_studio-data -f '{{.Mountpoint}}')/backup-status.json 2>/dev/null || echo 'UYARI: yedek durumu okunamadı'; exit 0; }
   sleep 2
 done
 echo 'Konteyner sağlıklı duruma gelmedi:'; docker logs --tail 30 setustu-studio; exit 1"

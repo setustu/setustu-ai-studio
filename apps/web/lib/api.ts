@@ -84,6 +84,22 @@ export const usersApi = {
   changeOwn: (current: string, next: string) => call<{ ok: true }>('/api/auth/password', { method: 'POST', body: JSON.stringify({ current, next }) }),
 }
 
+// Gecelik yedeğin durumu (yalnız yönetici). state 'off': bu sunucuda yedek düzeni yok.
+export interface BackupStatus {
+  state: 'ok' | 'problem' | 'off'
+  problems: string[]
+  lastRun: string | null
+  lastSuccess: string | null
+  archive: string | null
+  bytes: number
+  localCount: number
+  drill: string | null
+  remote: { enabled: boolean; target: string | null; lastSuccess: string | null; count: number }
+}
+export const backupApi = {
+  status: () => call<BackupStatus>('/api/backup-status'),
+}
+
 // Yerel çalışma alanları: masaüstü uygulamalarının sunucuya bildirdiği klasörler (çevrimiçi olanlar kullanılabilir).
 export const workspacesApi = {
   list: () => call<Workspace[]>('/api/workspaces'),

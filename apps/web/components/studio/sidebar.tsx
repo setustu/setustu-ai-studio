@@ -14,6 +14,7 @@ import {
 import { SidebarResizeHandle } from './resize'
 import { StatusDot } from './status'
 import { UpdateReadyNotice } from './app-update'
+import { BackupNotice } from './backup-status'
 
 interface Props {
   jobs: Job[] | null
@@ -216,6 +217,7 @@ export function AppSidebar({ jobs, activeId, onSelect, onNew, onDeleted, onUpdat
       </SidebarContent>
 
       <SidebarFooter>
+        <BackupNotice />
         <UpdateReadyNotice />
         <SidebarMenu>
           <SidebarMenuItem>

@@ -22,16 +22,18 @@ import { GatewaySettings } from './gateway-settings'
 import { MemoryPanel } from './memory-panel'
 import { AppUpdatePanel } from './app-update'
 import { AccountsPanel } from './accounts-panel'
+import { BackupPanel } from './backup-status'
 import { PasswordPanel, UsersPanel } from './users-panel'
 import { ResizableSidebarProvider } from './resize'
 import { AppSidebar } from './sidebar'
 
 /** Tüm kullanıcıları etkileyen bölümler: yalnız yönetici görür. */
-const ADMIN_SECTIONS = new Set(['hesaplar', 'baglanti', 'katmanlar', 'sinirlar', 'kullanicilar'])
+const ADMIN_SECTIONS = new Set(['hesaplar', 'baglanti', 'katmanlar', 'sinirlar', 'kullanicilar', 'yedekler'])
 
 const SECTIONS = [
   { id: 'hesabim', label: 'Hesabım' },
   { id: 'kullanicilar', label: 'Kullanıcılar' },
+  { id: 'yedekler', label: 'Yedekler' },
   { id: 'hesaplar', label: 'Model hesapları' },
   { id: 'baglanti', label: 'Model bağlantısı' },
   { id: 'katmanlar', label: 'Model katmanları' },
@@ -265,6 +267,12 @@ export function SettingsApp() {
                 {signedIn && isAdmin && (
                   <Section id="kullanicilar" title="Kullanıcılar" description="Studio'ya kimlerin girebileceği. Her kullanıcı yalnız kendi işlerini, projelerini ve hafızasını görür; yöneticiler ayrıca ayarları ve model hesaplarını yönetir.">
                     <UsersPanel self={account!.email!} />
+                  </Section>
+                )}
+
+                {isAdmin && (
+                  <Section id="yedekler" title="Yedekler" description="Kullanıcılar, işler, projeler ve hafıza her gece yedeklenir.">
+                    <BackupPanel />
                   </Section>
                 )}
 
