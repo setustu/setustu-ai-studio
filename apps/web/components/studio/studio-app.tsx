@@ -21,6 +21,7 @@ import { Composer } from './composer'
 import { ModeSwitch } from './mode-switch'
 import { TerminalPanel } from './terminal-panel'
 import { rememberedWorkspace, rememberWorkspace, useWorkspaces, WorkspacePicker } from './workspace-picker'
+import { chipClass, ProjectPicker } from './project-picker'
 import { desktopBridge } from '@/lib/desktop'
 import { buildDistribution, deptName, Distribution } from './distribution'
 import { AgentMessage, Feed, PlanCard, UserMessage } from './feed'
@@ -268,7 +269,6 @@ export function StudioApp() {
     try { await api.setPermission(activeJob.id, p) } catch { setNotice('Yetki düzeyi değiştirilemedi.') }
   }
   const activeProject = activeJob?.projectId ? projects.find((p) => p.id === activeJob.projectId) : undefined
-  const pendingProject = newProject ? projects.find((p) => p.id === newProject) : undefined
   // Panelde gösterilen çalışma yeri: açık işte işin klasörü, yeni işte seçilen klasör.
   const shownWorkspaceId = activeJob ? activeJob.workspaceId ?? null : newMode === 'work' ? newWorkspace : null
   const shownWorkspace = shownWorkspaceId ? workspaces.list.find((w) => w.id === shownWorkspaceId) ?? null : null
@@ -562,38 +562,42 @@ export function StudioApp() {
             <div className="shrink-0 px-4 pb-3 md:px-8">
               <div className="mx-auto w-full max-w-3xl">
                 {!activeId && notice && <p role="alert" className="mb-2 text-sm text-destructive">{notice}</p>}
-                {(!activeId && !isChat) || shownWorkspace ? (
-                  <div className="mb-2 flex flex-wrap gap-2">
-                    {!activeId && !isChat
-                      ? <WorkspacePicker value={newWorkspace} onChange={setNewWorkspace} ws={workspaces} />
-                      : shownWorkspace && (
-                        <span className="inline-flex h-7 max-w-full items-center gap-1.5 rounded-full border bg-background px-2.5 text-xs" title={shownWorkspace.path}>
-                          <HardDrive className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
-                          <span className="text-muted-foreground">Çalışma yeri:</span><span className="truncate">{shownWorkspace.name}</span>
-                          {!shownWorkspace.online && <span className="text-warning">(uygulama kapalı)</span>}
-                        </span>
-                      )}
-                  </div>
-                ) : null}
-                {!activeId && pendingProject && (
-                  <div className="mb-2 flex">
-                    <span className="inline-flex h-7 items-center gap-1.5 rounded-full border bg-background pr-1 pl-2.5 text-xs">
-                      <FolderKanban className="size-3.5 text-muted-foreground" aria-hidden />
-                      <span className="text-muted-foreground">Proje:</span> {pendingProject.name}
-                      <button type="button" onClick={() => setNewProject(null)} aria-label="Projeden çıkar"
-                        className="flex size-5 items-center justify-center rounded-full text-muted-foreground hover:bg-accent hover:text-foreground"><X className="size-3" /></button>
-                    </span>
-                  </div>
-                )}
                 <Composer draft={draft} mode={mode} kind={activeMode} initialSkill={presetSkill} skills={skills} busy={offline || !!approval} canStop={running} onSubmit={submit} onStop={() => void stop()}
                   permission={activePermission} onPermission={(p) => void changePermission(p)}
                   {...(activeJob ? { current: { id: activeJob.id, tier: activeJob.tier, model: activeJob.model ?? null } } : {})} />
-                <p className="mt-2 flex items-center justify-center gap-1.5 text-center text-xs text-muted-foreground">
-                  <ShieldCheck className="size-3.5 shrink-0" aria-hidden />
-                  {approval ? 'Ajan onayınızı bekliyor; yukarıdaki kartı yanıtlayın.'
-                    : isChat ? 'Sohbette model araç kullanmaz; dosya, web ve komut için İş modunu seçin.'
-                    : permissionInfo(activePermission).note}
-                </p>
+                <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-2">
+                  {/* Yeni işte seçilir; açık işte yalnız gösterilir (iş başladıktan sonra yeri ve projesi değişmez). */}
+                  <div className="flex min-w-0 flex-wrap items-center gap-2">
+                    {!activeId ? (
+                      <>
+                        {!isChat && <WorkspacePicker value={newWorkspace} onChange={setNewWorkspace} ws={workspaces} />}
+                        <ProjectPicker value={newProject} onChange={setNewProject} projects={projects} />
+                      </>
+                    ) : (
+                      <>
+                        {shownWorkspace && (
+                          <span className={chipClass} title={shownWorkspace.path}>
+                            <HardDrive className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+                            <span className="text-muted-foreground">Çalışma yeri:</span><span className="truncate">{shownWorkspace.name}</span>
+                            {!shownWorkspace.online && <span className="text-warning">(uygulama kapalı)</span>}
+                          </span>
+                        )}
+                        {activeProject && (
+                          <span className={chipClass}>
+                            <FolderKanban className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+                            <span className="text-muted-foreground">Proje:</span><span className="truncate">{activeProject.name}</span>
+                          </span>
+                        )}
+                      </>
+                    )}
+                  </div>
+                  <p className="ml-auto flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
+                    <ShieldCheck className="size-3.5 shrink-0" aria-hidden />
+                    {approval ? 'Ajan onayınızı bekliyor; yukarıdaki kartı yanıtlayın.'
+                      : isChat ? 'Sohbette model araç kullanmaz; dosya, web ve komut için İş modunu seçin.'
+                      : permissionInfo(activePermission).note}
+                  </p>
+                </div>
               </div>
             </div>
           </section>

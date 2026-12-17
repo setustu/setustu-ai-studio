@@ -172,11 +172,26 @@ export function Composer({ mode, kind, initialSkill, skills, busy, canStop, onSu
       onDrop={(e) => { if (e.dataTransfer.files.length) { e.preventDefault(); addFiles(e.dataTransfer.files) } setDragging(false) }}
     >
       {files.length > 0 && (
-        <ul className="flex flex-wrap gap-1.5 px-3 pt-3" aria-label="Ekler">
-          {files.map((f) => (
+        <ul className="flex flex-wrap items-end gap-2 px-3 pt-3" aria-label="Ekler">
+          {files.map((f) => f.preview ? (
+            // Görsel: büyük kare önizleme; ad ve boyut üstüne binmez, ipucunda durur.
+            <li key={f.key} className="group relative" title={`${f.name} · ${f.error ?? fmtBytes(f.bytes)}`}>
+              <img src={f.preview} alt={f.name}
+                className={cn('size-28 rounded-xl border object-cover', f.error && 'border-destructive opacity-60')} />
+              {!f.id && !f.error && (
+                <span className="absolute inset-0 flex items-center justify-center rounded-xl bg-background/60">
+                  <Loader2 className="size-5 animate-spin text-muted-foreground" aria-label="Yükleniyor" />
+                </span>
+              )}
+              {f.error && <span className="absolute inset-x-1 bottom-1 rounded bg-destructive px-1 text-center text-[11px] text-white">Eklenemedi</span>}
+              <button type="button" onClick={() => removeFile(f)} aria-label={`${f.name} ekini kaldır`}
+                className="absolute -top-1.5 -right-1.5 flex size-6 items-center justify-center rounded-full border bg-background text-muted-foreground shadow-sm hover:text-foreground">
+                <X className="size-3.5" aria-hidden />
+              </button>
+            </li>
+          ) : (
             <li key={f.key} className={cn('flex max-w-64 items-center gap-1.5 rounded-lg border bg-muted/40 py-1 pr-1 pl-2 text-xs', f.error && 'border-destructive/40 bg-destructive/5')}>
               {!f.id && !f.error ? <Loader2 className="size-3.5 shrink-0 animate-spin text-muted-foreground" aria-label="Yükleniyor" />
-                : f.preview ? <img src={f.preview} alt="" className="size-5 shrink-0 rounded object-cover" />
                 : <FileText className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />}
               <span className="min-w-0 truncate" title={f.name}>{f.name}</span>
               <span className={cn('shrink-0', f.error ? 'text-destructive' : 'text-muted-foreground')}>{f.error ? 'Eklenemedi' : fmtBytes(f.bytes)}</span>
