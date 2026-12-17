@@ -17,7 +17,8 @@ const sandbox: Sandbox = { run: async () => ({ exitCode: 0, stdout: '', stderr: 
 
 async function setup() {
   const seen: ChatMessage[][] = []
-  const model: ModelClient = { async chat({ messages }) { seen.push(messages); return { content: 'Tamam', toolCalls: [], promptTokens: 1, completionTokens: 1, costUsd: null } } }
+  const asked: (string | undefined)[] = []
+  const model: ModelClient = { async chat({ messages, model: name }) { seen.push(messages); asked.push(name); return { content: 'Tamam', toolCalls: [], promptTokens: 1, completionTokens: 1, costUsd: null } } }
   const store = AuthStore.memory()
   await store.setUser('yonetici@ornek.test', 'gizli-parola-1234')
   await store.setUser('uye@ornek.test', 'gizli-parola-5678')
@@ -39,7 +40,7 @@ async function setup() {
     fd.append('file', new File([content], name))
     return req(who, '/api/uploads', { method: 'POST', body: fd })
   }
-  return { a, b, req, create, settle, upload, jobsDir, persistence, seen }
+  return { a, b, req, create, settle, upload, jobsDir, persistence, seen, asked }
 }
 
 test('iş silme: sahibi siler, konuşma ve dosyalar gider; başkası silemez', async () => {
@@ -91,4 +92,43 @@ test('ek yardımcıları: güvenli ad ve metin denetimi', () => {
   assert.equal(safeName('...'), 'ek.txt')
   assert.equal(asText(Buffer.from('﻿merhaba')), 'merhaba')
   assert.equal(asText(Buffer.from([0xff, 0xfe, 0x00])), null)
+})
+
+test('yeniden adlandırma: başlık değişir, ilk mesaj (task) aynı kalır, aramada bulunur; başkası değiştiremez', async () => {
+  const { a, b, req, create, settle, persistence } = await setup()
+  const job = await create(a, { task: 'stok tablosunu özetle', mode: 'chat' })
+  await settle()
+  const patch = (who: string, body: unknown) => req(who, `/api/jobs/${job.id}`, { method: 'PATCH', body: JSON.stringify(body) })
+  assert.equal((await patch(b, { title: 'Başkası' })).status, 404)
+  assert.equal((await patch(a, { title: '   ' })).status, 400)
+  assert.equal((await patch(a, {})).status, 400)
+  const r = await patch(a, { title: '  Aralık stok özeti ' })
+  assert.equal(r.status, 200)
+  const j = await r.json() as { title: string; task: string }
+  assert.equal(j.title, 'Aralık stok özeti')
+  assert.equal(j.task, 'stok tablosunu özetle')
+  await settle()
+  assert.equal((await persistence.loadJob(job.id))?.title, 'Aralık stok özeti')
+  const found = await (await req(a, '/api/jobs?q=aralik')).json() as { id: string }[]
+  assert.deepEqual(found.map((x) => x.id), [job.id])
+  assert.equal((await (await patch(a, { title: null })).json() as { title: null }).title, null)
+})
+
+test('iş başına model: açarken ve sonradan seçilir, model çağrısına gider; null katmana döner', async () => {
+  const { a, req, create, settle, asked, persistence } = await setup()
+  const job = await create(a, { task: 'merhaba', mode: 'chat', model: 'chatgpt' })
+  await settle()
+  assert.equal(asked.at(-1), 'chatgpt')
+  assert.equal((await req(a, `/api/jobs/${job.id}`, { method: 'PATCH', body: JSON.stringify({ model: 'kötü model!' }) })).status, 400)
+  assert.equal((await req(a, `/api/jobs/${job.id}`, { method: 'PATCH', body: JSON.stringify({ model: 'claude-opus' }) })).status, 200)
+  await req(a, `/api/jobs/${job.id}/messages`, { method: 'POST', body: JSON.stringify({ content: 'devam' }) })
+  await settle()
+  assert.equal(asked.at(-1), 'claude-opus')
+  assert.equal((await persistence.loadJob(job.id))?.model, 'claude-opus')
+  await req(a, `/api/jobs/${job.id}`, { method: 'PATCH', body: JSON.stringify({ model: null, tier: 'g' }) })
+  await req(a, `/api/jobs/${job.id}/messages`, { method: 'POST', body: JSON.stringify({ content: 'bir daha' }) })
+  await settle()
+  assert.equal(asked.at(-1), undefined)
+  assert.equal((await persistence.loadJob(job.id))?.tier, 'g')
+  assert.equal((await req(a, '/api/jobs', { method: 'POST', body: JSON.stringify({ task: 'x', model: '../x y' }) })).status, 400)
 })

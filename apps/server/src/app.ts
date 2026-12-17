@@ -5,7 +5,7 @@ import { extname, join } from 'node:path'
 import { Hono, type Context } from 'hono'
 import { cors } from 'hono/cors'
 import { streamSSE } from 'hono/streaming'
-import { ApprovalDecision, BilgeFeedbackInput, BilgeTranslateRequest, BrowserAction, BrowseRequest, CreateJobRequest, RegisterWorkspaces, SetPermission, CreateProject, SendMessageRequest, SettingsUpdate, UpdateProject, type JobEvent, type JobMode, type Tier } from '@setustu/shared'
+import { ApprovalDecision, BilgeFeedbackInput, BilgeTranslateRequest, BrowserAction, BrowseRequest, CreateJobRequest, RegisterWorkspaces, SetPermission, CreateProject, SendMessageRequest, SettingsUpdate, UpdateJobRequest, UpdateProject, ModelName, type ModelList, type JobEvent, type JobMode, type Tier } from '@setustu/shared'
 import type { Registry } from '@setustu/skills'
 import { getConnInfo } from '@hono/node-server/conninfo'
 import type { DesktopBrowsers } from './desktop.ts'
@@ -298,6 +298,12 @@ const ASK_TOOLS = new Set(['write_file', 'generate_image', 'run_command', 'run_s
     store.emit(id, e)
   }
 
+  /** İşe özel model seçildiyse her model çağrısı (sıkıştırma dahil) o modelle gider. */
+  const modelFor = (id: string): ModelClient => {
+    const name = store.peek(id)?.model
+    return name ? { chat: (req) => d.model.chat({ ...req, model: name }) } : d.model
+  }
+
   /** system: yalnız ilk çalıştırmada kullanılır; sürdürmede konuşma geçmişindeki sistem metni geçerlidir. */
   function run(id: string, task: string, tier: Tier, mode: JobMode = 'work', system?: string): void {
     const s = state(id)
@@ -318,7 +324,7 @@ const ASK_TOOLS = new Set(['write_file', 'generate_image', 'run_command', 'run_s
           system: withMemory(system ?? (mode === 'chat' ? chatPrompt() : systemPrompt(d.registry.list())), owner),
           ...(recall ? { recall: (q: string) => recall(q, id) } : {}),
           ...(history?.length ? { history } : {}),
-          model: d.model,
+          model: modelFor(id),
           tools: toolsFor(id, mode, dir),
           requiresApproval: (t) => needsAsk(id, t),
           approve: (a) => {
@@ -383,7 +389,7 @@ const ASK_TOOLS = new Set(['write_file', 'generate_image', 'run_command', 'run_s
     const system = withProject(base, project) + (workspace && mode === 'work' ? workspacePrompt(workspace) : '')
     const pending = takeUploads(me(c).id, parsed.data.attachments)
     if (typeof pending === 'string') return c.json({ error: pending }, 400)
-    const job = store.create(task, tier, mode, project?.id ?? null, parsed.data.permission, workspace?.id ?? null, me(c).id)
+    const job = store.create(task, tier, mode, project?.id ?? null, parsed.data.permission, workspace?.id ?? null, me(c).id, parsed.data.model ?? null)
     const att = await attach(job.id, pending, mode === 'chat' || !!workspace)
     store.emit(job.id, { type: 'user_message', content: task, ...(att.paths.length ? { attachments: att.paths } : {}) })
     const prompt = (skill && mode === 'work' ? `${task}\n\n(Kullanılacak skill: ${skill})` : task) + att.note
@@ -402,7 +408,7 @@ const ASK_TOOLS = new Set(['write_file', 'generate_image', 'run_command', 'run_s
     if (q) {
       // Başlıkta geçenler önce, sonra konuşma içeriğinde (arama dizini) geçenler.
       const needle = fold(q)
-      const inTitle = jobs.filter((j) => fold(j.task).includes(needle))
+      const inTitle = jobs.filter((j) => fold(`${j.title ?? ''} ${j.task}`).includes(needle))
       const inBody = new Set((index?.search(q, { limit: 40 }) ?? []).map((h) => h.jobId))
       const seen = new Set(inTitle.map((j) => j.id))
       jobs = [...inTitle, ...jobs.filter((j) => !seen.has(j.id) && inBody.has(j.id))]
@@ -758,6 +764,40 @@ const ASK_TOOLS = new Set(['write_file', 'generate_image', 'run_command', 'run_s
       }
       sub.unsubscribe()
     })
+  })
+
+  app.patch('/api/jobs/:id', async (c) => {
+    const parsed = UpdateJobRequest.safeParse(await c.req.json().catch(() => null))
+    if (!parsed.success) return c.json({ error: parsed.error.issues[0]?.message ?? 'Geçersiz istek' }, 400)
+    const id = c.req.param('id')
+    if (!(await visibleJob(c, id)) || !(await store.revive(id))) return c.json({ error: 'Bulunamadı' }, 404)
+    const { title, model, tier } = parsed.data
+    const job = store.update(id, {
+      ...(title !== undefined ? { title } : {}),
+      ...(model !== undefined ? { model } : {}),
+      ...(tier !== undefined ? { tier } : {}),
+    })
+    if (!job) return c.json({ error: 'Bulunamadı' }, 404)
+    return c.json(job)
+  })
+
+  // Seçilebilir modeller: ağ geçidinin listesi, kısa süre önbellekte. Anahtar istemciye gitmez.
+  let modelCache: { at: number; list: ModelList } | undefined
+  app.get('/api/models', async (c) => {
+    const s = d.settings?.get()
+    if (!s) return c.json({ models: [], tiers: { e: '', d: '', g: '' }, message: 'Model listesi bu sunucuda yok' } satisfies ModelList)
+    if (modelCache && Date.now() - modelCache.at < 60_000) return c.json(modelCache.list)
+    let list: ModelList
+    try {
+      const res = await fetch(`${s.gatewayUrl.replace(/\/$/, '')}/models`, { headers: { authorization: `Bearer ${s.gatewayKey}` }, signal: AbortSignal.timeout(10_000) })
+      const data = res.ok ? (await res.json().catch(() => null)) as { data?: { id?: unknown }[] } | null : null
+      const models = (data?.data ?? []).map((m) => String(m.id ?? '')).filter((m) => ModelName.safeParse(m).success)
+      list = { models, tiers: { ...s.models }, message: res.ok ? null : `Ağ geçidi HTTP ${res.status}` }
+    } catch (e) {
+      list = { models: [], tiers: { ...s.models }, message: `Ağ geçidine ulaşılamadı: ${(e as Error).message}` }
+    }
+    if (!list.message) modelCache = { at: Date.now(), list }
+    return c.json(list)
   })
 
   app.post('/api/jobs/:id/permission', async (c) => {

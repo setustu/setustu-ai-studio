@@ -1,7 +1,7 @@
 // Üç istemcinin de kullandığı API istemcisi. Yalnız fetch kullanır (tarayıcı, React Native, Node).
 import { z } from 'zod'
 import {
-  ApprovalDecision, BilgeFeedback, BilgeFeedbackInput, BilgeStatus, BilgeTranslateRequest, BilgeTranslation, type BilgeTarget, MemoryFact, BrowsePage, type Permission, BrowseRequest, ConnectionTest, CreateJobRequest, CreateProject, FileEntry, Job, Project, SendMessageRequest, SendMessageResult, Settings, Upload, SettingsUpdate, SkillDetail, SkillSummary, UpdateProject,
+  ApprovalDecision, BilgeFeedback, BilgeFeedbackInput, BilgeStatus, BilgeTranslateRequest, BilgeTranslation, type BilgeTarget, MemoryFact, BrowsePage, type Permission, BrowseRequest, ConnectionTest, CreateJobRequest, CreateProject, ModelList, UpdateJobRequest, FileEntry, Job, Project, SendMessageRequest, SendMessageResult, Settings, Upload, SettingsUpdate, SkillDetail, SkillSummary, UpdateProject,
 } from './schemas.ts'
 
 export interface StudioClient {
@@ -20,6 +20,10 @@ export interface StudioClient {
   jobs(limit?: number, project?: string, q?: string): Promise<Job[]>
   /** İşi kalıcı siler (konuşma, dosyalar). */
   deleteJob(id: string): Promise<void>
+  /** Ad ve model değişikliği. */
+  updateJob(id: string, u: UpdateJobRequest): Promise<Job>
+  /** Seçilebilir modeller (ağ geçidinden). */
+  models(): Promise<ModelList>
   /** Mesaja eklenecek metin dosyasını yükler; hata durumunda sunucunun mesajını taşıyan Error fırlatır. */
   upload(file: Blob, name: string): Promise<Upload>
   /** Gönderilmemiş eki bırakır. */
@@ -86,6 +90,8 @@ export function createClient(baseUrl: string, fetchImpl: typeof fetch = fetch): 
       return call(`/api/jobs${q.size ? `?${q}` : ''}`, z.array(Job))
     },
     deleteJob: async (id) => { await call(job(id), Ok, { method: 'DELETE' }) },
+    updateJob: (id, u) => call(job(id), Job, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify(u) }),
+    models: () => call('/api/models', ModelList),
     upload: async (file, name) => {
       const fd = new FormData()
       fd.append('file', file, name)

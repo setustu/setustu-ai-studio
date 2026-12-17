@@ -3,7 +3,7 @@ import Link from 'next/link'
 // Canlı stüdyo: sunucu API'sine bağlı iş ekranı.
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react'
 import { FileText, FolderKanban, Globe, HardDrive, Maximize2, Minimize2, Moon, MoreHorizontal, PanelRight, Plus, RefreshCw, ShieldCheck, Sun, TerminalSquare, Users, WifiOff, X } from 'lucide-react'
-import { JobEvent, type FileEntry, type Job, type JobMode, type Permission, type Project, type SkillSummary, type Tier } from '@setustu/shared'
+import { JobEvent, jobTitle, type FileEntry, type Job, type JobMode, type Permission, type Project, type SkillSummary, type Tier } from '@setustu/shared'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuShortcut, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
@@ -273,16 +273,21 @@ export function StudioApp() {
   const shownWorkspaceId = activeJob ? activeJob.workspaceId ?? null : newMode === 'work' ? newWorkspace : null
   const shownWorkspace = shownWorkspaceId ? workspaces.list.find((w) => w.id === shownWorkspaceId) ?? null : null
 
-  async function submit(text: string, opts: { tier: Tier; skill: string | null; attachments: string[] }): Promise<boolean> {
+  async function submit(text: string, opts: { tier: Tier; model: string | null; skill: string | null; attachments: string[] }): Promise<boolean> {
     const att = opts.attachments.length ? { attachments: opts.attachments } : {}
     setNotice(null)
     try {
       if (!activeId) {
-        const job = await api.createJob({ task: text, tier: opts.tier, mode: newMode, permission: newPermission, ...(opts.skill ? { skill: opts.skill } : {}), ...(newProject ? { projectId: newProject } : {}), ...(newWorkspace && newMode === 'work' ? { workspaceId: newWorkspace } : {}), ...att })
+        const job = await api.createJob({ task: text, tier: opts.tier, ...(opts.model ? { model: opts.model } : {}), mode: newMode, permission: newPermission, ...(opts.skill ? { skill: opts.skill } : {}), ...(newProject ? { projectId: newProject } : {}), ...(newWorkspace && newMode === 'work' ? { workspaceId: newWorkspace } : {}), ...att })
         setJobs((list) => [job, ...(list ?? []).filter((j) => j.id !== job.id)])
         setActiveId(job.id)
         void refreshJobs()
         return true
+      }
+      // Sürdürürken seçilen katman/model işe kaydedilir; sonraki çalıştırmalar da onunla gider.
+      if (mode === 'continue' && activeJob && (activeJob.tier !== opts.tier || (activeJob.model ?? null) !== opts.model)) {
+        const updated = await api.updateJob(activeJob.id, { tier: opts.tier, model: opts.model })
+        setJobs((list) => list?.map((j) => (j.id === updated.id ? updated : j)) ?? list)
       }
       const changeMode = mode === 'continue' && switchTo && switchTo !== jobMode ? switchTo : undefined
       const r = await api.send(activeId, { content: text, ...att, ...(mode === 'continue' ? { tier: opts.tier } : {}), ...(changeMode ? { mode: changeMode } : {}) })
@@ -472,12 +477,13 @@ export function StudioApp() {
 
   return (
     <ResizableSidebarProvider>
-      <AppSidebar jobs={jobs} activeId={activeId} onSelect={setActiveId} onNew={() => setActiveId(null)} onDeleted={(id) => { if (id === activeId) setActiveId(null); void refreshJobs() }} />
+      <AppSidebar jobs={jobs} activeId={activeId} onSelect={setActiveId} onNew={() => setActiveId(null)} onDeleted={(id) => { if (id === activeId) setActiveId(null); void refreshJobs() }}
+        onUpdated={(job) => setJobs((list) => list?.map((j) => (j.id === job.id ? job : j)) ?? list)} />
       <SidebarInset className="h-svh overflow-hidden">
         <header className="relative flex h-12 shrink-0 items-center gap-2 border-b px-3">
           <SidebarTrigger aria-label="Kenar çubuğunu aç/kapat" />
           <Separator orientation="vertical" className="mr-1 data-[orientation=vertical]:h-4" />
-          <h1 className={cn('min-w-0 truncate text-sm font-medium', !activeId && 'max-md:sr-only')}>{activeId ? task || 'İş' : 'Yeni iş'}</h1>
+          <h1 className={cn('min-w-0 truncate text-sm font-medium', !activeId && 'max-md:sr-only')}>{activeId ? (activeJob ? jobTitle(activeJob) : task) || 'İş' : 'Yeni iş'}</h1>
           {activeId
             ? <>
                 <ModeSwitch value={activeMode} onChange={running ? undefined : (m) => setSwitchTo(m === jobMode ? null : m)} />
@@ -578,7 +584,8 @@ export function StudioApp() {
                   </div>
                 )}
                 <Composer draft={draft} mode={mode} kind={activeMode} initialSkill={presetSkill} skills={skills} busy={offline || !!approval} canStop={running} onSubmit={submit} onStop={() => void stop()}
-                  permission={activePermission} onPermission={(p) => void changePermission(p)} />
+                  permission={activePermission} onPermission={(p) => void changePermission(p)}
+                  {...(activeJob ? { current: { id: activeJob.id, tier: activeJob.tier, model: activeJob.model ?? null } } : {})} />
                 <p className="mt-2 flex items-center justify-center gap-1.5 text-center text-xs text-muted-foreground">
                   <ShieldCheck className="size-3.5 shrink-0" aria-hidden />
                   {approval ? 'Ajan onayınızı bekliyor; yukarıdaki kartı yanıtlayın.'

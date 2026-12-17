@@ -38,11 +38,13 @@ export class JobStore {
     r.writes = r.writes.then(() => write(p)).catch(this.onWriteError)
   }
 
-  create(task: string, tier: Job['tier'], mode: Job['mode'] = 'work', projectId: string | null = null, permission: Job['permission'] = 'auto', workspaceId: string | null = null, ownerId: string | null = null): Job {
+  create(task: string, tier: Job['tier'], mode: Job['mode'] = 'work', projectId: string | null = null, permission: Job['permission'] = 'auto', workspaceId: string | null = null, ownerId: string | null = null, model: string | null = null): Job {
     const job: Job = {
       id: randomUUID(),
       task,
+      title: null,
       tier,
+      model,
       mode,
       projectId,
       workspaceId,
@@ -68,6 +70,15 @@ export class JobStore {
     const r = this.live.get(id)
     if (!r) return undefined
     r.job = { ...r.job, permission }
+    this.enqueue(r, (p) => p.saveJob({ ...r.job }))
+    return r.job
+  }
+
+  /** Ad, model ya da katman değişikliği; sonraki çalıştırma yeni modelle başlar. */
+  update(id: string, u: Partial<Pick<Job, 'title' | 'model' | 'tier'>>): Job | undefined {
+    const r = this.live.get(id)
+    if (!r) return undefined
+    r.job = { ...r.job, ...u }
     this.enqueue(r, (p) => p.saveJob({ ...r.job }))
     return r.job
   }

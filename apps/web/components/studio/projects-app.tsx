@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { Briefcase, ChevronRight, FolderKanban, MessageCircle, Plus, Trash2 } from 'lucide-react'
-import type { Job, Project } from '@setustu/shared'
+import { jobTitle, type Job, type Project } from '@setustu/shared'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -273,7 +273,7 @@ function ProjectDetail({ id, project, loading, error, onChange }: { id: string; 
                   <Link href={`/?job=${j.id}`} className="flex items-start gap-2.5 px-3 py-2.5 outline-none hover:bg-accent/50 focus-visible:bg-accent">
                     <span className="mt-1.5 flex size-4 shrink-0 justify-center"><StatusDot status={j.status} /></span>
                     <span className="min-w-0 flex-1">
-                      <span className="line-clamp-2 text-sm">{j.task}</span>
+                      <span className="line-clamp-2 text-sm">{jobTitle(j)}</span>
                       <span className="mt-0.5 flex items-center gap-1.5 text-xs text-muted-foreground">
                         {j.mode === 'chat' ? <MessageCircle className="size-3" aria-hidden /> : <Briefcase className="size-3" aria-hidden />}
                         {j.mode === 'chat' ? 'Sohbet' : 'İş'} · {STATUS_LABEL[j.status]} · {when(j.createdAt)}

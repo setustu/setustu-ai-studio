@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react'
 import { ArrowUp, FileText, Loader2, Paperclip, Square, X } from 'lucide-react'
 import { api } from '@/lib/api'
 import { cn } from '@/lib/utils'
-import type { JobMode, Permission, SkillSummary, Tier } from '@setustu/shared'
+import type { JobMode, ModelList, Permission, SkillSummary, Tier } from '@setustu/shared'
 import { Button } from '@/components/ui/button'
 import { Kbd } from '@/components/ui/kbd'
 import { PermissionSelect } from './permission-select'
@@ -18,6 +18,23 @@ export const TIERS: { value: Tier; label: string; hint: string }[] = [
   { value: 'g', label: 'Güçlü', hint: 'Zor işler, daha pahalı' },
 ]
 
+/** Bilinen ağ geçidi adlarının okunur karşılığı; bilinmeyen ad olduğu gibi gösterilir. */
+const MODEL_LABELS: Record<string, string> = {
+  'claude-haiku': 'Claude Haiku', 'claude-sonnet': 'Claude Sonnet', 'claude-opus': 'Claude Opus', chatgpt: 'ChatGPT',
+}
+export const modelLabel = (m: string) => MODEL_LABELS[m] ?? m
+
+// Model listesi oturum boyunca bir kez istenir; hata olursa sonraki açılışta yeniden denenir.
+let modelsOnce: Promise<ModelList> | null = null
+function loadModels(): Promise<ModelList> {
+  modelsOnce ??= api.models().catch((e) => { modelsOnce = null; throw e })
+  return modelsOnce
+}
+
+/** Seçici değeri: katman ('e' | 'd' | 'g') ya da 'm:<model>'. */
+type Choice = string
+const toChoice = (tier: Tier, model: string | null): Choice => (model ? `m:${model}` : tier)
+
 interface Props {
   /** Dışarıdan kutuya konacak metin (mesaj düzenleme); n her istekte değişir. */
   draft?: { text: string; n: number }
@@ -29,7 +46,9 @@ interface Props {
   kind: JobMode
   /** Katalogdan gelinirse önceden seçili skill. */
   initialSkill?: string | null
-  onSubmit(text: string, opts: { tier: Tier; skill: string | null; attachments: string[] }): Promise<boolean>
+  onSubmit(text: string, opts: { tier: Tier; model: string | null; skill: string | null; attachments: string[] }): Promise<boolean>
+  /** Açık işin katmanı ve modeli; iş değişince seçici buna döner. */
+  current?: { id: string; tier: Tier; model: string | null }
   onStop(): void
   /** İş modunda yetki düzeyi; açık işte değiştirmek hemen uygulanır. */
   permission?: Permission
@@ -61,7 +80,7 @@ export function fmtBytes(n: number): string {
   return n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${Math.round(n / 1024)} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`
 }
 
-export function Composer({ mode, kind, initialSkill, skills, busy, canStop, onSubmit, onStop, permission, onPermission, draft }: Props) {
+export function Composer({ mode, kind, initialSkill, skills, busy, canStop, onSubmit, onStop, permission, onPermission, draft, current }: Props) {
   const [text, setText] = useState('')
   // "Düzenle": mesaj metni kutuya gelir, imleç sona konur.
   useEffect(() => {
@@ -74,7 +93,23 @@ export function Composer({ mode, kind, initialSkill, skills, busy, canStop, onSu
       el.setSelectionRange(draft.text.length, draft.text.length)
     })
   }, [draft])
-  const [tier, setTier] = useState<Tier>('d')
+  const [choice, setChoice] = useState<Choice>('d')
+  const [lastTier, setLastTier] = useState<Tier>('d')
+  // İş değişince seçici o işin katman/modeline döner; yeni işte son seçim kalır.
+  const currentKey = current ? `${current.id}|${current.tier}|${current.model ?? ''}` : ''
+  useEffect(() => {
+    if (!current) return
+    setChoice(toChoice(current.tier, current.model))
+    setLastTier(current.tier)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentKey])
+  const [models, setModels] = useState<ModelList | null>(null)
+  useEffect(() => { loadModels().then(setModels).catch(() => {}) }, [])
+  const chosenModel = choice.startsWith('m:') ? choice.slice(2) : null
+  const tier: Tier = chosenModel ? lastTier : (choice as Tier)
+  // Katmanlara eşlenen adlar ayrıca listelenmez; katman takma adları (tier-e) hiç gösterilmez.
+  const extraModels = (models?.models ?? []).filter((m) => !/^tier-[edg]$/.test(m))
+  if (chosenModel && !extraModels.includes(chosenModel)) extraModels.unshift(chosenModel)
   const [skill, setSkill] = useState<string>('auto')
   useEffect(() => { if (initialSkill) setSkill(initialSkill) }, [initialSkill])
   const [sending, setSending] = useState(false)
@@ -110,7 +145,7 @@ export function Composer({ mode, kind, initialSkill, skills, busy, canStop, onSu
     const t = text.trim() || (ready.length ? (ready.length > 1 ? 'Ekteki dosyalara bak.' : 'Ekteki dosyaya bak.') : '')
     if (!t || sending || busy || uploading) return
     setSending(true)
-    const ok = await onSubmit(t, { tier, skill: skill === 'auto' ? null : skill, attachments: ready.map((f) => f.id!) })
+    const ok = await onSubmit(t, { tier, model: chosenModel, skill: skill === 'auto' ? null : skill, attachments: ready.map((f) => f.id!) })
     setSending(false)
     if (ok) { setText(''); setFiles([]) }
     area.current?.focus()
@@ -191,16 +226,31 @@ export function Composer({ mode, kind, initialSkill, skills, busy, canStop, onSu
           </Select>
         )}
         {mode !== 'steer' && (
-          <Select value={tier} onValueChange={(v) => setTier(v as Tier)}>
-            <SelectTrigger size="sm" className="h-8 border-0 shadow-none hover:bg-accent" aria-label="Model katmanı">
-              <SelectValue />
+          <Select value={choice} onValueChange={(v) => { setChoice(v); if (!v.startsWith('m:')) setLastTier(v as Tier) }}>
+            <SelectTrigger size="sm" className="h-8 max-w-44 border-0 shadow-none hover:bg-accent" aria-label="Model">
+              <SelectValue>{chosenModel ? modelLabel(chosenModel) : TIERS.find((t) => t.value === choice)?.label}</SelectValue>
             </SelectTrigger>
             <SelectContent>
-              {TIERS.map((t) => (
-                <SelectItem key={t.value} value={t.value}>
-                  {t.label}
-                </SelectItem>
-              ))}
+              <SelectGroup>
+                <SelectLabel>Katman</SelectLabel>
+                {TIERS.map((t) => (
+                  <SelectItem key={t.value} value={t.value}>
+                    <span className="flex flex-col">
+                      <span>{t.label}</span>
+                      <span className="text-xs text-muted-foreground">{models?.tiers[t.value] ? modelLabel(models.tiers[t.value]) : t.hint}</span>
+                    </span>
+                  </SelectItem>
+                ))}
+              </SelectGroup>
+              {extraModels.length > 0 && (
+                <>
+                  <SelectSeparator />
+                  <SelectGroup>
+                    <SelectLabel>Bu iş için model</SelectLabel>
+                    {extraModels.map((m) => <SelectItem key={m} value={`m:${m}`}>{modelLabel(m)}</SelectItem>)}
+                  </SelectGroup>
+                </>
+              )}
             </SelectContent>
           </Select>
         )}

@@ -4,7 +4,7 @@ import type { Job } from '@setustu/shared'
 import { compact, summarize } from './usage-stats.ts'
 
 const job = (o: Partial<Job>): Job => ({
-  id: crypto.randomUUID(), task: 't', tier: 'd', mode: 'work', projectId: null, workspaceId: null, ownerId: null, permission: 'auto', status: 'done',
+  id: crypto.randomUUID(), task: 't', title: null, tier: 'd', model: null, mode: 'work', projectId: null, workspaceId: null, ownerId: null, permission: 'auto', status: 'done',
   createdAt: new Date(2026, 11, 15, 10).toISOString(), usage: { promptTokens: 100, completionTokens: 20, costUsd: null }, ...o,
 })
 

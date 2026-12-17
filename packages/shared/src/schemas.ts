@@ -102,9 +102,17 @@ export type RegisterWorkspaces = z.infer<typeof RegisterWorkspaces>
 export const Workspace = WorkspaceInfo.extend({ device: z.string(), deviceName: z.string(), platform: z.string(), online: z.boolean() })
 export type Workspace = z.infer<typeof Workspace>
 
+/** Ağ geçidindeki model adı (claude-sonnet, chatgpt, ollama/qwen3:8b …). */
+export const ModelName = z.string().trim().min(1).max(200).regex(/^[\w.:@/-]+$/, 'Geçersiz model adı')
+
+/** İş başlığı: kullanıcı yeniden adlandırınca. */
+export const JobTitle = z.string().trim().min(1, 'Ad boş olamaz').max(200)
+
 export const CreateJobRequest = z.object({
   task: z.string().min(1).max(20_000),
   tier: Tier.default('d'),
+  /** Katman yerine doğrudan bu model. */
+  model: ModelName.optional(),
   skill: z.string().optional(),
   mode: JobMode.default('work'),
   projectId: z.string().optional(),
@@ -128,7 +136,11 @@ export type Usage = z.infer<typeof Usage>
 export const Job = z.object({
   id: z.string(),
   task: z.string(),
+  /** Kullanıcının verdiği ad; yoksa task gösterilir. */
+  title: z.string().nullable().default(null),
   tier: Tier,
+  /** İşe özel model; yoksa katmanın Ayarlar'daki modeli kullanılır. */
+  model: z.string().nullable().default(null),
   /** Eski kayıtlarda alan yok: iş modu sayılır. */
   mode: JobMode.default('work'),
   projectId: z.string().nullable().default(null),
@@ -165,6 +177,21 @@ export const SendMessageRequest = z.object({
   attachments: z.array(z.string().uuid()).max(5).optional(),
 })
 export type SendMessageRequest = z.infer<typeof SendMessageRequest>
+
+/** İşi yeniden adlandırma ve modelini değiştirme. model: null katmana döner; title: null özgün göreve döner. */
+export const UpdateJobRequest = z.object({
+  title: JobTitle.nullable().optional(),
+  model: ModelName.nullable().optional(),
+  tier: Tier.optional(),
+}).refine((u) => u.title !== undefined || u.model !== undefined || u.tier !== undefined, 'Değişiklik yok')
+export type UpdateJobRequest = z.infer<typeof UpdateJobRequest>
+
+/** Ağ geçidinin sunduğu modeller ve katmanların eşlendiği adlar. */
+export const ModelList = z.object({ models: z.array(z.string()), tiers: z.object({ e: z.string(), d: z.string(), g: z.string() }), message: z.string().nullable() })
+export type ModelList = z.infer<typeof ModelList>
+
+/** Listede gösterilecek ad. */
+export const jobTitle = (j: Pick<Job, 'task' | 'title'>): string => j.title || j.task
 
 /** Yüklenen ek (henüz bir işe bağlanmamış). */
 export const Upload = z.object({ id: z.string().uuid(), name: z.string(), bytes: z.number().int().nonnegative() })

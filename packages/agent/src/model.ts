@@ -31,7 +31,8 @@ export interface ChatResult {
 
 export interface ModelClient {
   /** onDelta verilirse yanıt akış olarak istenir; her metin parçası geldikçe çağrılır. */
-  chat(req: { tier: Tier; messages: ChatMessage[]; tools: ToolSpec[]; signal?: AbortSignal; onDelta?: (text: string) => void }): Promise<ChatResult>
+  /** model verilirse katmanın eşlendiği ad yerine o model istenir. */
+  chat(req: { tier: Tier; model?: string; messages: ChatMessage[]; tools: ToolSpec[]; signal?: AbortSignal; onDelta?: (text: string) => void }): Promise<ChatResult>
 }
 
 interface WireToolCall { id: string; type: 'function'; function: { name: string; arguments: string } }
@@ -125,9 +126,9 @@ export function gatewayClient(opts: { baseUrl: string; apiKey: string; models?: 
   const url = opts.baseUrl.replace(/\/$/, '') + '/chat/completions'
   const wait = opts.retryWaitMs ?? ((s: number) => s * 1000)
   return {
-    async chat({ tier, messages, tools, signal, onDelta }) {
+    async chat({ tier, model, messages, tools, signal, onDelta }) {
       const body = JSON.stringify({
-        model: opts.models?.[tier] || `tier-${tier}`,
+        model: model || opts.models?.[tier] || `tier-${tier}`,
         messages: messages.map(toWire),
         ...(tools.length ? { tools: tools.map((t) => ({ type: 'function', function: t })) } : {}),
         ...(onDelta ? { stream: true, stream_options: { include_usage: true } } : {}),

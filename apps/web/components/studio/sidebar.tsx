@@ -1,10 +1,10 @@
 'use client'
 import { useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
-import { MessageCircle, FolderKanban, Inbox, Languages, LayoutGrid, MoreHorizontal, Plus, Search, Settings, Trash2, Wallet, X } from 'lucide-react'
+import { MessageCircle, FolderKanban, Inbox, Languages, LayoutGrid, MoreHorizontal, Pencil, Plus, Search, Settings, Trash2, Wallet, X } from 'lucide-react'
 import { api } from '@/lib/api'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
-import type { Job } from '@setustu/shared'
+import { jobTitle, type Job } from '@setustu/shared'
 import { Kbd, KbdGroup } from '@/components/ui/kbd'
 import { Skeleton } from '@/components/ui/skeleton'
 import {
@@ -22,6 +22,8 @@ interface Props {
   onNew(): void
   /** İş silindikten sonra (etkin işse sayfa yeni işe döner). */
   onDeleted?(id: string): void
+  /** Ad değişince güncel iş. */
+  onUpdated?(job: Job): void
   /** Bulunulan sayfa menüde işaretlenir. */
   current?: NavPage
 }
@@ -35,7 +37,7 @@ const NAV: { id: NavPage; href: string; label: string; icon: typeof Settings }[]
   { id: 'bilge', href: '/bilge', label: 'Bilge çeviri', icon: Languages },
 ]
 
-export function AppSidebar({ jobs, activeId, onSelect, onNew, onDeleted, current }: Props) {
+export function AppSidebar({ jobs, activeId, onSelect, onNew, onDeleted, onUpdated, current }: Props) {
   const { state } = useSidebar()
   // Arama: başlıkta ve konuşma içeriğinde; yazmayı bırakınca sorgulanır.
   const [query, setQuery] = useState('')
@@ -64,6 +66,26 @@ export function AppSidebar({ jobs, activeId, onSelect, onNew, onDeleted, current
     setConfirming(null)
   }
   const searching = query.trim().length > 0
+  // Yeniden adlandırma: kayıt gelene kadar yeni ad hemen görünür.
+  const [editing, setEditing] = useState<string | null>(null)
+  const editingRef = useRef<string | null>(null)
+  const [renamed, setRenamed] = useState<Record<string, string | null>>({})
+  async function rename(j: Job, value: string) {
+    setEditing(null)
+    editingRef.current = null
+    const title = value.trim() || null
+    if (title === (j.title ?? null) || (title && title === j.task && !j.title)) return
+    setRenamed((r) => ({ ...r, [j.id]: title }))
+    try {
+      const updated = await api.updateJob(j.id, { title })
+      onUpdated?.(updated)
+      setDeleteError(null)
+    } catch (e) {
+      setRenamed((r) => { const { [j.id]: _, ...rest } = r; return rest })
+      setDeleteError(`Ad değiştirilemedi: ${(e as Error).message}`)
+    }
+  }
+  const nameOf = (j: Job) => (j.id in renamed ? renamed[j.id] || j.task : jobTitle(j))
   const list = (searching ? found : jobs)?.filter((j) => !hidden.has(j.id)) ?? null
   // ⌘⇧O (Windows/Linux: Ctrl+Shift+O) her sayfada yeni iş açar.
   const newRef = useRef(onNew)
@@ -158,16 +180,24 @@ export function AppSidebar({ jobs, activeId, onSelect, onNew, onDeleted, current
             )}
             {list?.map((j) => (
               <SidebarMenuItem key={j.id}>
-                <SidebarMenuButton isActive={j.id === activeId} tooltip={j.task} onClick={() => onSelect(j.id)} {...(j.id === activeId ? { 'aria-current': 'page' as const } : {})}>
+                {editing === j.id ? (
+                  <RenameInput initial={nameOf(j)} onDone={(v) => void (v === null ? (setEditing(null), editingRef.current = null) : rename(j, v))} />
+                ) : (
+                <SidebarMenuButton isActive={j.id === activeId} tooltip={nameOf(j)} onClick={() => onSelect(j.id)}
+                  onDoubleClick={() => { editingRef.current = j.id; setEditing(j.id) }} {...(j.id === activeId ? { 'aria-current': 'page' as const } : {})}>
                   <span className="flex size-4 items-center justify-center"><StatusDot status={j.status} /></span>
-                  <span className="truncate">{j.task}</span>
+                  <span className="truncate">{nameOf(j)}</span>
                   {j.mode === 'chat' && <MessageCircle className="ml-auto size-3.5 shrink-0 text-muted-foreground group-hover/menu-item:hidden" aria-label="Sohbet" />}
                 </SidebarMenuButton>
-                <DropdownMenu onOpenChange={(open) => { if (!open) setConfirming(null) }}>
+                )}
+                {editing !== j.id && <DropdownMenu onOpenChange={(open) => { if (!open) setConfirming(null) }}>
                   <DropdownMenuTrigger asChild>
-                    <SidebarMenuAction showOnHover aria-label={`${j.task}: işlemler`}><MoreHorizontal /></SidebarMenuAction>
+                    <SidebarMenuAction showOnHover aria-label={`${nameOf(j)}: işlemler`}><MoreHorizontal /></SidebarMenuAction>
                   </DropdownMenuTrigger>
-                  <DropdownMenuContent side="right" align="start" className="w-56">
+                  <DropdownMenuContent side="right" align="start" className="w-56" onCloseAutoFocus={(e) => { if (editingRef.current) e.preventDefault() }}>
+                    {confirming !== j.id && (
+                      <DropdownMenuItem onSelect={() => { editingRef.current = j.id; setEditing(j.id) }}><Pencil />Yeniden adlandır</DropdownMenuItem>
+                    )}
                     {confirming === j.id ? (
                       <>
                         <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">Konuşma ve dosyaları kalıcı olarak silinir. Geri alınamaz.</DropdownMenuLabel>
@@ -177,7 +207,7 @@ export function AppSidebar({ jobs, activeId, onSelect, onNew, onDeleted, current
                       <DropdownMenuItem variant="destructive" onSelect={(e) => { e.preventDefault(); setConfirming(j.id) }}><Trash2 />İşi sil</DropdownMenuItem>
                     )}
                   </DropdownMenuContent>
-                </DropdownMenu>
+                </DropdownMenu>}
               </SidebarMenuItem>
             ))}
             {deleteError && <p role="alert" className="px-2 py-1 text-xs text-destructive group-data-[collapsible=icon]:hidden">{deleteError}</p>}
@@ -198,5 +228,29 @@ export function AppSidebar({ jobs, activeId, onSelect, onNew, onDeleted, current
       {/* Açıkken kenar genişliği sürüklenir; kapalıyken ray açmak için kalır. */}
       {state === 'expanded' ? <SidebarResizeHandle /> : <SidebarRail />}
     </Sidebar>
+  )
+}
+
+/** Satır içi ad alanı: Enter ve odak kaybı kaydeder, Esc vazgeçer (null). */
+function RenameInput({ initial, onDone }: { initial: string; onDone(value: string | null): void }) {
+  const ref = useRef<HTMLInputElement>(null)
+  const done = useRef(false)
+  useEffect(() => {
+    const el = ref.current
+    if (!el) return
+    el.focus()
+    el.select()
+  }, [])
+  const finish = (v: string | null) => { if (done.current) return; done.current = true; onDone(v) }
+  return (
+    <SidebarInput
+      ref={ref} defaultValue={initial} maxLength={200} aria-label="İşin yeni adı"
+      className="h-8"
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') { e.preventDefault(); finish(e.currentTarget.value) }
+        if (e.key === 'Escape') { e.preventDefault(); finish(null) }
+      }}
+      onBlur={(e) => finish(e.currentTarget.value)}
+    />
   )
 }

@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import Link from 'next/link'
 import { RefreshCw } from 'lucide-react'
-import type { Job, Project, Tier } from '@setustu/shared'
+import { jobTitle, type Job, type Project, type Tier } from '@setustu/shared'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { api } from '@/lib/api'
@@ -102,7 +102,7 @@ export function UsageApp() {
                   {top.map((j) => (
                     <li key={j.id}>
                       <Link href={`/?job=${j.id}`} className="flex items-center gap-3 px-3 py-2.5 text-sm outline-none hover:bg-accent/50 focus-visible:bg-accent">
-                        <span className="min-w-0 flex-1 truncate">{j.task}</span>
+                        <span className="min-w-0 flex-1 truncate">{jobTitle(j)}</span>
                         <span className="shrink-0 text-xs text-muted-foreground">{j.mode === 'chat' ? 'Sohbet' : 'İş'}</span>
                         <span className="w-16 shrink-0 text-right font-mono text-xs tabular-nums">{compact(tokens(j))}</span>
                       </Link>
