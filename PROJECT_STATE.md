@@ -4,13 +4,14 @@
 
 - Faz 3 (MVP), Claude Code, dal `feat/faz3` (GitHub'a push edildi; depo herkese açık, sunucu IP'si depoda yok). Son iş: masaüstünde yerel çalışma alanları ve uygulama içi terminal (aşağıda).
 
-## İş silme, arama ve dosya ekleme (2026-12-17) · commit edildi, canlıya ALINMADI
+## İş silme, arama ve dosya ekleme (2026-12-17) · canlıda
 - Silme: `DELETE /api/jobs/:id` (yalnız sahibi). Çalışıyorsa durdurur; konuşma, olaylar, onaylar, iş klasörü ve arama dizini kaydı gider (pg: `delete from jobs` + cascade; dosya kalıcılığı: klasör silinir). Hafıza olguları kalır. Arayüz: kenar çubuğunda iş satırındaki "…" menüsü, iki adımlı onay.
 - Arama: `GET /api/jobs?q=`. Başlıkta Türkçe harf/aksan/büyük-küçük duyarsız eşleşme, ardından konuşma içeriği (SQLite FTS arama dizini; yalnız bitmiş ve dizinlenmiş işler). Arayüz: kenar çubuğunda "İşlerde ara" (250 ms gecikmeli).
 - Ekler: `POST /api/uploads` (çok parçalı, alan `file`), yalnız metin dosyası (UTF-8, NUL yok), en çok 2 MB, kullanıcı başına 10 bekleyen ek, bellekte 1 saat. İş açarken/mesajla `attachments: [id]`; dosya `ekler/<ad>` olarak iş klasörüne yazılır. Sohbette ya da yerel klasör işinde içerik model mesajına gömülür (toplam 30.000 karakter), sunucu işinde ajana read_file ile okuması söylenir. `user_message` olayı `attachments` taşır; arayüzde mesajın üstünde dosya etiketi (tıklayınca çıktı panelinde açılır). Mesaj kutusunda ataş düğmesi, sürükle-bırak ve yapıştırma.
 - Doğrulamalar: 7 pakette tsc temiz; server 67 (yeni `job-actions.test.ts` 4 test), web 16, agent 32, gateway 23, shared 4, desktop 20. Tarayıcıda yerelde denendi: CSV eki yüklendi, PNG reddedildi, etiket mesajda göründü ve çıktı panelinde açıldı, arama buldu/bulmadı, silme işi listeden düşürüp yeni işe döndü. Gerçek modelle denenmedi (yerelde model yok).
 - Açık riskler: PDF/görsel eki yok. Bekleyen ekler bellekte; sunucu yeniden başlarsa kaybolur (kullanıcı yeniden ekler). Yeni ve henüz dizinlenmemiş işlerin içeriği aramada çıkmaz, başlığı çıkar.
-- Sıradaki adım: kullanıcı kararıyla deploy + push.
+- Canlı: deploy edildi (sağlık denetimi geçti; `/api/uploads` ve `?q=` oturumsuz 401, yeni kod konteynerde). Gerçek modelle ek okuma canlıda henüz denenmedi.
+- Sıradaki adım: kullanıcı canlıda bir dosya ekleyip sorsun; sonraki eksik grubu seçilsin.
 
 ## Gateway kuyruğu ve akan yanıt (2026-12-16) · canlıda
 - Gateway: tek istek kilidi (her ikinci isteğe 429) kalktı. Aynı anda `concurrency` (vars. 3, `SETUSTU_GATEWAY_CONCURRENCY`) istek çalışır, fazlası en çok 20 bekleyen sıraya girer; sıra doluysa 429 + `Retry-After: 3`. Süre sıradan çıkınca başlar; bekleyen istemci ayrılırsa sıradan düşer.
