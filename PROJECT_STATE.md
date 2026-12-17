@@ -4,12 +4,14 @@
 
 - Faz 3 (MVP), Claude Code, dal `feat/faz3` (GitHub'a push edildi; depo herkese açık, sunucu IP'si depoda yok). Son iş: masaüstünde yerel çalışma alanları ve uygulama içi terminal (aşağıda).
 
-## Yedekleme (2026-12-17) · sunucuda kurulu
+## Yedekleme (2026-12-17) · sunucuda kurulu, Drive'a şifreli kopya
+- Uzak kopya açıldı: `backup.env` → `BACKUP_RCLONE_REMOTE=gdrive:setustu-studio-yedek` (rclone `drive.file` kapsamı; aynı remote'u setathlon yedeği de kullanıyor, ayrı klasör) ve age açık anahtarı. Gizli anahtar yalnız Mac'te: `~/.config/setustu-studio/yedek-age.key` (600); kullanıcının parola yöneticisine kopyalaması gerekiyor. Drive'da saklama süresi yok (--immutable, silinmez; günlük ~4 KB).
+- Doğrulama: yedek Drive'a gitti (`.age`, 4277 bayt); Drive'dan indirilip Mac'teki anahtarla çözüldü, sha256 sunucudaki arşivle aynı, 9 girdi. Sunucuda `.age` geçici dosyası kalmadı.
 - `deploy/backup.sh`: auth.json, state/, jobs/, memory.json, settings.json ve search.db (node:sqlite backup API ile tutarlı kopya) → `/opt/backups/setustu-studio/studio-<UTC>.tar.gz` + `.sha256`, root'a özel (700/600). 14 gün saklanır. home/ (CLI oturumları, anahtar taşır), guncelleme/ ve run/ dışarıda. Canlıda Postgres yok; veri Docker biriminde dosya, yazmalar atomik (tmp + rename).
 - `deploy/restore.sh <arşiv>`: tatbikat (sağlama toplamı, tüm JSON/JSONL, search.db integrity_check; ağsız konteynerde, canlıya dokunmaz). `--yes` ile gerçek geri yükleme: önce o anki yedeği alır, konteyneri durdurur, yedeklenen kısımları değiştirir, sağlığı bekler.
 - `deploy.sh` iki betiği her sürümde `/opt/stacks/setustu-studio/` klasörüne yollar. Cron (root): `40 3 * * *` → `/var/log/setustu-studio-backup.log` (diğer iki cron satırı korundu).
 - Doğrulamalar: ilk yedek alındı (9 girdi). Tatbikat geçti (1 iş, 5 olay, 2 kullanıcı, search.db ok). Bozuk arşiv sağlama toplamında yakalandı. Tam geri yükleme ayrı birimde, ağsız bir deneme konteyneriyle yapıldı: sağlıklı açıldı, 2 kullanıcı ve iş yüklendi, oturumsuz istek 401; deneme konteyneri ve birimi silindi. `--yes` yolu canlıda çalıştırılmadı (kesinti olur). İlk gece çalışması henüz olmadı.
-- Açık riskler: Yedek yalnız aynı sunucuda (disk/sunucu kaybında gider). Uzak kopya için backup.env'e `BACKUP_RCLONE_REMOTE` + `BACKUP_AGE_RECIPIENT` gerekir; sunucuda `gdrive:` rclone hedefi var ama başka bir yığına ait olabilir, kullanıcı kararı. Yedek başarısızlığı için uyarı yok (yalnız log).
+- Açık riskler: Gizli anahtar tek kopya (Mac); kullanıcı parola yöneticisine almalı. Yedek başarısızlığı için uyarı yok (yalnız log). Drive kopyaları elle temizlenmeli.
 
 ## PDF ve görsel ekleme (2026-12-17) · canlıda
 - Yükleme türü uzantıdan değil içerikten (`sniff`): PDF, PNG/JPEG/GIF/WebP, düz metin; başkası 415. Sınırlar: metin 2 MB, PDF 15 MB, görsel 3,75 MB (aşılırsa 413).

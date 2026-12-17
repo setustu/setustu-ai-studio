@@ -126,7 +126,15 @@ Bir arşivi canlı veriye dokunmadan denetlemek için:
 
 Bu komut sağlama toplamını, bütün JSON kayıtlarını ve arama dizininin bütünlüğünü denetler. Geri yüklemek için sona `--yes` eklenir. Betik önce o anki verinin yedeğini alır, konteyneri durdurur, yedeklenen dosyaları arşivdekilerle değiştirir ve sağlık denetimini bekler. Bu sırada site kısa bir süre kapalı kalır.
 
-Yedekler şimdilik yalnız bu sunucuda. Sunucu dışına kopya için `/opt/stacks/setustu-studio/backup.env` dosyasına iki değer yazılır: `BACKUP_RCLONE_REMOTE` (ör. `gdrive:setustu-studio-yedek`) ve `BACKUP_AGE_RECIPIENT` (age açık anahtarı). Arşiv sunucudan ancak şifrelenerek çıkar. Anahtar verilmezse uzak kopya atlanır.
+Her yedek ayrıca şifrelenip Google Drive'daki `setustu-studio-yedek` klasörüne kopyalanır. Ayar `/opt/stacks/setustu-studio/backup.env` dosyasındadır: `BACKUP_RCLONE_REMOTE=gdrive:setustu-studio-yedek` ve `BACKUP_AGE_RECIPIENT` (age açık anahtarı). Arşiv sunucudan ancak şifrelenerek çıkar; anahtar tanımlı değilse uzak kopya atlanır. Drive'daki kopyalar silinmez, gerekirse elle temizlenir.
+
+Şifreyi açan gizli anahtar sunucuda değil, Mac'te `~/.config/setustu-studio/yedek-age.key` dosyasındadır. Bu dosyanın bir kopyası parola yöneticisinde durmalı. Anahtar kaybolursa Drive'daki yedekler açılamaz. Drive'daki bir yedeği açmak için:
+
+```bash
+age -d -i ~/.config/setustu-studio/yedek-age.key -o studio.tar.gz studio-<zaman>.tar.gz.age
+```
+
+Açılan arşiv sunucuya kopyalanıp `restore.sh` ile denetlenir ve geri yüklenir.
 
 ## Bilinen sınırlar
 
