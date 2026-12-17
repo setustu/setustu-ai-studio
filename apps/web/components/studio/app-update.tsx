@@ -6,6 +6,13 @@ import { Button } from '@/components/ui/button'
 import { desktopBridge, type UpdateState } from '@/lib/desktop'
 import { stamp } from './time-stamp'
 
+/** Mac paketi Apple Developer ID ile imzalı değil; macOS kendi kendine güncellemeyi reddeder.
+ *  Orada "yeniden başlat" hiçbir şey yapmaz, bu yüzden yeni sürüm indirme sayfasından elle kurulur. */
+export const manualMacUpdate = () => desktopBridge()?.platform === 'darwin'
+/** İndirme sayfasını sistem tarayıcısında açar (uygulama penceresi indirmeyi engeller). */
+export const openDownloadPage = () => { window.open(`${window.location.origin}/indir`, '_blank', 'noopener') }
+const MAC_STEPS = 'İndirdiğin dosyayı aç, Setüstü AI Studio\'yu Uygulamalar klasörüne sürükleyip eskisinin yerine koy, sonra uygulamayı yeniden aç.'
+
 export function useAppUpdate(): UpdateState | null {
   const [st, setSt] = useState<UpdateState | null>(null)
   useEffect(() => {
@@ -45,7 +52,9 @@ export function AppUpdatePanel() {
         </dd>
       </dl>
       <div className="flex flex-wrap gap-2">
-        {st.status === 'ready' ? (
+        {st.status === 'ready' && manualMacUpdate() ? (
+          <Button size="sm" onClick={openDownloadPage}><Download aria-hidden />Yeni sürümü indir</Button>
+        ) : st.status === 'ready' ? (
           <Button size="sm" onClick={() => void u.install()}><RotateCw aria-hidden />Yeniden başlat ve güncelle</Button>
         ) : (
           <Button variant="outline" size="sm" onClick={() => void check()} disabled={busy || st.status === 'disabled' || st.status === 'checking' || st.status === 'downloading'}>
@@ -53,6 +62,7 @@ export function AppUpdatePanel() {
           </Button>
         )}
       </div>
+      {manualMacUpdate() && <p className="text-xs text-muted-foreground">Mac sürümü imzasız olduğu için kendini kuramıyor. Yeni sürüm çıkınca burada haber verilir. {MAC_STEPS}</p>}
     </div>
   )
 }
@@ -64,7 +74,14 @@ export function UpdateReadyNotice() {
   return (
     <div role="status" className="mx-2 mb-2 grid gap-2 rounded-lg border bg-card p-3 text-xs group-data-[collapsible=icon]:hidden">
       <p className="flex items-center gap-1.5 font-medium"><Download className="size-3.5" aria-hidden />Yeni sürüm hazır ({st.next})</p>
-      <Button size="sm" className="h-7" onClick={() => void desktopBridge()?.update?.install()}>Yeniden başlat</Button>
+      {manualMacUpdate() ? (
+        <>
+          <p className="text-muted-foreground">{MAC_STEPS}</p>
+          <Button size="sm" className="h-7" onClick={openDownloadPage}>İndirme sayfasını aç</Button>
+        </>
+      ) : (
+        <Button size="sm" className="h-7" onClick={() => void desktopBridge()?.update?.install()}>Yeniden başlat</Button>
+      )}
     </div>
   )
 }
