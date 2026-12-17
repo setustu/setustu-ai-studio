@@ -1,5 +1,12 @@
 # Proje Durumu
 
+## Arayüz: Mac güncellemesi, resim önizlemesi, seçiciler (2026-12-17) · canlıda (deploy + push)
+- Mac'te "Yeniden başlat" çalışmıyordu (imzasız paket, Squirrel kurmayı reddediyor). `app-update.tsx`: Mac'te düğme yerine "İndirme sayfasını aç" (sistem tarayıcısında /indir) ve kurulum talimatı. Arayüz sunucudan geldiği için eski kurulu uygulamalarda da geçerli. Commit `fb45c58`.
+- `composer.tsx`: görsel ekler 112 px kare önizleme (yükleniyor/hata katmanı, köşede kaldır). `project-picker.tsx` yeni; çalışma yeri ve proje seçicileri mesaj kutusunun altında, izin notu sağda; açık işte salt okunur. Commit `5e70a79`.
+- Doğrulama: web tsc temiz, 16 test geçti; yerel önizlemede 1280 px düzen, önizleme ve proje menüsü görüldü, konsol hatası yok. Canlı ekranda ve masaüstünde klasör seçici görülmedi.
+- Not: çalışma alanı `.claude/launch.json` Next'i pnpm yerine `node .../next/dist/bin/next dev setustu-ai-studio/apps/web` ile başlatıyor (pnpm bağımlılık denetimi takılıyor). Repoya girmez.
+- Sıradaki adım: kullanıcı Mac'e 0.2.1'i elle kurup Ayarlar > Yedekler'de klasör seçimini denesin; age anahtarını parola yöneticisine kopyalasın.
+
 ## Aktif işler
 
 - Faz 3 (MVP), Claude Code, dal `feat/faz3` (GitHub'a push edildi; depo herkese açık, sunucu IP'si depoda yok). Son iş: masaüstünde yerel çalışma alanları ve uygulama içi terminal (aşağıda).
