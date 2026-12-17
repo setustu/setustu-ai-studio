@@ -79,9 +79,13 @@ function MessageActions({ text, at, onEdit, align }: { text: string; at?: string
   )
 }
 
-export function UserMessage({ text, at, onEdit, attachments, onOpenFile }: {
+const IMAGE_ATTACHMENT = /\.(png|jpe?g|gif|webp)$/i
+
+export function UserMessage({ text, at, onEdit, attachments, onOpenFile, fileUrl }: {
   text: string; at?: string; onEdit?: (text: string) => void
   attachments?: AttachmentRef[]; onOpenFile?: (path: string, version: number) => void
+  /** Verilirse görsel ekler küçük önizlemeyle gösterilir. */
+  fileUrl?: (path: string, version: number) => string
 }) {
   return (
     <div className="group/msg flex flex-col items-end">
@@ -89,11 +93,18 @@ export function UserMessage({ text, at, onEdit, attachments, onOpenFile }: {
         <ul className="mb-1.5 flex max-w-[85%] flex-wrap justify-end gap-1.5" aria-label="Ekler">
           {attachments.map((a) => (
             <li key={a.path}>
+              {fileUrl && IMAGE_ATTACHMENT.test(a.path) ? (
+                <button type="button" onClick={() => onOpenFile?.(a.path, a.version)} disabled={!onOpenFile}
+                  className="block overflow-hidden rounded-lg border bg-card hover:opacity-90" aria-label={`${a.path.replace(/^ekler\//, '')} görselini aç`}>
+                  <img src={fileUrl(a.path, a.version)} alt="" loading="lazy" className="h-24 max-w-48 object-cover" />
+                </button>
+              ) : (
               <button type="button" onClick={() => onOpenFile?.(a.path, a.version)} disabled={!onOpenFile}
                 className="flex max-w-64 items-center gap-1.5 rounded-lg border bg-card px-2 py-1 text-xs hover:bg-accent disabled:hover:bg-card">
                 <FileText className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
                 <span className="truncate">{a.path.replace(/^ekler\//, '')}</span>
               </button>
+              )}
             </li>
           ))}
         </ul>
@@ -195,8 +206,9 @@ export function DecisionRow({ action, approved }: { action: string; approved: bo
   )
 }
 
-export function Feed({ feed, onOpenFile, onDecide, deciding, onEdit }: {
+export function Feed({ feed, onOpenFile, onDecide, deciding, onEdit, fileUrl }: {
   feed: FeedItem[]
+  fileUrl?: (path: string, version: number) => string
   onEdit?: (text: string) => void
   onOpenFile(path: string, version: number): void
   onDecide(id: string, approved: boolean): void
@@ -214,7 +226,7 @@ export function Feed({ feed, onOpenFile, onDecide, deciding, onEdit }: {
       continue
     }
     switch (it.k) {
-      case 'user': blocks.push({ key: it.id, node: <UserMessage text={it.text} {...(it.at ? { at: it.at } : {})} {...(onEdit ? { onEdit } : {})} {...(it.attachments ? { attachments: it.attachments } : {})} onOpenFile={onOpenFile} /> }); break
+      case 'user': blocks.push({ key: it.id, node: <UserMessage text={it.text} {...(it.at ? { at: it.at } : {})} {...(onEdit ? { onEdit } : {})} {...(it.attachments ? { attachments: it.attachments } : {})} onOpenFile={onOpenFile} {...(fileUrl ? { fileUrl } : {})} /> }); break
       case 'say': blocks.push({ key: it.id, node: <AgentMessage text={it.text} {...(it.at ? { at: it.at } : {})} /> }); break
       case 'approval':
         blocks.push({

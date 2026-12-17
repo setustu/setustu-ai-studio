@@ -1,7 +1,7 @@
 // Ajan döngüsü. Onay kapısı modelden bağımsızdır: needsApproval taşıyan her araç,
 // approve() true dönmeden çalışmaz.
 import type { JobEvent, Tier, Usage } from '@setustu/shared'
-import type { ChatMessage, ModelClient, ToolSpec } from './model.ts'
+import type { ChatMessage, ImagePart, ModelClient, ToolSpec } from './model.ts'
 import { compactHistory, type CompactOptions } from './compact.ts'
 
 export interface Tool extends ToolSpec {
@@ -18,8 +18,13 @@ export interface ApprovalAsk {
   input: Record<string, unknown>
 }
 
+/** Çalışırken gelen kullanıcı mesajı; görsel taşıyabilir. */
+export interface InboxMessage { content: string; images?: ImagePart[] }
+
 export interface RunOptions {
   task: string
+  /** Göreve eklenen görseller (kullanıcı mesajına iliştirilir). */
+  images?: ImagePart[]
   tier: Tier
   system: string
   /** Önceki konuşma (sistem mesajı dahil). Verilirse system yok sayılır ve task sona eklenir. */
@@ -31,7 +36,7 @@ export interface RunOptions {
   requiresApproval?: (tool: Tool) => boolean
   onEvent(e: JobEvent): void
   /** İş çalışırken gelen kullanıcı mesajları; her adımın başında alınır. */
-  drainInbox?: () => string[]
+  drainInbox?: () => Array<string | InboxMessage>
   signal?: AbortSignal
   maxSteps?: number
   /** Bu çalıştırmanın maliyeti bu tavanı aşarsa iş durur (ABD doları; yalnız maliyet biliniyorsa). */
@@ -64,9 +69,10 @@ export async function runAgent(o: RunOptions): Promise<RunResult> {
       return note ? [{ role: 'system', content: note }] : []
     } catch { return [] }
   }
+  const first: ChatMessage = { role: 'user', content: o.task, ...(o.images?.length ? { images: o.images } : {}) }
   let messages: ChatMessage[] = o.history?.length
-    ? [...o.history, ...(await recalled(o.task)), { role: 'user', content: o.task }]
-    : [{ role: 'system', content: o.system }, ...(await recalled(o.task)), { role: 'user', content: o.task }]
+    ? [...o.history, ...(await recalled(o.task)), first]
+    : [{ role: 'system', content: o.system }, ...(await recalled(o.task)), first]
   const byName = new Map(o.tools.map((t) => [t.name, t]))
   const specs: ToolSpec[] = o.tools.map(({ name, description, parameters }) => ({ name, description, parameters }))
   const usage: Usage = { promptTokens: 0, completionTokens: 0, costUsd: 0 }
@@ -77,7 +83,10 @@ export async function runAgent(o: RunOptions): Promise<RunResult> {
     ({ status, answer, usage: report(), steps, messages })
   const takeInbox = async () => {
     const incoming = o.drainInbox?.() ?? []
-    for (const content of incoming) messages.push(...(await recalled(content)), { role: 'user', content })
+    for (const item of incoming) {
+      const m = typeof item === 'string' ? { content: item } : item
+      messages.push(...(await recalled(m.content)), { role: 'user', content: m.content, ...(m.images?.length ? { images: m.images } : {}) })
+    }
     return incoming.length
   }
 

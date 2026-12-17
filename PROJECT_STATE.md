@@ -4,6 +4,15 @@
 
 - Faz 3 (MVP), Claude Code, dal `feat/faz3` (GitHub'a push edildi; depo herkese açık, sunucu IP'si depoda yok). Son iş: masaüstünde yerel çalışma alanları ve uygulama içi terminal (aşağıda).
 
+## PDF ve görsel ekleme (2026-12-17) · commit edildi, canlıya ALINMADI
+- Yükleme türü uzantıdan değil içerikten (`sniff`): PDF, PNG/JPEG/GIF/WebP, düz metin; başkası 415. Sınırlar: metin 2 MB, PDF 15 MB, görsel 3,75 MB (aşılırsa 413).
+- PDF: metin yüklemede `pdftotext` (poppler) ile çıkarılır. Metinsiz (taranmış) PDF ve kurulu olmayan araç 422 ile açık mesaj verir. İş klasörüne PDF ile birlikte `ekler/<ad>.pdf.txt` yazılır. Sohbette metin mesaja gömülür, işte ajana `.txt` yolu verilir. Dockerfile'a `poppler-utils` eklendi (bir sonraki deploy'da imaj yeniden kurulur).
+- Görsel: mesajla birlikte modele gider (ajan `ChatMessage.images`, kuyruğa düşen mesajlar dahil). İstek başına en çok son 4 görsel gönderilir, eskiler "[Görsel: ad] (daha önce gösterildi)" olur. Token tahmini base64'ü saymaz (görsel başına ~1600).
+- Ağ geçidi: kullanıcı mesajı OpenAI biçiminde `[text, image_url(data:…)]` parçaları kabul eder (yalnız data: adresi ve 4 tür, mesaj başına 8 görsel, görsel başına ~5 MB base64; gövde sınırı 40 MB). Claude: `--input-format stream-json` ile tek kullanıcı mesajı (metin + görsel blokları). ChatGPT: görseller geçici dosyaya yazılıp `codex exec … - --image <dosya>`; iş bitince silinir. HTTP sağlayıcılara parça olduğu gibi gider.
+- Arayüz: mesaj kutusu PDF ve görsel kabul eder, görsel ekte küçük önizleme; gönderilen mesajda görsel ekler küçük resim olarak görünür, tıklayınca çıktı panelinde açılır.
+- Doğrulamalar: 7 pakette tsc temiz; agent 35, gateway 28, shared 4, server 73 (+3 test, biri gerçek pdftotext), web 16, desktop 20. Gerçek model denemesi: canlı konteynerdeki Claude CLI (haiku) stream-json görselini okudu ("Kırmızı"); Codex `--image` yerelde okudu ("Kırmızı"); canlıda ChatGPT hesabı bağlı olmadığından orada denenmedi. Tarayıcıda yerelde: PNG + PDF yüklendi, önizleme ve mesajdaki küçük resim göründü, `fatura.pdf.txt` oluştu (yerel ağ geçidi çalışmadığı için model yanıtı yok).
+- Açık riskler: Canlıda pdftotext deploy sonrası doğrulanmalı. Görsel desteği olmayan yerel modeller (Ollama/LM Studio metin modeli) görselli istekte sağlayıcı hatası verir. Taranmış PDF için OCR yok.
+
 ## İş yeniden adlandırma ve iş başına model (2026-12-17) · canlıda
 - Ad: işe ayrı `title` alanı (task = ilk mesaj, değişmez). `PATCH /api/jobs/:id` {title, model, tier}; title: null özgün göreve döner. Arama başlık + görevde arar. Arayüz: kenar çubuğunda "…" → "Yeniden adlandır" ya da ada çift tıklama; Enter/odak kaybı kaydeder, Esc vazgeçer. Başlık, Projeler ve Kullanım ekranları da yeni adı gösterir.
 - Model: işe `model` alanı (null = katmanın Ayarlar'daki modeli). İş açarken `model` gönderilebilir; sonradan PATCH. Ajanın her model çağrısı (sıkıştırma dahil) bu adla gider. `GET /api/models`: ağ geçidinin /models listesi (60 sn önbellek; anahtar istemciye gitmez). Mesaj kutusundaki seçici: "Katman" (altında eşlendiği model) ve "Bu iş için model" grupları; sürdürürken seçilen katman/model işe kaydedilir.

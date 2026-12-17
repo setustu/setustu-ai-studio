@@ -251,3 +251,29 @@ test('kullanım bildirilmezse tahmin edilir; bildirilirse olduğu gibi kalır', 
   const real = { ...base, promptTokens: 7, completionTokens: 3 }
   assert.equal(withEstimate(real, 'x'.repeat(400)), real)
 })
+
+test('görseller OpenAI parçası olarak gider; yalnız son 4 görsel, öncekiler adıyla; tahmin base64 saymaz', async () => {
+  const { gatewayClient } = await import('./model.ts')
+  let body: { messages: Array<{ role: string; content: unknown }> } | undefined
+  const fetchImpl = (async (_u: string, init: RequestInit) => {
+    body = JSON.parse(String(init.body))
+    return Response.json({ choices: [{ message: { content: 'tamam' } }] })
+  }) as typeof fetch
+  const img = (n: string) => ({ name: n, mime: 'image/png' as const, data: 'A'.repeat(400_000) })
+  const c = gatewayClient({ baseUrl: 'http://x/v1', apiKey: 'k', fetchImpl })
+  const r = await c.chat({
+    tier: 'd', tools: [],
+    messages: [
+      { role: 'user', content: 'eski', images: [img('a.png'), img('b.png')] },
+      { role: 'user', content: 'yeni', images: [img('c.png'), img('d.png'), img('e.png')] },
+    ],
+  })
+  const [old, latest] = body!.messages
+  assert.equal(typeof old!.content, 'string')
+  assert.match(old!.content as string, /\[Görsel: a\.png\] \(daha önce gösterildi\)/)
+  const parts = latest!.content as Array<{ type: string; image_url?: { url: string } }>
+  assert.equal(parts.filter((p) => p.type === 'image_url').length, 3)
+  assert.ok(parts[2]!.image_url!.url.startsWith('data:image/png;base64,AAAA'))
+  // 1,2 MB base64 tokene sayılmaz: görsel başına ~1600.
+  assert.ok(r.promptTokens < 10_000, String(r.promptTokens))
+})

@@ -1,5 +1,7 @@
 // HTTP API. Kimlik doğrulama henüz yok (ADR 0001, açık karar 2): sunucu yalnız 127.0.0.1'de dinler.
-import { mkdir, rm } from 'node:fs/promises'
+import { execFile } from 'node:child_process'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { randomUUID } from 'node:crypto'
 import { extname, join } from 'node:path'
 import { Hono, type Context } from 'hono'
@@ -15,7 +17,7 @@ import { ProjectStore } from './projects.ts'
 import { BILGE_DEFAULT_MODEL, BilgeError, exportMarkdown, FeedbackStore, translate as bilgeTranslate } from './bilge.ts'
 import {
   approvalTool, browseTool, chatPrompt, fileTools, imageTool, visit, withProject, listFiles, planTool, readVersion, runAgent, writeVersioned, scriptTool, skillTools, systemPrompt, terminalTool,
-  SUMMARY_MARK, type ChatMessage, type CompactOptions, type ModelClient, type Sandbox,
+  SUMMARY_MARK, type ChatMessage, type CompactOptions, type ImagePart, type InboxMessage, type ModelClient, type Sandbox,
 } from '@setustu/agent'
 import { extractMemory, memoryPrompt, type MemoryStore } from './memory.ts'
 import { authRoutes, requireAuth, type AuthOptions } from './auth.ts'
@@ -60,27 +62,59 @@ export interface Deps {
   accounts?: Accounts
   /** Masaüstü uygulamalarının bildirdiği yerel çalışma klasörleri. */
   workspaces?: LocalWorkspaces
+  /** PDF metni çıkarıcı; verilmezse pdftotext. */
+  pdfText?: (data: Buffer) => Promise<string>
 }
 
 /** Çalışan işin bellekteki durumu. */
 interface RunState {
   running: boolean
-  inbox: string[]
+  inbox: Array<string | InboxMessage>
   controller?: AbortController | undefined
   history?: ChatMessage[]
   /** İş silindi: döngü bitince kayıt ve dizin güncellenmez. */
   deleted?: boolean
 }
 
-/** Bir işe bağlanmayı bekleyen yüklenmiş dosya (bellekte, 1 saat). */
-interface PendingUpload { owner: string; name: string; data: Buffer; at: number }
-const UPLOAD_MAX_BYTES = 2 * 1024 * 1024
+/** Bir işe bağlanmayı bekleyen yüklenmiş dosya (bellekte, 1 saat). PDF'in metni yüklemede çıkarılır. */
+interface PendingUpload { owner: string; name: string; data: Buffer; at: number; kind: UploadKind; text?: string; mime?: ImagePart['mime'] }
+type UploadKind = 'text' | 'pdf' | 'image'
+/** Tür başına üst sınır. Görsel: modeller ~5 MB base64 kabul eder. */
+export const UPLOAD_LIMITS: Record<UploadKind, number> = { text: 2 * 1024 * 1024, pdf: 15 * 1024 * 1024, image: 3_750_000 }
+const LIMIT_TEXT: Record<UploadKind, string> = { text: '2 MB', pdf: '15 MB', image: '3,75 MB' }
 const UPLOAD_TTL_MS = 60 * 60 * 1000
 const UPLOADS_PER_USER = 10
 /** Model mesajına gömülen ek metninin toplam sınırı (karakter). */
 const INLINE_BUDGET = 30_000
 
 /** Metin dosyası mı: geçerli UTF-8 ve NUL baytı yok. */
+/** Dosyanın türünü içeriğinden (uzantıdan değil) belirler; tanınmazsa null. */
+export function sniff(data: Buffer): { kind: 'pdf' } | { kind: 'image'; mime: ImagePart['mime'] } | { kind: 'text' } | null {
+  const head = (n: number) => data.subarray(0, n)
+  if (head(5).toString('latin1') === '%PDF-') return { kind: 'pdf' }
+  if (head(8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return { kind: 'image', mime: 'image/png' }
+  if (data[0] === 0xff && data[1] === 0xd8 && data[2] === 0xff) return { kind: 'image', mime: 'image/jpeg' }
+  if (/^GIF8[79]a$/.test(head(6).toString('latin1'))) return { kind: 'image', mime: 'image/gif' }
+  if (head(4).toString('latin1') === 'RIFF' && data.subarray(8, 12).toString('latin1') === 'WEBP') return { kind: 'image', mime: 'image/webp' }
+  return asText(data) === null ? null : { kind: 'text' }
+}
+
+/** PDF'in metnini poppler'ın pdftotext aracıyla çıkarır (ek bağımlılık yok; konteynerde kurulu). */
+export async function pdftotext(data: Buffer): Promise<string> {
+  const dir = await mkdtemp(join(tmpdir(), 'pdf-'))
+  try {
+    await writeFile(join(dir, 'in.pdf'), data)
+    return await new Promise<string>((resolve, reject) => {
+      execFile('pdftotext', ['-enc', 'UTF-8', '-layout', '-q', join(dir, 'in.pdf'), '-'], { timeout: 30_000, maxBuffer: 20 * 1024 * 1024 }, (err, stdout) => {
+        if (err) reject((err as NodeJS.ErrnoException).code === 'ENOENT' ? new Error('PDF desteği bu sunucuda kurulu değil (pdftotext yok).') : new Error('PDF okunamadı; dosya bozuk ya da şifreli olabilir.'))
+        else resolve(stdout)
+      })
+    })
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+}
+
 export function asText(data: Buffer): string | null {
   if (data.subarray(0, 8192).includes(0)) return null
   try { return new TextDecoder('utf-8', { fatal: true }).decode(data).replace(/^\uFEFF/, '') } catch { return null }
@@ -99,6 +133,7 @@ const fold = (s: string) => s.toLocaleLowerCase('tr').normalize('NFD').replace(/
 const MIME: Record<string, string> = {
   '.md': 'text/markdown; charset=utf-8', '.txt': 'text/plain; charset=utf-8', '.json': 'application/json; charset=utf-8',
   '.csv': 'text/csv; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg',
+  '.gif': 'image/gif', '.webp': 'image/webp',
   '.html': 'text/html; charset=utf-8', '.pdf': 'application/pdf',
 }
 
@@ -138,24 +173,39 @@ export function createApp(d: Deps) {
    * Ekleri iş klasörüne (ekler/) yazar. inline: içerik model mesajına gömülür (sohbet ya da yerel klasör işi,
    * ajan sunucudaki iş klasörünü okuyamaz); değilse ajana read_file ile okuması söylenir.
    */
-  async function attach(id: string, files: PendingUpload[], inline: boolean): Promise<{ paths: string[]; note: string }> {
-    if (!files.length) return { paths: [], note: '' }
+  async function attach(id: string, files: PendingUpload[], inline: boolean): Promise<{ paths: string[]; note: string; images: ImagePart[] }> {
+    if (!files.length) return { paths: [], note: '', images: [] }
     const paths: string[] = []
+    const readable: string[] = []
+    const images: ImagePart[] = []
     let budget = INLINE_BUDGET
     let note = ''
     for (const f of files) {
       const w = await writeVersioned(jobDir(id), `ekler/${f.name}`, f.data)
       store.emit(id, { type: 'file', ...w })
       paths.push(w.path)
+      if (f.kind === 'image') {
+        images.push({ name: w.path, mime: f.mime!, data: f.data.toString('base64') })
+        continue
+      }
+      const text = f.kind === 'pdf' ? f.text ?? '' : asText(f.data) ?? ''
+      let at = w.path
+      if (f.kind === 'pdf') {
+        // Ajan PDF'i okuyamaz: çıkarılan metin yanına .txt olarak yazılır.
+        const t = await writeVersioned(jobDir(id), `ekler/${f.name}.txt`, text)
+        store.emit(id, { type: 'file', ...t })
+        at = t.path
+      }
+      readable.push(at)
       if (inline) {
-        const text = asText(f.data) ?? ''
         const part = text.slice(0, Math.max(0, budget))
         budget -= part.length
-        note += `\n\n--- Ekli dosya: ${w.path}${part.length < text.length ? ' (kırpıldı)' : ''} ---\n${part}\n--- ${w.path} sonu ---`
+        note += `\n\n--- Ekli dosya: ${w.path}${f.kind === 'pdf' ? ' (PDF metni)' : ''}${part.length < text.length ? ' (kırpıldı)' : ''} ---\n${part}\n--- ${w.path} sonu ---`
       }
     }
-    if (!inline) note = `\n\n(Ekli dosyalar iş klasöründe; gerekirse read_file ile oku: ${paths.join(', ')})`
-    return { paths, note }
+    if (!inline && readable.length) note = `\n\n(Ekli dosyalar iş klasöründe; gerekirse read_file ile oku: ${readable.join(', ')})`
+    if (images.length) note += `\n\n(Ekli görseller bu mesajda: ${images.map((i) => i.name).join(', ')})`
+    return { paths, note, images }
   }
 
   // Kullanıcı yalıtımı. Giriş kapalıyken tek yerel kullanıcı her şeyi görür.
@@ -305,7 +355,7 @@ const ASK_TOOLS = new Set(['write_file', 'generate_image', 'run_command', 'run_s
   }
 
   /** system: yalnız ilk çalıştırmada kullanılır; sürdürmede konuşma geçmişindeki sistem metni geçerlidir. */
-  function run(id: string, task: string, tier: Tier, mode: JobMode = 'work', system?: string): void {
+  function run(id: string, task: string, tier: Tier, mode: JobMode = 'work', system?: string, images: ImagePart[] = []): void {
     const s = state(id)
     s.running = true
     s.controller = new AbortController()
@@ -320,6 +370,7 @@ const ASK_TOOLS = new Set(['write_file', 'generate_image', 'run_command', 'run_s
         if (history?.[0]?.role === 'system') history[0] = { role: 'system', content: withMemory(history[0].content, owner) }
         const r = await runAgent({
           task,
+          ...(images.length ? { images } : {}),
           tier,
           system: withMemory(system ?? (mode === 'chat' ? chatPrompt() : systemPrompt(d.registry.list())), owner),
           ...(recall ? { recall: (q: string) => recall(q, id) } : {}),
@@ -356,8 +407,8 @@ const ASK_TOOLS = new Set(['write_file', 'generate_image', 'run_command', 'run_s
       if (s.deleted) return
       void reindex(id).catch(() => {})
       // Döngü bittikten hemen sonra gelen mesaj kaybolmasın.
-      const late = s.inbox.splice(0)
-      if (late.length) run(id, late.join('\n\n'), tier, mode)
+      const late = s.inbox.splice(0).map((m) => (typeof m === 'string' ? { content: m } : m))
+      if (late.length) run(id, late.map((m) => m.content).join('\n\n'), tier, mode, undefined, late.flatMap((m) => m.images ?? []))
     })()
   }
 
@@ -393,7 +444,7 @@ const ASK_TOOLS = new Set(['write_file', 'generate_image', 'run_command', 'run_s
     const att = await attach(job.id, pending, mode === 'chat' || !!workspace)
     store.emit(job.id, { type: 'user_message', content: task, ...(att.paths.length ? { attachments: att.paths } : {}) })
     const prompt = (skill && mode === 'work' ? `${task}\n\n(Kullanılacak skill: ${skill})` : task) + att.note
-    run(job.id, prompt, tier, mode, system)
+    run(job.id, prompt, tier, mode, system, att.images)
     return c.json(job, 201)
   })
 
@@ -626,7 +677,7 @@ const ASK_TOOLS = new Set(['write_file', 'generate_image', 'run_command', 'run_s
     store.emit(id, { type: 'user_message', content: parsed.data.content, ...(att.paths.length ? { attachments: att.paths } : {}) })
     const content = parsed.data.content + att.note
     if (s.running) {
-      s.inbox.push(content)
+      s.inbox.push(att.images.length ? { content, images: att.images } : content)
       return c.json({ mode: 'steered' as const })
     }
     let mode = job.mode
@@ -643,7 +694,7 @@ const ASK_TOOLS = new Set(['write_file', 'generate_image', 'run_command', 'run_s
       store.setMode(id, want)
       mode = want
     }
-    run(id, content, parsed.data.tier ?? job.tier, mode)
+    run(id, content, parsed.data.tier ?? job.tier, mode, undefined, att.images)
     return c.json({ mode: 'continued' as const })
   })
 
@@ -677,14 +728,23 @@ const ASK_TOOLS = new Set(['write_file', 'generate_image', 'run_command', 'run_s
     const form = await c.req.parseBody().catch(() => null)
     const file = form?.['file']
     if (!(file instanceof File)) return c.json({ error: 'Dosya yok' }, 400)
-    if (file.size > UPLOAD_MAX_BYTES) return c.json({ error: 'Dosya 2 MB sınırını aşıyor' }, 413)
+    if (file.size > UPLOAD_LIMITS.pdf) return c.json({ error: `Dosya ${LIMIT_TEXT.pdf} sınırını aşıyor` }, 413)
     const data = Buffer.from(await file.arrayBuffer())
-    if (asText(data) === null) {
-      return c.json({ error: 'Şimdilik yalnız metin dosyaları eklenebilir (txt, md, csv, json, kod…). PDF ve görsel desteği yok.' }, 415)
+    const kind = sniff(data)
+    if (!kind) {
+      return c.json({ error: 'Bu dosya türü eklenemez. Metin dosyası (txt, md, csv, json, kod…), PDF ya da görsel (PNG, JPEG, GIF, WebP) ekleyin.' }, 415)
+    }
+    if (data.length > UPLOAD_LIMITS[kind.kind]) {
+      return c.json({ error: `${kind.kind === 'image' ? 'Görsel' : kind.kind === 'pdf' ? 'PDF' : 'Dosya'} ${LIMIT_TEXT[kind.kind]} sınırını aşıyor` }, 413)
+    }
+    let text: string | undefined
+    if (kind.kind === 'pdf') {
+      try { text = (await (d.pdfText ?? pdftotext)(data)).trim() } catch (e) { return c.json({ error: (e as Error).message }, 422) }
+      if (!text) return c.json({ error: 'Bu PDF\'te okunabilir metin yok (taranmış sayfa olabilir). Sayfaları görsel olarak ekleyin.' }, 422)
     }
     const id = randomUUID()
     const name = safeName(file.name)
-    uploads.set(id, { owner, name, data, at: Date.now() })
+    uploads.set(id, { owner, name, data, at: Date.now(), kind: kind.kind, ...(text !== undefined ? { text } : {}), ...(kind.kind === 'image' ? { mime: kind.mime } : {}) })
     return c.json({ id, name, bytes: data.length }, 201)
   })
 

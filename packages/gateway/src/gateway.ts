@@ -43,7 +43,11 @@ export const DEFAULT_MODEL = 'claude-sonnet'
 export const OPENAI_DEFAULT = 'openai/gpt-4.1-mini'
 export const LOCAL = { ollama: 'http://127.0.0.1:11434', lmstudio: 'http://127.0.0.1:1234' } as const
 const OPENAI = 'https://api.openai.com'
-const MAX_BODY = 2_000_000
+/** Görseller base64 geldiği için üst sınır yüksek; metin içeriği yine kısa tutulur. */
+const MAX_BODY = 40_000_000
+const MAX_IMAGES = 8
+const MAX_IMAGE_B64 = 7_000_000
+const IMAGE_URL = /^data:(image\/(?:png|jpeg|gif|webp));base64,([A-Za-z0-9+/]+={0,2})$/
 const ROLES = new Set(['system', 'developer', 'user', 'assistant'])
 const CLAUDE_SYSTEM = 'Respond to the last user in the JSON conversation. Follow system and developer messages.'
 const IMAGE_PREFIX = 'Generate exactly one image with your image generation tool. Do not run shell commands, do not write or edit files and do not ask questions.\n'
@@ -94,8 +98,12 @@ export type Route =
   | { kind: 'http'; provider: HttpProvider; upstream: string }
 
 export interface ToolCall { id: string; type: 'function'; function: { name: string; arguments: string } }
+/** Kullanıcı mesajı parçası (OpenAI biçimi); görsel yalnız data: adresiyle. */
+export type ContentPart = { type: 'text'; text: string } | { type: 'image_url'; image_url: { url: string } }
+
 export type Message =
-  | { role: 'system' | 'developer' | 'user'; content: string }
+  | { role: 'system' | 'developer'; content: string }
+  | { role: 'user'; content: string | ContentPart[] }
   | { role: 'assistant'; content: string | null; tool_calls?: ToolCall[] }
   | { role: 'tool'; tool_call_id: string; content: string }
 export interface ToolDef { type: 'function'; function: { name: string; description?: string; parameters?: Record<string, unknown> } }
@@ -296,7 +304,7 @@ export function createGateway(d: GatewayDeps) {
     let body = ''
     for await (const part of req as AsyncIterable<string>) {
       body += part
-      if (body.length > MAX_BODY) throw new GatewayError(413, 'İstek gövdesi çok büyük (en çok 200.000 karakter)')
+      if (body.length > MAX_BODY) throw new GatewayError(413, 'İstek gövdesi çok büyük (en çok 40 MB)')
     }
     return body
   }
@@ -324,6 +332,17 @@ export function createGateway(d: GatewayDeps) {
         const ok = Array.isArray(m.tool_calls) && m.tool_calls.every((c) => isObj(c) && typeof c.id === 'string' && isObj(c.function)
           && typeof c.function.name === 'string' && typeof c.function.arguments === 'string')
         if (!ok || (m.content !== null && typeof m.content !== 'string')) throw new GatewayError(400, 'assistant tool_calls biçimi geçersiz')
+      } else if (m.role === 'user' && Array.isArray(m.content)) {
+        let images = 0
+        for (const part of m.content) {
+          if (isObj(part) && part.type === 'text' && typeof part.text === 'string') continue
+          const url = isObj(part) && part.type === 'image_url' && isObj(part.image_url) ? part.image_url.url : undefined
+          const hit = typeof url === 'string' ? IMAGE_URL.exec(url) : null
+          if (!hit) throw new GatewayError(400, 'Mesaj parçası text ya da data:image/(png|jpeg|gif|webp);base64 adresli image_url olmalı')
+          if (hit[2]!.length > MAX_IMAGE_B64) throw new GatewayError(413, 'Görsel çok büyük (en çok yaklaşık 5 MB)')
+          images++
+        }
+        if (images > MAX_IMAGES) throw new GatewayError(400, `Bir mesajda en çok ${MAX_IMAGES} görsel olabilir`)
       } else if (!ROLES.has(m.role) || typeof m.content !== 'string') {
         throw new GatewayError(400, 'Her mesajda role (system, developer, user, assistant, tool) ve metin content olmalı')
       }
@@ -583,13 +602,27 @@ export function createGateway(d: GatewayDeps) {
     return { child, closed, stderr: () => stderr }
   }
 
-  async function runClaude(cli: string, messages: Message[], onText: ((text: string) => void) | undefined, signal: AbortSignal, prefix = ''): Promise<{ text: string; usage: TokenUsage }> {
+  async function runClaude(cli: string, all: Message[], onText: ((text: string) => void) | undefined, signal: AbortSignal, prefix = ''): Promise<{ text: string; usage: TokenUsage }> {
+    const { messages, images } = splitImages(all)
     const p = launch('claude', [
       '-p', '--model', cli, '--tools', '', '--strict-mcp-config', '--disable-slash-commands', '--no-session-persistence',
       '--verbose', '--output-format', 'stream-json', '--include-partial-messages', '--system-prompt', CLAUDE_SYSTEM,
+      // Görsel varsa istem tek bir stream-json kullanıcı mesajı olarak gider: metin + görsel blokları.
+      ...(images.length ? ['--input-format', 'stream-json'] : []),
     ], cliEnv(d.env, d.claudeDir), signal)
     const input = prefix + JSON.stringify(messages)
-    p.child.stdin?.end(input)
+    p.child.stdin?.end(images.length
+      ? JSON.stringify({
+        type: 'user',
+        message: {
+          role: 'user',
+          content: [
+            { type: 'text', text: input },
+            ...images.flatMap((img, i) => [{ type: 'text', text: `[görsel ${i + 1}]` }, { type: 'image', source: { type: 'base64', media_type: img.mime, data: img.data } }]),
+          ],
+        },
+      }) + '\n'
+      : input)
     let result: { result?: unknown; is_error?: unknown; usage?: unknown } | undefined
     if (p.child.stdout) {
       for await (const line of createInterface({ input: p.child.stdout, crlfDelay: Infinity })) {
@@ -607,13 +640,32 @@ export function createGateway(d: GatewayDeps) {
     return { text, usage: claudeUsage(result.usage) ?? estimateUsage(input + CLAUDE_SYSTEM, text) }
   }
 
-  async function runCodex(messages: Message[], signal: AbortSignal, prefix = CODEX_PREFIX): Promise<{ text: string; usage: TokenUsage }> {
+  async function runCodex(all: Message[], signal: AbortSignal, prefix = CODEX_PREFIX): Promise<{ text: string; usage: TokenUsage }> {
     const env = cliEnv(d.env)
     await requireChatgpt(env, signal)
+    const { messages, images } = splitImages(all)
+    // Codex görseli dosyadan okur: geçici klasöre yazılır, iş bitince silinir.
+    const tmp = images.length ? await mkdtemp(join(d.cwd, 'img-')) : ''
+    const files: string[] = []
+    for (const [i, img] of images.entries()) {
+      const f = join(tmp, `gorsel-${i + 1}.${img.mime.split('/')[1]}`)
+      await writeFile(f, Buffer.from(img.data, 'base64'))
+      files.push(f)
+    }
+    try {
+      return await codexText(messages, files, env, signal, prefix)
+    } finally {
+      if (tmp) await rm(tmp, { recursive: true, force: true })
+    }
+  }
+
+  async function codexText(messages: Message[], images: string[], env: NodeJS.ProcessEnv, signal: AbortSignal, prefix: string): Promise<{ text: string; usage: TokenUsage }> {
     const p = launch('codex', [
       'exec', '--ignore-user-config', '--ignore-rules', '--skip-git-repo-check', '--ephemeral', '--sandbox', 'read-only',
       '-c', 'forced_login_method="chatgpt"', '-c', 'web_search="disabled"',
       ...['shell_tool', 'apps', 'plugins', 'multi_agent'].flatMap((f) => ['--disable', f]), '-',
+      // İstem konumsal '-' ile stdin'den; görseller ondan sonra (çok değerli seçenek '-'yi yutmasın).
+      ...images.flatMap((f) => ['--image', f]),
     ], env, signal)
     const input = prefix + JSON.stringify(messages)
     p.child.stdin?.end(input)
@@ -675,6 +727,28 @@ export function createGateway(d: GatewayDeps) {
     /** Kapanışta etkin istekleri iptal eder. */
     abort() { for (const c of active) c.abort(new GatewayError(503, 'Gateway kapanıyor')) },
   }
+}
+
+/** CLI'ya giden görsel. */
+export interface CliImage { mime: string; data: string }
+
+/**
+ * CLI'lar konuşmayı JSON metin olarak alır: görsel parçaları "[görsel N ekte]" yazısına çevrilir,
+ * görseller sırayla ayrıca verilir (Claude: stream-json görsel bloğu, Codex: --image dosyası).
+ */
+export function splitImages(messages: Message[]): { messages: Message[]; images: CliImage[] } {
+  const images: CliImage[] = []
+  const out = messages.map((m): Message => {
+    if (m.role !== 'user' || typeof m.content === 'string') return m
+    const text = m.content.map((part) => {
+      if (part.type === 'text') return part.text
+      const hit = IMAGE_URL.exec(part.image_url.url)!
+      images.push({ mime: hit[1]!, data: hit[2]! })
+      return `[görsel ${images.length} ekte]`
+    }).join('\n')
+    return { role: 'user', content: text }
+  })
+  return { messages: out, images }
 }
 
 /** Bir çağrının token kullanımı. */

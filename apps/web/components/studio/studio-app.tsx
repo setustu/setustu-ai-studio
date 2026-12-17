@@ -273,6 +273,8 @@ export function StudioApp() {
   const shownWorkspaceId = activeJob ? activeJob.workspaceId ?? null : newMode === 'work' ? newWorkspace : null
   const shownWorkspace = shownWorkspaceId ? workspaces.list.find((w) => w.id === shownWorkspaceId) ?? null : null
 
+  const attachmentUrl = (p: string, v: number) => api.fileUrl(activeId ?? '', p, v)
+
   async function submit(text: string, opts: { tier: Tier; model: string | null; skill: string | null; attachments: string[] }): Promise<boolean> {
     const att = opts.attachments.length ? { attachments: opts.attachments } : {}
     setNotice(null)
@@ -539,9 +541,9 @@ export function StudioApp() {
             <div ref={scroller} className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto">
               {activeId ? (
                 <div className="mx-auto grid w-full max-w-3xl grid-cols-[minmax(0,1fr)] gap-5 px-4 pt-6 pb-8 md:px-8">
-                  {task && <UserMessage text={task} onEdit={editMessage} {...(firstAt(view.feed, task) ? { at: firstAt(view.feed, task)! } : {})} {...(firstAttachments(view.feed, task) ? { attachments: firstAttachments(view.feed, task)! } : {})} onOpenFile={openFile} />}
+                  {task && <UserMessage text={task} onEdit={editMessage} {...(firstAt(view.feed, task) ? { at: firstAt(view.feed, task)! } : {})} {...(firstAttachments(view.feed, task) ? { attachments: firstAttachments(view.feed, task)! } : {})} onOpenFile={openFile} fileUrl={attachmentUrl} />}
                   {view.plan.length > 0 && <PlanCard plan={view.plan} />}
-                  <Feed feed={dropFirstUser(view.feed, task)} onEdit={editMessage} onOpenFile={openFile} onDecide={(id, a) => void decide(id, a)} deciding={deciding} />
+                  <Feed feed={dropFirstUser(view.feed, task)} onEdit={editMessage} onOpenFile={openFile} fileUrl={attachmentUrl} onDecide={(id, a) => void decide(id, a)} deciding={deciding} />
                   {view.draft && <div aria-live="off"><AgentMessage text={view.draft} streaming /></div>}
                   {running && !approval && !view.draft && (
                     <div className="flex items-center gap-2 pl-9 text-sm text-muted-foreground" role="status">

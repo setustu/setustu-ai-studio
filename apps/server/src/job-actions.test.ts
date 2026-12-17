@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { ChatMessage, ModelClient, Sandbox } from '@setustu/agent'
 import type { Registry } from '@setustu/skills'
-import { asText, createApp, safeName } from './app.ts'
+import { asText, createApp, pdftotext, safeName, sniff } from './app.ts'
 import { AuthStore, COOKIE } from './auth.ts'
 import { filePersistence } from './file-persistence.ts'
 import { ProjectStore } from './projects.ts'
@@ -24,7 +24,8 @@ async function setup() {
   await store.setUser('uye@ornek.test', 'gizli-parola-5678')
   const jobsDir = await mkdtemp(join(tmpdir(), 'jobs-'))
   const persistence = await filePersistence(await mkdtemp(join(tmpdir(), 'state-')))
-  const { app } = createApp({ registry, model, sandbox, persistence, projects: ProjectStore.memory(), jobsDir, allowedOrigins: [], auth: { store } })
+  const { app } = createApp({ registry, model, sandbox, persistence, projects: ProjectStore.memory(), jobsDir, allowedOrigins: [], auth: { store },
+    pdfText: async (data: Buffer) => (data.includes('BOS') ? '  ' : 'Fatura toplamı 1.250 TL') })
   const cookie = async (email: string, password: string) => {
     const r = await app.request('/api/auth/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email, password }) })
     return `${COOKIE}=${/studio_oturum=([^;]+)/.exec(r.headers.get('set-cookie') ?? '')![1]}`
@@ -69,9 +70,9 @@ test('iş arama: başlıkta Türkçe harf ve büyük/küçük farkı gözetmeden
   assert.deepEqual(await find(a, 'yok-boyle-bir-sey'), [])
 })
 
-test('dosya ekleme: metin eki iş klasörüne yazılır, sohbette mesaja gömülür; ikili dosya reddedilir', async () => {
+test('dosya ekleme: metin eki iş klasörüne yazılır, sohbette mesaja gömülür; tanınmayan ikili dosya reddedilir', async () => {
   const { a, b, req, create, settle, upload, jobsDir, seen } = await setup()
-  assert.equal((await upload(a, 'resim.png', new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0, 0, 1]))).status, 415)
+  assert.equal((await upload(a, 'arsiv.zip', new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0, 0, 0xff]))).status, 415)
   const up = (await (await upload(a, '../../veri.csv', 'ad,adet\nçay,3\n')).json()) as { id: string; name: string }
   assert.equal(up.name, 'veri.csv')
   // Başkasının eki kullanılamaz.
@@ -87,11 +88,50 @@ test('dosya ekleme: metin eki iş klasörüne yazılır, sohbette mesaja gömül
   assert.match(events, /"attachments":\["ekler\/veri.csv"\]/)
 })
 
+const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC', 'base64')
+
+test('görsel eki: modele görsel olarak gider, iş klasörüne yazılır; sınır aşan görsel 413', async () => {
+  const { a, req, create, settle, upload, jobsDir, seen } = await setup()
+  const big = new Uint8Array(3_750_001); big.set(PNG)
+  assert.equal((await upload(a, 'buyuk.png', big)).status, 413)
+  const up = (await (await upload(a, 'ekran.png', new Uint8Array(PNG))).json()) as { id: string }
+  const job = await create(a, { task: 'Bu ekranda ne var?', mode: 'chat', attachments: [up.id] })
+  await settle()
+  assert.ok(existsSync(join(jobsDir, job.id, 'ekler', 'ekran.png')))
+  const asked = seen.at(-1)!.filter((m) => m.role === 'user').at(-1)! as { content: string; images?: { name: string; mime: string; data: string }[] }
+  assert.deepEqual(asked.images, [{ name: 'ekler/ekran.png', mime: 'image/png', data: PNG.toString('base64') }])
+  assert.match(asked.content, /Ekli görseller bu mesajda: ekler\/ekran\.png/)
+  // Sonraki mesajda yeni görsel de aynı yoldan gider.
+  const up2 = (await (await upload(a, 'ikinci.png', new Uint8Array(PNG))).json()) as { id: string }
+  await req(a, `/api/jobs/${job.id}/messages`, { method: 'POST', body: JSON.stringify({ content: 'Peki bu?', attachments: [up2.id] }) })
+  await settle()
+  const next = seen.at(-1)!.filter((m) => m.role === 'user').at(-1)! as { images?: { name: string }[] }
+  assert.deepEqual(next.images?.map((i) => i.name), ['ekler/ikinci.png'])
+})
+
+test('PDF eki: metni çıkarılır, .txt kopyası yazılır, sohbette mesaja gömülür; metinsiz PDF 422', async () => {
+  const { a, create, settle, upload, jobsDir, seen } = await setup()
+  assert.equal((await upload(a, 'tarama.pdf', '%PDF-1.7 BOS')).status, 422)
+  const up = (await (await upload(a, 'fatura.pdf', '%PDF-1.7 icerik')).json()) as { id: string }
+  const job = await create(a, { task: 'Toplam ne?', mode: 'chat', attachments: [up.id] })
+  await settle()
+  assert.ok(existsSync(join(jobsDir, job.id, 'ekler', 'fatura.pdf')))
+  assert.ok(existsSync(join(jobsDir, job.id, 'ekler', 'fatura.pdf.txt')))
+  const asked = seen.at(-1)!.filter((m) => m.role === 'user').at(-1)!
+  assert.ok(asked.content?.includes('Fatura toplamı 1.250 TL') && asked.content.includes('(PDF metni)'))
+})
+
 test('ek yardımcıları: güvenli ad ve metin denetimi', () => {
   assert.equal(safeName('..\\gizli/../a:b?.md'), 'ab.md')
   assert.equal(safeName('...'), 'ek.txt')
   assert.equal(asText(Buffer.from('﻿merhaba')), 'merhaba')
   assert.equal(asText(Buffer.from([0xff, 0xfe, 0x00])), null)
+  assert.deepEqual(sniff(PNG), { kind: 'image', mime: 'image/png' })
+  assert.deepEqual(sniff(Buffer.from([0xff, 0xd8, 0xff, 0xe0])), { kind: 'image', mime: 'image/jpeg' })
+  assert.deepEqual(sniff(Buffer.from('GIF89a....')), { kind: 'image', mime: 'image/gif' })
+  assert.deepEqual(sniff(Buffer.from('RIFF\0\0\0\0WEBPVP8 ')), { kind: 'image', mime: 'image/webp' })
+  assert.deepEqual(sniff(Buffer.from('%PDF-1.4')), { kind: 'pdf' })
+  assert.deepEqual(sniff(Buffer.from('düz metin')), { kind: 'text' })
 })
 
 test('yeniden adlandırma: başlık değişir, ilk mesaj (task) aynı kalır, aramada bulunur; başkası değiştiremez', async () => {
@@ -131,4 +171,24 @@ test('iş başına model: açarken ve sonradan seçilir, model çağrısına gid
   assert.equal(asked.at(-1), undefined)
   assert.equal((await persistence.loadJob(job.id))?.tier, 'g')
   assert.equal((await req(a, '/api/jobs', { method: 'POST', body: JSON.stringify({ task: 'x', model: '../x y' }) })).status, 400)
+})
+
+test('pdftotext: gerçek araçla metin çıkarır (araç kuruluysa)', { skip: !process.env.PATH?.split(':').some((p) => existsSync(join(p, 'pdftotext'))) }, async () => {
+  // En küçük geçerli PDF: tek sayfa, "Merhaba PDF" yazısı.
+  const body = 'BT /F1 24 Tf 72 700 Td (Merhaba PDF) Tj ET'
+  const objs = [
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>',
+    `<< /Length ${body.length} >>\nstream\n${body}\nendstream`,
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+  ]
+  let pdf = '%PDF-1.4\n'
+  const offsets: number[] = []
+  objs.forEach((o, i) => { offsets.push(pdf.length); pdf += `${i + 1} 0 obj\n${o}\nendobj\n` })
+  const xref = pdf.length
+  pdf += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n${offsets.map((o) => `${String(o).padStart(10, '0')} 00000 n \n`).join('')}`
+  pdf += `trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`
+  assert.match(await pdftotext(Buffer.from(pdf)), /Merhaba PDF/)
+  await assert.rejects(pdftotext(Buffer.from('%PDF-bozuk')), /PDF okunamadı/)
 })

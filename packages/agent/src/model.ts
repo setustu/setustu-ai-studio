@@ -9,8 +9,12 @@ export interface ToolCall {
   arguments: string
 }
 
+/** Kullanıcı mesajına eklenen görsel (base64, data: öneki olmadan). */
+export interface ImagePart { name: string; mime: 'image/png' | 'image/jpeg' | 'image/gif' | 'image/webp'; data: string }
+
 export type ChatMessage =
-  | { role: 'system' | 'user'; content: string }
+  | { role: 'system'; content: string }
+  | { role: 'user'; content: string; images?: ImagePart[] }
   | { role: 'assistant'; content: string | null; tool_calls?: ToolCall[] }
   | { role: 'tool'; tool_call_id: string; content: string }
 
@@ -37,7 +41,25 @@ export interface ModelClient {
 
 interface WireToolCall { id: string; type: 'function'; function: { name: string; arguments: string } }
 
-function toWire(m: ChatMessage): Record<string, unknown> {
+/** Bir istekte modele giden en çok görsel; daha eskiler yer tutucu metinle kalır (her çağrıda yeniden gönderilir). */
+export const MAX_WIRE_IMAGES = 4
+
+/** Görsel başına kabaca token (tahmin için). */
+const IMAGE_TOKENS = 1600
+
+function toWire(m: ChatMessage, sendImages = true): Record<string, unknown> {
+  if (m.role === 'user' && m.images?.length) {
+    const label = (i: ImagePart) => `[Görsel: ${i.name}]`
+    if (!sendImages) return { role: 'user', content: `${m.content}\n${m.images.map((i) => `${label(i)} (daha önce gösterildi)`).join('\n')}` }
+    return {
+      role: 'user',
+      content: [
+        { type: 'text', text: m.content },
+        ...m.images.flatMap((i) => [{ type: 'text', text: label(i) }, { type: 'image_url', image_url: { url: `data:${i.mime};base64,${i.data}` } }]),
+      ],
+    }
+  }
+  if (m.role === 'user') return { role: 'user', content: m.content }
   if (m.role === 'assistant' && m.tool_calls?.length) {
     return {
       role: 'assistant',
@@ -71,11 +93,29 @@ export function gatewayMessage(status: number, body: string): string {
   return `Model yanıt vermedi (${status}): ${msg.slice(0, 300)}`
 }
 
+/** Yalnız son MAX_WIRE_IMAGES görsel gerçekten gönderilir; öncekiler adıyla anılır. */
+function wireMessages(messages: ChatMessage[]): Record<string, unknown>[] {
+  let left = MAX_WIRE_IMAGES
+  const send = new Set<number>()
+  for (let i = messages.length - 1; i >= 0 && left > 0; i--) {
+    const m = messages[i]!
+    if (m.role === 'user' && m.images?.length && m.images.length <= left) { send.add(i); left -= m.images.length }
+  }
+  return messages.map((m, i) => toWire(m, send.has(i)))
+}
+
+/** İstek gövdesindeki görsel verisi tahminde karakter olarak sayılmaz; görsel başına sabit token eklenir. */
+function textChars(body: string): number {
+  let chars = body.length
+  for (const m of body.matchAll(/data:image\/[a-z]+;base64,([A-Za-z0-9+/=]+)/g)) chars += IMAGE_TOKENS * 4 - m[0].length
+  return Math.max(0, chars)
+}
+
 /** Ağ geçidi kullanım bildirmezse kabaca tahmin (4 karakter ≈ 1 token); sayaç ve token tavanı boş kalmasın. */
 export function withEstimate(r: ChatResult, requestBody: string): ChatResult {
   if (r.promptTokens + r.completionTokens > 0) return r
   const out = (r.content ?? '') + r.toolCalls.map((c) => c.name + c.arguments).join('')
-  return { ...r, promptTokens: Math.ceil(requestBody.length / 4), completionTokens: Math.ceil(out.length / 4) }
+  return { ...r, promptTokens: Math.ceil(textChars(requestBody) / 4), completionTokens: Math.ceil(out.length / 4) }
 }
 
 /** OpenAI uyumlu SSE akışını okur: metni parça parça bildirir, araç çağrılarını index'e göre birleştirir. */
@@ -129,7 +169,7 @@ export function gatewayClient(opts: { baseUrl: string; apiKey: string; models?: 
     async chat({ tier, model, messages, tools, signal, onDelta }) {
       const body = JSON.stringify({
         model: model || opts.models?.[tier] || `tier-${tier}`,
-        messages: messages.map(toWire),
+        messages: wireMessages(messages),
         ...(tools.length ? { tools: tools.map((t) => ({ type: 'function', function: t })) } : {}),
         ...(onDelta ? { stream: true, stream_options: { include_usage: true } } : {}),
       })

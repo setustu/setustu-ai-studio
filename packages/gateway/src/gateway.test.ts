@@ -8,7 +8,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PassThrough, Readable } from 'node:stream'
-import { claudeUsage, cliEnv, codexUsage, createGateway, jsonContentStream, parseToolReply, pngHasAlpha, route, validateImage, type Spawn } from './gateway.ts'
+import { claudeUsage, cliEnv, codexUsage, createGateway, jsonContentStream, splitImages, parseToolReply, pngHasAlpha, route, validateImage, type Spawn } from './gateway.ts'
 import { ensureKey } from './key.ts'
 
 const KEY = 'a'.repeat(64)
@@ -157,7 +157,7 @@ test('geçersiz istekler 400, büyük gövde 413', async () => {
     assert.equal(r.status, 400, JSON.stringify(body))
     assert.equal(r.json().error.type, 'gateway_error')
   }
-  assert.equal((await g.chat('x'.repeat(2_000_001))).status, 413)
+  assert.equal((await g.chat('x'.repeat(40_000_001))).status, 413)
   assert.equal(g.calls.length, 0)
 })
 
@@ -539,4 +539,55 @@ test('görsel: dosya yoksa 502 ve modelin sözü; OpenAI anahtarsız 503', async
   assert.match(r.json().error.message, /karşılayamam/)
   const o = await g.call('/v1/images/generations', { method: 'POST', body: JSON.stringify({ prompt: 'x', model: 'openai/gpt-image-2' }) })
   assert.equal(o.status, 503)
+})
+
+const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC'
+const withImage = [{ role: 'user', content: [{ type: 'text', text: 'Bu ne renk?' }, { type: 'image_url', image_url: { url: `data:image/png;base64,${PNG}` } }] }]
+
+test('görsel: Claude stream-json ile metin + görsel bloğu alır; konuşma metninde yer tutucu kalır', async () => {
+  const g = gateway({ script: (_c, out, _e, exit) => { out.write(claudeLines([], 'Kırmızı')); exit(0) } })
+  const r = await g.chat({ model: 'claude-haiku', messages: withImage })
+  assert.equal(r.status, 200)
+  assert.equal(r.json().choices[0].message.content, 'Kırmızı')
+  const c = g.calls[0]!
+  assert.equal(c.args[c.args.indexOf('--input-format') + 1], 'stream-json')
+  const line = JSON.parse(c.stdin.trim()) as { type: string; message: { content: Array<Record<string, any>> } }
+  assert.equal(line.type, 'user')
+  const [text, , image] = line.message.content
+  assert.ok(text!.text.includes('Bu ne renk?') && text!.text.includes('[görsel 1 ekte]'))
+  assert.doesNotMatch(text!.text, /base64/)
+  assert.deepEqual(image!.source, { type: 'base64', media_type: 'image/png', data: PNG })
+  // Görselsiz istek eskisi gibi düz metin.
+  await g.chat({ model: 'claude-haiku', messages: user })
+  assert.equal(g.calls[1]!.args.includes('--input-format'), false)
+})
+
+test('görsel: ChatGPT --image dosyasıyla alır, dosya iş bitince silinir', async () => {
+  let seenFile = ''
+  let bytes = 0
+  const g = gateway({ script: (c, out, _e, exit) => {
+    if (c.args[0] === 'login') { out.write('Logged in using ChatGPT\n'); return exit(0) }
+    seenFile = c.args[c.args.indexOf('--image') + 1]!
+    bytes = existsSync(seenFile) ? readFileSync(seenFile).length : 0
+    out.write('Kırmızı\n'); exit(0)
+  } })
+  const r = await g.chat({ model: 'chatgpt', messages: withImage })
+  assert.equal(r.status, 200)
+  const exec = g.calls.find((c) => c.args[0] === 'exec')!
+  assert.ok(exec.args.indexOf('-') < exec.args.indexOf('--image'))
+  assert.match(seenFile, /gorsel-1\.png$/)
+  assert.equal(bytes, Buffer.from(PNG, 'base64').length)
+  assert.equal(existsSync(seenFile), false)
+  assert.match(exec.stdin, /\[görsel 1 ekte\]/)
+})
+
+test('görsel doğrulaması: yalnız data: adresi ve izinli türler; splitImages sırayı korur', async () => {
+  const g = gateway()
+  for (const url of ['https://ornek.test/a.png', 'data:image/svg+xml;base64,PHN2Zz4=', 'data:image/png;base64,***']) {
+    assert.equal((await g.chat({ messages: [{ role: 'user', content: [{ type: 'image_url', image_url: { url } }] }] })).status, 400, url)
+  }
+  assert.equal((await g.chat({ messages: [{ role: 'system', content: [{ type: 'text', text: 'x' }] }] })).status, 400)
+  const s = splitImages(withImage as never)
+  assert.equal(s.images.length, 1)
+  assert.equal(s.messages[0]!.content, 'Bu ne renk?\n[görsel 1 ekte]')
 })

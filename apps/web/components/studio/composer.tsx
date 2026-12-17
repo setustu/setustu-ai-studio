@@ -70,10 +70,16 @@ const PLACEHOLDER: Record<JobMode, Record<Props['mode'], string>> = {
 }
 
 /** Yüklenen ya da yüklenmekte olan ek. */
-interface Attached { key: number; name: string; bytes: number; id?: string; error?: string }
+interface Attached { key: number; name: string; bytes: number; id?: string; error?: string; /** Görselin yerel önizleme adresi. */ preview?: string }
 const MAX_ATTACH = 5
-const MAX_BYTES = 2 * 1024 * 1024
-const ACCEPT = '.txt,.md,.markdown,.csv,.tsv,.json,.jsonl,.xml,.yaml,.yml,.html,.htm,.css,.js,.jsx,.ts,.tsx,.py,.go,.rs,.java,.kt,.php,.rb,.sql,.sh,.log,.ini,.toml,.env.example,.svg,text/*'
+/** Sunucudaki sınırlarla aynı (UPLOAD_LIMITS); burada erken uyarı için. */
+function limitFor(f: File): { bytes: number; label: string } {
+  if (f.type.startsWith('image/') || /\.(png|jpe?g|gif|webp)$/i.test(f.name)) return { bytes: 3_750_000, label: '3,75 MB' }
+  if (f.type === 'application/pdf' || /\.pdf$/i.test(f.name)) return { bytes: 15 * 1024 * 1024, label: '15 MB' }
+  return { bytes: 2 * 1024 * 1024, label: '2 MB' }
+}
+const isImage = (f: File) => /^image\/(png|jpeg|gif|webp)$/.test(f.type)
+const ACCEPT = '.pdf,application/pdf,image/png,image/jpeg,image/gif,image/webp,.txt,.md,.markdown,.csv,.tsv,.json,.jsonl,.xml,.yaml,.yml,.html,.htm,.css,.js,.jsx,.ts,.tsx,.py,.go,.rs,.java,.kt,.php,.rb,.sql,.sh,.log,.ini,.toml,.env.example,.svg,text/*'
 let attachKey = 0
 
 export function fmtBytes(n: number): string {
@@ -124,8 +130,10 @@ export function Composer({ mode, kind, initialSkill, skills, busy, canStop, onSu
     const room = MAX_ATTACH - files.length
     for (const file of [...list].slice(0, Math.max(0, room))) {
       const key = ++attachKey
-      const tooBig = file.size > MAX_BYTES
-      setFiles((fs) => [...fs, { key, name: file.name, bytes: file.size, ...(tooBig ? { error: '2 MB sınırını aşıyor' } : {}) }])
+      const limit = limitFor(file)
+      const tooBig = file.size > limit.bytes
+      const preview = isImage(file) ? URL.createObjectURL(file) : undefined
+      setFiles((fs) => [...fs, { key, name: file.name, bytes: file.size, ...(preview ? { preview } : {}), ...(tooBig ? { error: `${limit.label} sınırını aşıyor` } : {}) }])
       if (tooBig) continue
       api.upload(file, file.name)
         .then((u) => setFiles((fs) => fs.map((f) => (f.key === key ? { ...f, id: u.id, name: u.name } : f))))
@@ -134,6 +142,7 @@ export function Composer({ mode, kind, initialSkill, skills, busy, canStop, onSu
   }
   function removeFile(f: Attached) {
     setFiles((fs) => fs.filter((x) => x.key !== f.key))
+    if (f.preview) URL.revokeObjectURL(f.preview)
     if (f.id) void api.dropUpload(f.id).catch(() => {})
   }
 
@@ -147,7 +156,7 @@ export function Composer({ mode, kind, initialSkill, skills, busy, canStop, onSu
     setSending(true)
     const ok = await onSubmit(t, { tier, model: chosenModel, skill: skill === 'auto' ? null : skill, attachments: ready.map((f) => f.id!) })
     setSending(false)
-    if (ok) { setText(''); setFiles([]) }
+    if (ok) { setText(''); for (const f of files) if (f.preview) URL.revokeObjectURL(f.preview); setFiles([]) }
     area.current?.focus()
   }
 
@@ -166,7 +175,9 @@ export function Composer({ mode, kind, initialSkill, skills, busy, canStop, onSu
         <ul className="flex flex-wrap gap-1.5 px-3 pt-3" aria-label="Ekler">
           {files.map((f) => (
             <li key={f.key} className={cn('flex max-w-64 items-center gap-1.5 rounded-lg border bg-muted/40 py-1 pr-1 pl-2 text-xs', f.error && 'border-destructive/40 bg-destructive/5')}>
-              {f.id || f.error ? <FileText className="size-3.5 shrink-0 text-muted-foreground" aria-hidden /> : <Loader2 className="size-3.5 shrink-0 animate-spin text-muted-foreground" aria-label="Yükleniyor" />}
+              {!f.id && !f.error ? <Loader2 className="size-3.5 shrink-0 animate-spin text-muted-foreground" aria-label="Yükleniyor" />
+                : f.preview ? <img src={f.preview} alt="" className="size-5 shrink-0 rounded object-cover" />
+                : <FileText className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />}
               <span className="min-w-0 truncate" title={f.name}>{f.name}</span>
               <span className={cn('shrink-0', f.error ? 'text-destructive' : 'text-muted-foreground')}>{f.error ? 'Eklenemedi' : fmtBytes(f.bytes)}</span>
               <button type="button" onClick={() => removeFile(f)} aria-label={`${f.name} ekini kaldır`}
@@ -202,7 +213,7 @@ export function Composer({ mode, kind, initialSkill, skills, busy, canStop, onSu
         <input ref={picker} type="file" multiple accept={ACCEPT} className="hidden" tabIndex={-1} aria-hidden
           onChange={(e) => { if (e.target.files) addFiles(e.target.files); e.target.value = '' }} />
         <Button type="button" variant="ghost" size="icon" className="size-8" onClick={() => picker.current?.click()}
-          disabled={files.length >= MAX_ATTACH} aria-label="Dosya ekle" title="Dosya ekle (metin dosyaları, en çok 5 tane, her biri 2 MB)">
+          disabled={files.length >= MAX_ATTACH} aria-label="Dosya ekle" title="Dosya ekle: metin, PDF ya da görsel (en çok 5 tane)">
           <Paperclip />
         </Button>
         {mode === 'new' && (
