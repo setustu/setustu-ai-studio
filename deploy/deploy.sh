@@ -18,6 +18,8 @@ echo "3/4 Sunucuya yollanıyor: $HOST:$STACK"
 $SSH "$HOST" "mkdir -p $STACK/app $STACK/guncelleme"
 rsync -az --delete -e "$SSH" "$ROOT/apps/desktop/bundle/" "$HOST:$STACK/app/"
 rsync -az -e "$SSH" "$ROOT/deploy/compose.yaml" "$HOST:$STACK/compose.yaml"
+rsync -az -e "$SSH" "$ROOT/deploy/backup.sh" "$ROOT/deploy/restore.sh" "$HOST:$STACK/"
+$SSH "$HOST" "chmod 700 $STACK/backup.sh $STACK/restore.sh"
 
 echo "4/4 İmaj derleniyor ve konteyner yenileniyor"
 $SSH "$HOST" "set -e; cd $STACK

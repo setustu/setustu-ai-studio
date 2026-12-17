@@ -4,6 +4,13 @@
 
 - Faz 3 (MVP), Claude Code, dal `feat/faz3` (GitHub'a push edildi; depo herkese açık, sunucu IP'si depoda yok). Son iş: masaüstünde yerel çalışma alanları ve uygulama içi terminal (aşağıda).
 
+## Yedekleme (2026-12-17) · sunucuda kurulu
+- `deploy/backup.sh`: auth.json, state/, jobs/, memory.json, settings.json ve search.db (node:sqlite backup API ile tutarlı kopya) → `/opt/backups/setustu-studio/studio-<UTC>.tar.gz` + `.sha256`, root'a özel (700/600). 14 gün saklanır. home/ (CLI oturumları, anahtar taşır), guncelleme/ ve run/ dışarıda. Canlıda Postgres yok; veri Docker biriminde dosya, yazmalar atomik (tmp + rename).
+- `deploy/restore.sh <arşiv>`: tatbikat (sağlama toplamı, tüm JSON/JSONL, search.db integrity_check; ağsız konteynerde, canlıya dokunmaz). `--yes` ile gerçek geri yükleme: önce o anki yedeği alır, konteyneri durdurur, yedeklenen kısımları değiştirir, sağlığı bekler.
+- `deploy.sh` iki betiği her sürümde `/opt/stacks/setustu-studio/` klasörüne yollar. Cron (root): `40 3 * * *` → `/var/log/setustu-studio-backup.log` (diğer iki cron satırı korundu).
+- Doğrulamalar: ilk yedek alındı (9 girdi). Tatbikat geçti (1 iş, 5 olay, 2 kullanıcı, search.db ok). Bozuk arşiv sağlama toplamında yakalandı. Tam geri yükleme ayrı birimde, ağsız bir deneme konteyneriyle yapıldı: sağlıklı açıldı, 2 kullanıcı ve iş yüklendi, oturumsuz istek 401; deneme konteyneri ve birimi silindi. `--yes` yolu canlıda çalıştırılmadı (kesinti olur). İlk gece çalışması henüz olmadı.
+- Açık riskler: Yedek yalnız aynı sunucuda (disk/sunucu kaybında gider). Uzak kopya için backup.env'e `BACKUP_RCLONE_REMOTE` + `BACKUP_AGE_RECIPIENT` gerekir; sunucuda `gdrive:` rclone hedefi var ama başka bir yığına ait olabilir, kullanıcı kararı. Yedek başarısızlığı için uyarı yok (yalnız log).
+
 ## PDF ve görsel ekleme (2026-12-17) · canlıda
 - Yükleme türü uzantıdan değil içerikten (`sniff`): PDF, PNG/JPEG/GIF/WebP, düz metin; başkası 415. Sınırlar: metin 2 MB, PDF 15 MB, görsel 3,75 MB (aşılırsa 413).
 - PDF: metin yüklemede `pdftotext` (poppler) ile çıkarılır. Metinsiz (taranmış) PDF ve kurulu olmayan araç 422 ile açık mesaj verir. İş klasörüne PDF ile birlikte `ekler/<ad>.pdf.txt` yazılır. Sohbette metin mesaja gömülür, işte ajana `.txt` yolu verilir. Dockerfile'a `poppler-utils` eklendi (bir sonraki deploy'da imaj yeniden kurulur).

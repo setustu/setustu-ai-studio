@@ -106,6 +106,28 @@ deploy/publish-release.sh root@<sunucu> -i ~/.ssh/id_ed25519_setustu
 
 Betik önce paketleri, en son `latest.yml` ve `latest-mac.yml` dosyalarını yollar. Böylece uygulamalar yarım yüklenmiş bir sürümü görmez. Açık uygulamalar yeni sürümü 4 saatte bir denetler. Ayarlar > Uygulama bölümündeki "Güncellemeleri denetle" düğmesiyle hemen de denetletilebilir.
 
+## 6. Yedekler
+
+`deploy.sh` yedek betiklerini her sürümde `/opt/stacks/setustu-studio/` klasörüne yollar. Sunucuda her gece 03:40 UTC'de (Türkiye saatiyle 06:40) şu satır çalışır:
+
+```text
+40 3 * * * /opt/stacks/setustu-studio/backup.sh >> /var/log/setustu-studio-backup.log 2>&1 # setustu-studio-backup
+```
+
+Yedeğe giren dosyalar: kullanıcılar (`auth.json`), iş kayıtları (`state/`), iş dosyaları (`jobs/`), hafıza, ayarlar ve arama dizini. Arama dizini çalışırken alınan tutarlı bir kopyadır. Masaüstü sürüm dosyaları, geçici dosyalar ve Claude/ChatGPT oturumları yedeğe girmez. Oturumlar anahtar taşıdığı için dışarıda bırakıldı; kaybolurlarsa Ayarlar'dan yeniden bağlanır.
+
+Arşivler `/opt/backups/setustu-studio/` klasöründe durur ve yalnız root okuyabilir. Her arşivin yanında bir `.sha256` dosyası vardır. 14 günden eski arşivler silinir.
+
+Bir arşivi canlı veriye dokunmadan denetlemek için:
+
+```bash
+/opt/stacks/setustu-studio/restore.sh /opt/backups/setustu-studio/studio-<zaman>.tar.gz
+```
+
+Bu komut sağlama toplamını, bütün JSON kayıtlarını ve arama dizininin bütünlüğünü denetler. Geri yüklemek için sona `--yes` eklenir. Betik önce o anki verinin yedeğini alır, konteyneri durdurur, yedeklenen dosyaları arşivdekilerle değiştirir ve sağlık denetimini bekler. Bu sırada site kısa bir süre kapalı kalır.
+
+Yedekler şimdilik yalnız bu sunucuda. Sunucu dışına kopya için `/opt/stacks/setustu-studio/backup.env` dosyasına iki değer yazılır: `BACKUP_RCLONE_REMOTE` (ör. `gdrive:setustu-studio-yedek`) ve `BACKUP_AGE_RECIPIENT` (age açık anahtarı). Arşiv sunucudan ancak şifrelenerek çıkar. Anahtar verilmezse uzak kopya atlanır.
+
 ## Bilinen sınırlar
 
 - **Ajanların kod çalıştırma kutusu kapalı.** Bu özellik Docker'a erişim istiyor. Konteynere Docker soketini bağlamak, bu sunucudaki bütün sitelere tam erişim vermek anlamına gelir. Paylaşılan bir sunucuda bu yüzden açılmadı. Ajanlar kod çalıştırmak istediğinde araç hata döner, sohbet ve diğer araçlar çalışır.
