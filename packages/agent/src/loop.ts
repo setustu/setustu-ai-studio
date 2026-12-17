@@ -34,8 +34,10 @@ export interface RunOptions {
   drainInbox?: () => string[]
   signal?: AbortSignal
   maxSteps?: number
-  /** Bu çalıştırmanın maliyeti bu tavanı aşarsa iş durur (ABD doları). */
+  /** Bu çalıştırmanın maliyeti bu tavanı aşarsa iş durur (ABD doları; yalnız maliyet biliniyorsa). */
   budgetUsd?: number
+  /** Bu çalıştırmada harcanan token (giriş + çıkış) bu tavanı aşarsa iş durur. */
+  tokenBudget?: number
   /** Verilirse her adımdan önce bağlam gerekirse sıkıştırılır. */
   compact?: CompactOptions
   /** Her adımdan sonra güncel konuşma (kalıcı kayıt için; iş yarıda kesilse de kaldığı yer bilinir). */
@@ -127,6 +129,11 @@ export async function runAgent(o: RunOptions): Promise<RunResult> {
       return end('done', r.content, step)
     }
 
+    const spent = usage.promptTokens + usage.completionTokens
+    if (o.tokenBudget !== undefined && spent > o.tokenBudget) {
+      o.onEvent({ type: 'error', message: `Token tavanı aşıldı: bu çalıştırma ${spent.toLocaleString('tr-TR')} token kullandı (tavan ${o.tokenBudget.toLocaleString('tr-TR')}). Sürdürmek için mesaj yazabilir ya da tavanı Ayarlar'dan yükseltebilirsin.` })
+      return end('failed', null, step)
+    }
     if (o.budgetUsd !== undefined && costKnown && (usage.costUsd ?? 0) > o.budgetUsd) {
       o.onEvent({ type: 'error', message: `Bütçe tavanı aşıldı (${o.budgetUsd} $)` })
       return end('failed', null, step)

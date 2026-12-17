@@ -25,7 +25,7 @@ import { indexJob, recallBlock, type SearchIndex } from './recall.ts'
 import { JobStore, TERMINAL } from './jobs.ts'
 import { canSee, LOCAL, type Viewer } from './owner.ts'
 import type { Persistence } from './persistence.ts'
-import { merge, settingsImages, testConnection, type SettingsStore } from './settings.ts'
+import { DEFAULT_TOKEN_BUDGET, merge, settingsImages, testConnection, type SettingsStore } from './settings.ts'
 
 export interface Deps {
   registry: Registry
@@ -35,6 +35,8 @@ export interface Deps {
   allowedOrigins: string[]
   /** Her çalıştırma için bütçe tavanı (ABD doları). */
   budgetUsd?: number
+  /** Ayar deposu yoksa çalıştırma başına token tavanı. */
+  tokenBudget?: number
   persistence?: Persistence
   /** Sohbetler arası hafıza haritası. */
   memory?: MemoryStore
@@ -174,10 +176,10 @@ export function createApp(d: Deps) {
   const isAdmin = (c: Context) => me(c).admin
   const adminOnly = (c: Context) => c.json({ error: 'Bu işlem yalnız yöneticiye açık' }, 403)
 
-  const budget = (): { budgetUsd?: number; maxSteps?: number } => {
+  const budget = (): { budgetUsd?: number; tokenBudget: number; maxSteps?: number } => {
     const s = d.settings?.get()
-    if (s) return { budgetUsd: s.budgetUsd, maxSteps: s.maxSteps }
-    return d.budgetUsd !== undefined ? { budgetUsd: d.budgetUsd } : {}
+    if (s) return { budgetUsd: s.budgetUsd, tokenBudget: s.tokenBudget ?? DEFAULT_TOKEN_BUDGET, maxSteps: s.maxSteps }
+    return { tokenBudget: d.tokenBudget ?? DEFAULT_TOKEN_BUDGET, ...(d.budgetUsd !== undefined ? { budgetUsd: d.budgetUsd } : {}) }
   }
 
   // Ajanın tarayıcısı: masaüstü uygulaması bağlıysa gömülü görünüm, değilse sunucu Chromium'u.

@@ -6,12 +6,16 @@ import type { ConnectionTest, Settings, SettingsUpdate, Tier, TierModels } from 
 import { gatewayClient, type ImageGenerator, type ModelClient } from '@setustu/agent'
 
 export const DEFAULT_IMAGE_MODEL = 'chatgpt'
+/** Çalıştırma başına varsayılan token tavanı: uzun bir ajan işine yeter, kontrolden çıkan döngüyü durdurur. */
+export const DEFAULT_TOKEN_BUDGET = 2_000_000
 
 export interface ServerSettings {
   gatewayUrl: string
   gatewayKey: string
   models: TierModels
   budgetUsd: number
+  /** Yoksa DEFAULT_TOKEN_BUDGET. */
+  tokenBudget?: number
   maxSteps: number
   /** Yoksa DEFAULT_IMAGE_MODEL. */
   imageModel?: string
@@ -43,7 +47,10 @@ export class SettingsStore {
   /** İstemciye giden hali: anahtar yok. */
   public(): Settings {
     const { gatewayKey, ...rest } = this.current
-    return { ...rest, models: { ...rest.models }, imageModel: rest.imageModel || DEFAULT_IMAGE_MODEL, hasKey: gatewayKey.length > 0 }
+    return {
+      ...rest, models: { ...rest.models }, imageModel: rest.imageModel || DEFAULT_IMAGE_MODEL, hasKey: gatewayKey.length > 0,
+      tokenBudget: rest.tokenBudget ?? DEFAULT_TOKEN_BUDGET,
+    }
   }
 
   /** Değişikliği uygular ve dosyaya yazar (yalnız sahibi okuyabilir). */
@@ -75,6 +82,7 @@ export function merge(base: ServerSettings, u: Patch): ServerSettings {
     gatewayKey: u.gatewayKey ?? base.gatewayKey,
     models: { e: m.e ?? base.models.e, d: m.d ?? base.models.d, g: m.g ?? base.models.g },
     budgetUsd: u.budgetUsd ?? base.budgetUsd,
+    ...((u.tokenBudget ?? base.tokenBudget) ? { tokenBudget: (u.tokenBudget ?? base.tokenBudget)! } : {}),
     maxSteps: u.maxSteps ?? base.maxSteps,
     ...((u.imageModel ?? base.imageModel) ? { imageModel: (u.imageModel ?? base.imageModel)! } : {}),
   }

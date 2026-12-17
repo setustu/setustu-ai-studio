@@ -4,6 +4,7 @@ import { mkdtemp, readFile, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Sandbox } from '@setustu/agent'
+import { SettingsUpdate } from '@setustu/shared'
 import type { Registry } from '@setustu/skills'
 import { createApp } from './app.ts'
 import { SettingsStore, settingsModel, testConnection, type ServerSettings } from './settings.ts'
@@ -52,4 +53,14 @@ test('bağlantı denemesi geçersiz anahtarı bildirir', async () => {
   assert.equal(r.ok, false)
   assert.equal(r.status, 401)
   assert.equal(r.message, 'Invalid local key')
+})
+
+test('token tavanı: varsayılan 2 milyon, güncellenir ve dosyadan geri yüklenir; sınır dışı 400', async () => {
+  const file = join(await mkdtemp(join(tmpdir(), 'ayar-')), 'settings.json')
+  const store = await SettingsStore.load(base, file)
+  assert.equal(store.public().tokenBudget, 2_000_000)
+  await store.update({ tokenBudget: 500_000 })
+  assert.equal(store.public().tokenBudget, 500_000)
+  assert.equal((await SettingsStore.load(base, file)).get().tokenBudget, 500_000)
+  assert.equal(SettingsUpdate.safeParse({ tokenBudget: 5 }).success, false)
 })

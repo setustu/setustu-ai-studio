@@ -226,11 +226,15 @@ export type TierModels = z.infer<typeof TierModels>
 const HttpUrl = z.string().url().max(500).refine((u) => /^https?:\/\//.test(u), 'http veya https adresi olmalı')
 
 /** Sunucu ayarlarının istemciye giden hali. Anahtarın kendisi asla dönmez. */
+export const TokenBudget = z.number().int().min(10_000).max(100_000_000)
+
 export const Settings = z.object({
   gatewayUrl: HttpUrl,
   hasKey: z.boolean(),
   models: TierModels,
   budgetUsd: z.number().positive().max(1000),
+  /** Çalıştırma başına token tavanı (giriş + çıkış); aşılınca iş durur. */
+  tokenBudget: TokenBudget,
   maxSteps: z.number().int().min(1).max(200),
   /** Görsel modeli: chatgpt (ChatGPT hesabı) ya da openai/<ad> (OpenAI API). */
   imageModel: z.string().max(200),
@@ -243,6 +247,7 @@ export const SettingsUpdate = z.object({
   gatewayKey: z.string().max(500).optional(),
   models: TierModels.partial().optional(),
   budgetUsd: z.number().positive().max(1000).optional(),
+  tokenBudget: TokenBudget.optional(),
   maxSteps: z.number().int().min(1).max(200).optional(),
   imageModel: z.string().trim().max(200).regex(/^(chatgpt|openai\/\S+)$/, 'chatgpt ya da openai/<ad> olmalı').optional(),
 })

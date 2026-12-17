@@ -8,7 +8,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PassThrough, Readable } from 'node:stream'
-import { cliEnv, createGateway, jsonContentStream, parseToolReply, pngHasAlpha, route, validateImage, type Spawn } from './gateway.ts'
+import { claudeUsage, cliEnv, codexUsage, createGateway, jsonContentStream, parseToolReply, pngHasAlpha, route, validateImage, type Spawn } from './gateway.ts'
 import { ensureKey } from './key.ts'
 
 const KEY = 'a'.repeat(64)
@@ -197,10 +197,13 @@ test('model verilmezse Claude Sonnet; parçalı JSON satırları birleşir, yan�
   assert.equal(s.headers['content-type'], 'text/event-stream')
   const ev = s.events()
   assert.equal(ev.at(-1), 'data: [DONE]')
-  const chunks = ev.slice(0, -1).map((e) => JSON.parse(e.slice(6)))
+  const all = ev.slice(0, -1).map((e) => JSON.parse(e.slice(6)))
+  const chunks = all.filter((x) => x.choices.length)
   assert.deepEqual(chunks.map((x) => x.choices[0].delta.content ?? null), ['Mer', 'haba', null])
   assert.equal(chunks.at(-1).choices[0].finish_reason, 'stop')
-  assert.equal(new Set(chunks.map((x) => x.id)).size, 1)
+  assert.equal(new Set(all.map((x) => x.id)).size, 1)
+  // Son parça kullanım bildirir (claudeLines usage vermez: tahmin).
+  assert.ok(all.at(-1).usage.prompt_tokens > 0 && all.at(-1).usage.completion_tokens > 0)
 })
 
 test('Claude hataları: giriş, kota ve sıfırdan farklı çıkış', async () => {
@@ -234,10 +237,12 @@ test('ChatGPT hesabı: anahtarsız yanıt; stdin çok turlu; anahtarlar süreçt
 
   const s = await g.chat({ model: 'chatgpt', messages: user, stream: true })
   const ev = s.events()
-  assert.equal(ev.length, 3)
+  assert.equal(ev.length, 4)
   assert.equal(JSON.parse(ev[0]!.slice(6)).choices[0].delta.content, 'Merhaba')
   assert.equal(JSON.parse(ev[1]!.slice(6)).choices[0].finish_reason, 'stop')
-  assert.equal(ev[2], 'data: [DONE]')
+  assert.deepEqual(JSON.parse(ev[2]!.slice(6)).choices, [])
+  assert.equal(ev[3], 'data: [DONE]')
+  assert.ok(r.json().usage.total_tokens > 0)
 })
 
 test('ChatGPT: giriş yoksa, boş çıktı ve başarısız çıkış 502', async () => {
@@ -379,9 +384,25 @@ test('akış + araçlar: Claude JSON content akar, son parça tekrar etmez', asy
   const g = gateway({ script: (_c, out, _e, exit) => { out.write(claudeLines([reply.slice(0, 15), reply.slice(15)], reply)); exit(0) } })
   const tools = [{ type: 'function', function: { name: 'oku', description: 'd', parameters: { type: 'object', properties: {} } } }]
   const r = await g.chat({ messages: user, tools, stream: true })
-  const text = r.events().filter((e) => e.startsWith('data: {')).map((e) => JSON.parse(e.slice(6)).choices[0].delta.content ?? '').join('')
+  const text = r.events().filter((e) => e.startsWith('data: {')).map((e) => JSON.parse(e.slice(6)).choices[0]?.delta.content ?? '').join('')
   assert.equal(text, 'Merhaba dünya')
   assert.ok(r.events().filter((e) => e.includes('"content":"')).length >= 2)
+})
+
+test('kullanım: Claude usage alanı önbellekli girişle toplanır; Codex toplamı stderr\'den', () => {
+  assert.deepEqual(claudeUsage({ input_tokens: 10, cache_creation_input_tokens: 200, cache_read_input_tokens: 3000, output_tokens: 50 }), { prompt: 3210, completion: 50 })
+  assert.equal(claudeUsage({}), null)
+  assert.equal(claudeUsage('x'), null)
+  assert.deepEqual(codexUsage('...\ntokens used\n12,345\n', 'a'.repeat(400), 'b'.repeat(40)), { prompt: 12_335, completion: 10 })
+  assert.deepEqual(codexUsage('', 'a'.repeat(400), 'b'.repeat(40)), { prompt: 100, completion: 10 })
+})
+
+test('Claude usage CLI\'den gelirse yanıtta aynen döner', async () => {
+  const g = gateway({ script: (_c, out, _e, exit) => {
+    out.write(JSON.stringify({ type: 'result', result: 'tamam', is_error: false, usage: { input_tokens: 7, cache_read_input_tokens: 93, output_tokens: 4 } }) + '\n'); exit(0)
+  } })
+  const r = await g.chat({ messages: user })
+  assert.deepEqual(r.json().usage, { prompt_tokens: 100, completion_tokens: 4, total_tokens: 104 })
 })
 
 test('CLI ortamı ve anahtar dosyası', () => {
@@ -426,7 +447,7 @@ test('araçlar: Claude ve ChatGPT istemle araç çağırır; araç sonucu sonrak
   assert.match(g.calls.at(-1)!.stdin, /"role":"tool"/)
 
   const s = await g.chat({ model: 'claude-haiku', messages: user, tools, stream: true })
-  const chunks = s.events().slice(0, -1).map((e) => JSON.parse(e.slice(6)))
+  const chunks = s.events().slice(0, -1).map((e) => JSON.parse(e.slice(6))).filter((x) => x.choices.length)
   assert.equal(chunks[0].choices[0].delta.content, 'Bitti')
   assert.equal(chunks.at(-1).choices[0].finish_reason, 'stop')
 })

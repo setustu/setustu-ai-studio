@@ -306,7 +306,7 @@ export function createGateway(d: GatewayDeps) {
     try { body = JSON.parse(raw) } catch { throw new GatewayError(400, 'Geçersiz JSON') }
     if (!body || typeof body !== 'object' || Array.isArray(body)) throw new GatewayError(400, 'Gövde bir JSON nesnesi olmalı')
     const b = body as Record<string, unknown>
-    const extra = Object.keys(b).filter((k) => !['model', 'messages', 'stream', 'tools', 'tool_choice', 'max_tokens'].includes(k))
+    const extra = Object.keys(b).filter((k) => !['model', 'messages', 'stream', 'stream_options', 'tools', 'tool_choice', 'max_tokens'].includes(k))
     if (extra.length) throw new GatewayError(400, `Desteklenmeyen alan: ${extra.slice(0, 3).join(', ')}`)
     const model = b.model === undefined ? DEFAULT_MODEL : b.model
     const stream = b.stream === undefined ? false : b.stream
@@ -380,7 +380,7 @@ export function createGateway(d: GatewayDeps) {
         // Akışta yanıt metni (JSON'daki content) geldikçe gönderilir; araç çağrısı sonda tek parça.
         let streamed = ''
         const onText = input.stream ? jsonContentStream((s) => { streamed += s; sse.chunk({ content: s }) }) : undefined
-        const text = input.route.kind === 'claude'
+        const { text, usage } = input.route.kind === 'claude'
           ? await runClaude(input.route.cli, input.messages, onText, controller.signal, prefix)
           : await runCodex(input.messages, controller.signal, 'Do not run commands or use your own tools.\n' + prefix)
         const { content, toolCalls } = parseToolReply(text)
@@ -389,25 +389,29 @@ export function createGateway(d: GatewayDeps) {
           const rest = !streamed ? content : content?.startsWith(streamed) ? content.slice(streamed.length) : ''
           sse.chunk(toolCalls.length ? { content: rest || undefined, tool_calls: toolCalls.map((c, index) => ({ index, ...c })) } : { content: rest ?? '' })
           sse.chunk({}, finish)
+          sse.usage(usage)
           res.end('data: [DONE]\n\n')
         } else {
           json(res, 200, {
             id: sse.id, object: 'chat.completion', created: sse.created, model: input.model,
             choices: [{ index: 0, message: { role: 'assistant', content, ...(toolCalls.length ? { tool_calls: toolCalls } : {}) }, finish_reason: finish }],
+            usage: wireUsage(usage),
           })
         }
       } else {
-        const text = input.route.kind === 'claude'
+        const { text, usage } = input.route.kind === 'claude'
           ? await runClaude(input.route.cli, input.messages, input.stream ? (s) => sse.chunk({ content: s }) : undefined, controller.signal)
           : await runCodex(input.messages, controller.signal)
         if (input.stream) {
           if (!sse.sent) sse.chunk({ content: text })
           sse.chunk({}, 'stop')
+          sse.usage(usage)
           res.end('data: [DONE]\n\n')
         } else {
           json(res, 200, {
             id: sse.id, object: 'chat.completion', created: sse.created, model: input.model,
             choices: [{ index: 0, message: { role: 'assistant', content: text }, finish_reason: 'stop' }],
+            usage: wireUsage(usage),
           })
         }
       }
@@ -555,6 +559,10 @@ export function createGateway(d: GatewayDeps) {
         if (delta.content) w.sent = true
         res.write(`data: ${JSON.stringify({ id: w.id, object: 'chat.completion.chunk', created: w.created, model, choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`)
       },
+      /** OpenAI'nin include_usage biçimi: boş choices ve usage taşıyan son parça. */
+      usage(u: TokenUsage) {
+        res.write(`data: ${JSON.stringify({ id: w.id, object: 'chat.completion.chunk', created: w.created, model, choices: [], usage: wireUsage(u) })}\n\n`)
+      },
     }
     return w
   }
@@ -575,13 +583,14 @@ export function createGateway(d: GatewayDeps) {
     return { child, closed, stderr: () => stderr }
   }
 
-  async function runClaude(cli: string, messages: Message[], onText: ((text: string) => void) | undefined, signal: AbortSignal, prefix = ''): Promise<string> {
+  async function runClaude(cli: string, messages: Message[], onText: ((text: string) => void) | undefined, signal: AbortSignal, prefix = ''): Promise<{ text: string; usage: TokenUsage }> {
     const p = launch('claude', [
       '-p', '--model', cli, '--tools', '', '--strict-mcp-config', '--disable-slash-commands', '--no-session-persistence',
       '--verbose', '--output-format', 'stream-json', '--include-partial-messages', '--system-prompt', CLAUDE_SYSTEM,
     ], cliEnv(d.env, d.claudeDir), signal)
-    p.child.stdin?.end(prefix + JSON.stringify(messages))
-    let result: { result?: unknown; is_error?: unknown } | undefined
+    const input = prefix + JSON.stringify(messages)
+    p.child.stdin?.end(input)
+    let result: { result?: unknown; is_error?: unknown; usage?: unknown } | undefined
     if (p.child.stdout) {
       for await (const line of createInterface({ input: p.child.stdout, crlfDelay: Infinity })) {
         let event: Record<string, unknown>
@@ -595,10 +604,10 @@ export function createGateway(d: GatewayDeps) {
     if (signal.aborted) throw signal.reason
     const text = typeof result?.result === 'string' ? result.result : ''
     if (code !== 0 || !result || result.is_error || !text) throw claudeError(`${text}\n${p.stderr()}`)
-    return text
+    return { text, usage: claudeUsage(result.usage) ?? estimateUsage(input + CLAUDE_SYSTEM, text) }
   }
 
-  async function runCodex(messages: Message[], signal: AbortSignal, prefix = CODEX_PREFIX): Promise<string> {
+  async function runCodex(messages: Message[], signal: AbortSignal, prefix = CODEX_PREFIX): Promise<{ text: string; usage: TokenUsage }> {
     const env = cliEnv(d.env)
     await requireChatgpt(env, signal)
     const p = launch('codex', [
@@ -606,7 +615,8 @@ export function createGateway(d: GatewayDeps) {
       '-c', 'forced_login_method="chatgpt"', '-c', 'web_search="disabled"',
       ...['shell_tool', 'apps', 'plugins', 'multi_agent'].flatMap((f) => ['--disable', f]), '-',
     ], env, signal)
-    p.child.stdin?.end(prefix + JSON.stringify(messages))
+    const input = prefix + JSON.stringify(messages)
+    p.child.stdin?.end(input)
     let answer = ''
     p.child.stdout?.setEncoding('utf8')
     p.child.stdout?.on('data', (s: string) => { answer += s })
@@ -616,7 +626,8 @@ export function createGateway(d: GatewayDeps) {
       if (/usage limit|rate limit|quota|429/i.test(p.stderr())) throw new GatewayError(429, 'ChatGPT hesabının Codex kullanım sınırı doldu')
       throw new GatewayError(502, 'ChatGPT yanıt vermedi: girişi, Codex CLI kurulumunu ve kullanım sınırını kontrol et')
     }
-    return answer.trimEnd()
+    const text = answer.trimEnd()
+    return { text, usage: codexUsage(p.stderr(), input, text) }
   }
 
   async function forward(res: ServerResponse, r: Extract<Route, { kind: 'http' }>, model: string, messages: Message[], stream: boolean, signal: AbortSignal, tools: ToolDef[] = [], maxTokens?: number) {
@@ -632,7 +643,10 @@ export function createGateway(d: GatewayDeps) {
     const base = cloud ? OPENAI : LOCAL[r.provider as LocalProvider]
     const up = await d.fetch(`${base}/v1/chat/completions`, {
       method: 'POST', headers, redirect: 'error', signal,
-      body: JSON.stringify({ model: r.upstream, messages, stream, ...(tools.length ? { tools } : {}), ...(maxTokens ? { max_tokens: maxTokens } : {}) }),
+      body: JSON.stringify({
+        model: r.upstream, messages, stream, ...(stream ? { stream_options: { include_usage: true } } : {}),
+        ...(tools.length ? { tools } : {}), ...(maxTokens ? { max_tokens: maxTokens } : {}),
+      }),
     })
     if (!up.ok) {
       await up.body?.cancel().catch(() => {})
@@ -661,6 +675,35 @@ export function createGateway(d: GatewayDeps) {
     /** Kapanışta etkin istekleri iptal eder. */
     abort() { for (const c of active) c.abort(new GatewayError(503, 'Gateway kapanıyor')) },
   }
+}
+
+/** Bir çağrının token kullanımı. */
+export interface TokenUsage { prompt: number; completion: number }
+
+const wireUsage = (u: TokenUsage) => ({ prompt_tokens: u.prompt, completion_tokens: u.completion, total_tokens: u.prompt + u.completion })
+
+/** Kabaca 4 karakter = 1 token; CLI kullanım bildirmezse. */
+export function estimateUsage(input: string, output: string): TokenUsage {
+  return { prompt: Math.ceil(input.length / 4), completion: Math.ceil(output.length / 4) }
+}
+
+/** Claude CLI result olayındaki usage: önbellekten okunan ve yazılan giriş de giriş tokenıdır. */
+export function claudeUsage(u: unknown): TokenUsage | null {
+  if (!u || typeof u !== 'object') return null
+  const n = (k: string) => { const v = (u as Record<string, unknown>)[k]; return typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : 0 }
+  const prompt = n('input_tokens') + n('cache_creation_input_tokens') + n('cache_read_input_tokens')
+  const completion = n('output_tokens')
+  return prompt + completion > 0 ? { prompt, completion } : null
+}
+
+/** Codex CLI toplamı stderr'e "tokens used" diye yazar; çıkış tahmin edilip kalanı giriş sayılır. */
+export function codexUsage(stderr: string, input: string, output: string): TokenUsage {
+  const est = estimateUsage(input, output)
+  const m = /tokens used[^\d]*([\d.,]+)/i.exec(stderr)
+  const total = m ? Number(m[1]!.replace(/[.,]/g, '')) : NaN
+  if (!Number.isFinite(total) || total <= 0) return est
+  const completion = Math.min(est.completion, total)
+  return { prompt: total - completion, completion }
 }
 
 function claudeError(text: string): GatewayError {

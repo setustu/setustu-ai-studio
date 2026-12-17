@@ -54,13 +54,13 @@ interface Form {
   gatewayUrl: string
   gatewayKey: string
   models: TierModels
-  budgetUsd: string
+  tokenBudget: string
   maxSteps: string
   imageModel: string
 }
 
 const toForm = (s: Settings): Form => ({
-  gatewayUrl: s.gatewayUrl, gatewayKey: '', models: { ...s.models }, budgetUsd: String(s.budgetUsd), maxSteps: String(s.maxSteps), imageModel: s.imageModel,
+  gatewayUrl: s.gatewayUrl, gatewayKey: '', models: { ...s.models }, tokenBudget: groupDigits(String(s.tokenBudget)), maxSteps: String(s.maxSteps), imageModel: s.imageModel,
 })
 
 /** Formu, kayıtlı ayarlardan farklı olan alanlarla bir güncellemeye çevirir. */
@@ -71,8 +71,8 @@ function diff(saved: Settings, f: Form): SettingsUpdate {
   const m: Partial<TierModels> = {}
   for (const { tier } of TIER_INFO) if (f.models[tier].trim() !== saved.models[tier]) m[tier] = f.models[tier].trim()
   if (Object.keys(m).length) u.models = m
-  const b = Number(f.budgetUsd)
-  if (f.budgetUsd !== '' && b !== saved.budgetUsd) u.budgetUsd = b
+  const tb = digits(f.tokenBudget)
+  if (f.tokenBudget !== '' && tb !== saved.tokenBudget) u.tokenBudget = tb
   const st = Number(f.maxSteps)
   if (f.maxSteps !== '' && st !== saved.maxSteps) u.maxSteps = st
   const im = f.imageModel.trim() || 'chatgpt'
@@ -80,11 +80,16 @@ function diff(saved: Settings, f: Form): SettingsUpdate {
   return u
 }
 
+/** "2.000.000" → 2000000 */
+const digits = (s: string) => Number(s.replace(/\D/g, ''))
+/** 2000000 → "2.000.000" */
+const groupDigits = (s: string) => s.replace(/\D/g, '').replace(/\B(?=(\d{3})+(?!\d))/g, '.')
+
 function validate(f: Form): Partial<Record<keyof Form, string>> {
   const e: Partial<Record<keyof Form, string>> = {}
   if (!/^https?:\/\/\S+$/.test(f.gatewayUrl.trim())) e.gatewayUrl = 'http:// veya https:// ile başlayan bir adres girin.'
-  const b = Number(f.budgetUsd)
-  if (f.budgetUsd === '' || !Number.isFinite(b) || b <= 0 || b > 1000) e.budgetUsd = '0 ile 1000 arasında bir tutar girin.'
+  const tb = digits(f.tokenBudget)
+  if (f.tokenBudget === '' || !Number.isInteger(tb) || tb < 10_000 || tb > 100_000_000) e.tokenBudget = '10.000 ile 100.000.000 arasında bir sayı girin.'
   const s = Number(f.maxSteps)
   if (f.maxSteps === '' || !Number.isInteger(s) || s < 1 || s > 200) e.maxSteps = '1 ile 200 arasında tam sayı girin.'
   if (f.imageModel.trim() && !/^(chatgpt|openai\/\S+)$/.test(f.imageModel.trim())) e.imageModel = 'chatgpt ya da openai/<model adı> yazın.'
@@ -407,17 +412,14 @@ export function SettingsApp() {
 
                 <Section id="sinirlar" title="Çalışma sınırları" description="Her çalıştırmaya uygulanır. Sınıra gelen iş durur ve nedeni akışta görünür.">
                   <div className="grid gap-4 sm:grid-cols-2">
-                    <Field id="budget" label="Bütçe tavanı" hint="ABD doları, çalıştırma başına" error={errors.budgetUsd}>
-                      <div className="relative">
-                        <span className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-sm text-muted-foreground" aria-hidden>$</span>
-                        <Input
-                          id="budget" inputMode="decimal" value={form.budgetUsd}
-                          onChange={(e) => patch({ budgetUsd: e.target.value.replace(',', '.') })}
-                          className="pl-7 font-mono tabular-nums"
-                          aria-invalid={!!errors.budgetUsd}
-                          {...(errors.budgetUsd ? { 'aria-describedby': 'budget-error' } : {})}
-                        />
-                      </div>
+                    <Field id="tokens" label="Token tavanı" hint="Giriş + çıkış tokenı, çalıştırma başına" error={errors.tokenBudget}>
+                      <Input
+                        id="tokens" inputMode="numeric" value={form.tokenBudget}
+                        onChange={(e) => patch({ tokenBudget: groupDigits(e.target.value) })}
+                        className="font-mono tabular-nums"
+                        aria-invalid={!!errors.tokenBudget}
+                        {...(errors.tokenBudget ? { 'aria-describedby': 'tokens-error' } : {})}
+                      />
                     </Field>
                     <Field id="steps" label="Adım sınırı" hint="Model çağrısı sayısı, çalıştırma başına" error={errors.maxSteps}>
                       <Input
@@ -431,7 +433,7 @@ export function SettingsApp() {
                   </div>
                   <p className="flex gap-2 rounded-md bg-muted/60 p-3 text-xs text-muted-foreground">
                     <AlertTriangle className="mt-px size-3.5 shrink-0" aria-hidden />
-                    Bütçe tavanı, ağ geçidi istek maliyetini bildirdiğinde çalışır. Bildirmeyen geçitte işi adım sınırı durdurur.
+                    Her model çağrısında konuşmanın tamamı yeniden gönderildiği için giriş tokenı adım adım birikir. Uzun bir ajan işi birkaç yüz bin token harcayabilir; varsayılan 2.000.000.
                   </p>
                 </Section>
 

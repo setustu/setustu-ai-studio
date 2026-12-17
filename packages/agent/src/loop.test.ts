@@ -227,3 +227,27 @@ test('model istemcisi: meşgul (429 + Retry-After) yeniden dener; kota 429 hemen
     /Model yanıt vermedi \(429\): Claude hesabının kullanım sınırı doldu$/,
   )
 })
+
+test('token tavanı: aşılınca iş durur, araç çalışmaz ve neden yazılır', async () => {
+  const events: JobEvent[] = []
+  let ran = 0
+  const tool = { name: 'say', description: 'd', parameters: { type: 'object', properties: {} }, run: async () => { ran++; return 'ok' } }
+  const model = scripted([
+    { toolCalls: [call('say', {})], promptTokens: 6000, completionTokens: 100 },
+    { toolCalls: [call('say', {})], promptTokens: 6000, completionTokens: 100 },
+    { content: 'bitti' },
+  ])
+  const r = await runAgent({ task: 't', tier: 'd', system: 's', model, tools: [tool], tokenBudget: 10_000, approve: async () => true, onEvent: (e) => events.push(e) })
+  assert.equal(r.status, 'failed')
+  assert.equal(ran, 1)
+  assert.equal(r.usage.promptTokens + r.usage.completionTokens, 12_200)
+  assert.ok(events.some((e) => e.type === 'error' && /Token tavanı aşıldı.*12\.200/.test(e.message)))
+})
+
+test('kullanım bildirilmezse tahmin edilir; bildirilirse olduğu gibi kalır', async () => {
+  const { withEstimate } = await import('./model.ts')
+  const base = { content: 'abcdefgh', toolCalls: [], promptTokens: 0, completionTokens: 0, costUsd: null }
+  assert.deepEqual(withEstimate(base, 'x'.repeat(400)), { ...base, promptTokens: 100, completionTokens: 2 })
+  const real = { ...base, promptTokens: 7, completionTokens: 3 }
+  assert.equal(withEstimate(real, 'x'.repeat(400)), real)
+})

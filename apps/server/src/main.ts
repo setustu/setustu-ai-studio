@@ -29,6 +29,7 @@ const settings = await SettingsStore.load({
   // Varsayılanlar gömülü ağ geçidinin Claude adları; Ayarlar > Model katmanları'ndan değiştirilebilir.
   models: { e: env.MODEL_TIER_E ?? 'claude-haiku', d: env.MODEL_TIER_D ?? 'claude-sonnet', g: env.MODEL_TIER_G ?? 'claude-opus' },
   budgetUsd: Number(env.JOB_BUDGET_USD ?? 1),
+  ...(env.JOB_TOKEN_BUDGET ? { tokenBudget: Number(env.JOB_TOKEN_BUDGET) } : {}),
   maxSteps: Number(env.JOB_MAX_STEPS ?? 30),
 }, env.SETTINGS_FILE ?? here('../../../.data/settings.json'))
 if (!settings.get().gatewayKey) {

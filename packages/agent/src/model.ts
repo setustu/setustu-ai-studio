@@ -70,6 +70,13 @@ export function gatewayMessage(status: number, body: string): string {
   return `Model yanıt vermedi (${status}): ${msg.slice(0, 300)}`
 }
 
+/** Ağ geçidi kullanım bildirmezse kabaca tahmin (4 karakter ≈ 1 token); sayaç ve token tavanı boş kalmasın. */
+export function withEstimate(r: ChatResult, requestBody: string): ChatResult {
+  if (r.promptTokens + r.completionTokens > 0) return r
+  const out = (r.content ?? '') + r.toolCalls.map((c) => c.name + c.arguments).join('')
+  return { ...r, promptTokens: Math.ceil(requestBody.length / 4), completionTokens: Math.ceil(out.length / 4) }
+}
+
 /** OpenAI uyumlu SSE akışını okur: metni parça parça bildirir, araç çağrılarını index'e göre birleştirir. */
 async function readStream(res: Response, onDelta: (text: string) => void): Promise<ChatResult> {
   let content = ''
@@ -123,7 +130,7 @@ export function gatewayClient(opts: { baseUrl: string; apiKey: string; models?: 
         model: opts.models?.[tier] || `tier-${tier}`,
         messages: messages.map(toWire),
         ...(tools.length ? { tools: tools.map((t) => ({ type: 'function', function: t })) } : {}),
-        ...(onDelta ? { stream: true } : {}),
+        ...(onDelta ? { stream: true, stream_options: { include_usage: true } } : {}),
       })
       let res: Response
       for (let attempt = 0; ; attempt++) {
@@ -143,20 +150,20 @@ export function gatewayClient(opts: { baseUrl: string; apiKey: string; models?: 
         const hint = opts.models?.[tier] ? '' : ` (Bu katmana model atanmamış; Ayarlar > Model katmanları'ndan seçin.)`
         throw new Error(gatewayMessage(res.status, await res.text()) + hint)
       }
-      if (onDelta && res.body && res.headers.get('content-type')?.includes('text/event-stream')) return readStream(res, onDelta)
+      if (onDelta && res.body && res.headers.get('content-type')?.includes('text/event-stream')) return withEstimate(await readStream(res, onDelta), body)
       const data = (await res.json()) as {
         choices?: { message?: { content?: string | null; tool_calls?: WireToolCall[] } }[]
         usage?: { prompt_tokens?: number; completion_tokens?: number }
       }
       const msg = data.choices?.[0]?.message ?? {}
       const cost = Number(res.headers.get('x-litellm-response-cost'))
-      return {
+      return withEstimate({
         content: msg.content ?? null,
         toolCalls: (msg.tool_calls ?? []).map((c) => ({ id: c.id, name: c.function.name, arguments: c.function.arguments })),
         promptTokens: data.usage?.prompt_tokens ?? 0,
         completionTokens: data.usage?.completion_tokens ?? 0,
         costUsd: Number.isFinite(cost) && res.headers.has('x-litellm-response-cost') ? cost : null,
-      }
+      }, body)
     },
   }
 }
