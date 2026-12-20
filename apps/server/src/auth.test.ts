@@ -117,3 +117,85 @@ test('cihaz kodu: reddedilen ve süresi dolan kod anahtar vermez; adres başına
   assert.equal(d.start('x', '2.2.2.2'), null)
   assert.ok(d.start('x', '3.3.3.3'))
 })
+
+test('SETPROJECT ile giriş: durum çerezi, PKCE, hesap bağlama ve yönetici', async () => {
+  const store = AuthStore.memory()
+  await store.setUser('k@ornek.com', 'eski-parola-12345', { admin: true })
+  await store.setUser('dev@ornek.com', 'gelistirici-12345')
+  const calls: { url: string; body: Record<string, string> }[] = []
+  let reply: Record<string, unknown> = { sub: 'sp-kullanici-dev', email: 'Dev@ornek.com', name: 'Dev', admin: false, roles: ['PROJECT_MANAGER'] }
+  const fakeFetch = (async (url: URL, init: RequestInit) => {
+    calls.push({ url: String(url), body: JSON.parse(String(init.body)) as Record<string, string> })
+    return new Response(JSON.stringify(reply), { status: reply.sub ? 200 : 400, headers: { 'content-type': 'application/json' } })
+  }) as unknown as typeof fetch
+  const o = { store, publicUrl: 'https://studio.ornek.com', setproject: { url: 'https://proje.ornek.com', clientId: 'setustu-studio', clientSecret: 'gizli-istemci-sirri', fetch: fakeFetch } }
+  const app = new Hono()
+  app.use('/api/*', requireAuth(o))
+  authRoutes(app, o)
+  app.get('/api/jobs', (c) => c.json({ by: c.get('userEmail' as never), admin: c.get('userAdmin' as never) }))
+
+  assert.equal(((await (await app.request('/api/auth/me')).json()) as { setproject?: boolean }).setproject, true)
+
+  const begin = async (next: string) => {
+    const r = await app.request(`/api/auth/setproject/start?next=${encodeURIComponent(next)}`)
+    assert.equal(r.status, 302)
+    const to = new URL(r.headers.get('location') ?? '')
+    assert.equal(to.origin + to.pathname, 'https://proje.ornek.com/oauth/authorize')
+    assert.equal(to.searchParams.get('redirect_uri'), 'https://studio.ornek.com/api/auth/setproject/callback')
+    assert.equal(to.searchParams.get('code_challenge_method'), 'S256')
+    const state = to.searchParams.get('state') ?? ''
+    const jar = /studio_sp=([^;]+)/.exec(r.headers.get('set-cookie') ?? '')?.[1] ?? ''
+    assert.equal(jar, state)
+    return { state, challenge: to.searchParams.get('code_challenge') ?? '', jar }
+  }
+  const finish = (state: string, jar: string) =>
+    app.request(`/api/auth/setproject/callback?code=${'k'.repeat(43)}&state=${state}`, { headers: jar ? { cookie: `studio_sp=${jar}` } : {} })
+
+  // Başka tarayıcıdan (çerezsiz) dönen kod reddedilir ve durum bir daha kullanılamaz.
+  const stolen = await begin('/isler')
+  const noCookie = await finish(stolen.state, '')
+  assert.equal(noCookie.headers.get('location'), '/giris?hata=setproject')
+  assert.equal((await finish(stolen.state, stolen.jar)).headers.get('location'), '/giris?hata=setproject')
+  assert.equal(calls.length, 0)
+
+  // İlk giriş: aynı e-postalı yerel hesaba bağlanır; yönetici değil.
+  const a = await begin('/isler?x=1')
+  const done = await finish(a.state, a.jar)
+  assert.equal(done.headers.get('location'), '/isler?x=1')
+  const { createHash } = await import('node:crypto')
+  assert.equal(createHash('sha256').update(calls[0]?.body.code_verifier ?? '').digest('base64url'), a.challenge)
+  assert.equal(calls[0]?.url, 'https://proje.ornek.com/api/oauth/token')
+  assert.equal(calls[0]?.body.client_secret, 'gizli-istemci-sirri')
+  const session = /studio_oturum=([^;]+)/.exec(done.headers.get('set-cookie') ?? '')?.[1] ?? ''
+  assert.match(done.headers.get('set-cookie') ?? '', /Max-Age=43200/)
+  assert.deepEqual(await (await app.request('/api/jobs', { headers: { cookie: `studio_oturum=${session}` } })).json(), { by: 'dev@ornek.com', admin: false })
+  assert.equal(store.users().length, 2)
+
+  // SETPROJECT yöneticisi: yeni, parolasız hesap açılır ve Studio yöneticisi olur; eski yönetici yetkisini korur.
+  reply = { sub: 'sp-kullanici-sahip', email: 'sahip@ornek.com', name: 'Sahip', admin: true, roles: ['OWNER'] }
+  const b = await begin('//kotu.ornek')
+  const owner = await finish(b.state, b.jar)
+  assert.equal(owner.headers.get('location'), '/')
+  assert.equal(store.isAdmin('sahip@ornek.com'), true)
+  assert.equal(store.isAdmin('k@ornek.com'), true)
+  assert.equal(await store.login('sahip@ornek.com', ''), null)
+
+  // SETPROJECT reddederse (ör. müşteri hesabı) oturum açılmaz.
+  reply = {}
+  const c = await begin('/')
+  const refused = await finish(c.state, c.jar)
+  assert.equal(refused.headers.get('location'), '/giris?hata=setproject')
+  assert.doesNotMatch(refused.headers.get('set-cookie') ?? '', /studio_oturum=[\w-]{20}/)
+
+  // Kapalıyken uçlar yok.
+  const plain = new Hono()
+  authRoutes(plain, { store })
+  assert.equal((await plain.request('/api/auth/setproject/start')).status, 404)
+})
+
+test('SETPROJECT hesabı: aynı e-posta başka bir SETPROJECT kimliğine bağlanamaz', async () => {
+  const store = AuthStore.memory()
+  assert.ok(await store.ssoLogin({ sub: 'sp-kimlik-0001', email: 'a@ornek.com', admin: false }))
+  assert.equal(await store.ssoLogin({ sub: 'sp-kimlik-0002', email: 'A@ornek.com', admin: false }), null)
+  assert.equal(await store.ssoLogin({ sub: 'kisa', email: 'b@ornek.com', admin: false }), null)
+})

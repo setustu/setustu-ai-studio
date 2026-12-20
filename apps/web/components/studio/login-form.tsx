@@ -5,7 +5,7 @@ import { useEffect, useState, type FormEvent } from 'react'
 import { AlertCircle, ArrowRight, Download, Eye, EyeOff, Loader2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { login, me } from '@/lib/api'
+import { API, login, me } from '@/lib/api'
 
 /** Yalnız site içi yola dönülür (açık yönlendirmeye karşı). */
 function safeNext(): string {
@@ -35,10 +35,17 @@ export function LoginForm() {
   const [show, setShow] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const [setproject, setSetproject] = useState(false)
 
   // Zaten oturum varsa ya da giriş kapalıysa doğrudan içeri.
   useEffect(() => {
-    void me().then((m) => { if (m && (!m.auth || m.email)) window.location.replace(safeNext()) })
+    void me().then((m) => {
+      if (m && (!m.auth || m.email)) window.location.replace(safeNext())
+      else setSetproject(!!m?.setproject)
+    })
+    if (new URLSearchParams(window.location.search).get('hata') === 'setproject') {
+      setError('SETPROJECT ile giriş tamamlanamadı. Studio\'ya yalnız Setüstü ekibi girebilir. Yeniden dene ya da e-postanla giriş yap.')
+    }
   }, [])
 
   async function submit(e: FormEvent) {
@@ -88,6 +95,22 @@ export function LoginForm() {
             <h1 className="font-heading text-2xl font-semibold tracking-tight">Tekrar hoş geldin</h1>
             <p className="text-sm text-muted-foreground">Studio hesabınla giriş yap.</p>
           </div>
+
+          {setproject && (
+            <>
+              <Button asChild size="lg" variant="outline" className="h-11">
+                <a href={`${API}/api/auth/setproject/start?next=${encodeURIComponent(safeNext())}`}>
+                  SETPROJECT ile giriş yap
+                  <ArrowRight aria-hidden />
+                </a>
+              </Button>
+              <div className="my-6 flex items-center gap-3 text-xs text-muted-foreground" aria-hidden>
+                <span className="h-px flex-1 bg-border" />
+                ya da e-postanla
+                <span className="h-px flex-1 bg-border" />
+              </div>
+            </>
+          )}
 
           <form onSubmit={(e) => void submit(e)} className="grid gap-5">
             <div className="grid gap-2">

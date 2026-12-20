@@ -15,7 +15,7 @@ import { backfill, SearchIndex } from './recall.ts'
 import { RemoteBrowsers } from './browser.ts'
 import { DesktopBrowsers } from './desktop.ts'
 import { staticFiles } from './static.ts'
-import { AuthStore } from './auth.ts'
+import { AuthStore, type AuthOptions } from './auth.ts'
 import { Accounts } from './accounts.ts'
 import { LocalWorkspaces } from './workspaces.ts'
 
@@ -73,11 +73,15 @@ const compactKeep = num(env.COMPACT_KEEP_TOKENS)
 // Yayın ortamı (PUBLIC_URL verilmiş): giriş zorunlu. AUTH=off yalnız bilerek kapatmak için.
 const publicUrl = env.PUBLIC_URL?.replace(/\/$/, '')
 const authOn = env.AUTH ? env.AUTH !== 'off' : !!publicUrl
-let auth: { store: AuthStore; publicUrl?: string } | undefined
+let auth: AuthOptions | undefined
 if (authOn) {
   const store = await AuthStore.load(env.AUTH_FILE ?? here('../../../.data/auth.json'))
   if (!store.hasUsers()) console.warn('Giriş açık ama kullanıcı yok: sunucuda `node create-user.mjs <e-posta>` ile bir kullanıcı aç.')
-  auth = { store, ...(publicUrl ? { publicUrl } : {}) }
+  // "SETPROJECT ile giriş": üçü de verilmişse açılır (Studio ADR 0005). Parolayla giriş yedek olarak kalır.
+  const sp = env.SETPROJECT_URL && env.SETPROJECT_CLIENT_ID && env.SETPROJECT_CLIENT_SECRET
+    ? { url: env.SETPROJECT_URL.replace(/\/$/, ''), clientId: env.SETPROJECT_CLIENT_ID, clientSecret: env.SETPROJECT_CLIENT_SECRET }
+    : undefined
+  auth = { store, ...(publicUrl ? { publicUrl } : {}), ...(sp ? { setproject: sp } : {}) }
 } else if (publicUrl) {
   console.warn('UYARI: AUTH=off; Studio girişsiz yayında.')
 }

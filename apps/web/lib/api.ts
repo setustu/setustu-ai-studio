@@ -21,7 +21,8 @@ const guarded: typeof fetch = async (input, init) => {
 export const api = createClient(API, guarded)
 
 /** admin: ayarları, model hesaplarını ve kullanıcıları yönetebilir. Giriş kapalıysa (yerel) yoktur. */
-export interface Me { auth: boolean; email: string | null; admin?: boolean }
+/** setproject: sunucuda "SETPROJECT ile giriş" açık. */
+export interface Me { auth: boolean; email: string | null; admin?: boolean; setproject?: boolean }
 
 export async function me(): Promise<Me | null> {
   const r = await fetch(`${API}/api/auth/me`, { credentials: 'include' }).catch(() => null)

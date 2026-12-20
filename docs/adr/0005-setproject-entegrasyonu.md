@@ -13,11 +13,12 @@ Studio'nun SETPROJECT ile dört konuda birlikte çalışması isteniyor: ortak g
 ### 1. Ortak giriş: kimlik sağlayıcı SETPROJECT
 
 - OAuth 2.0 yetkilendirme kodu akışı ve PKCE. Studio istemci, SETPROJECT kimlik sağlayıcı.
-- Studio giriş sayfasındaki "SETPROJECT ile giriş" düğmesi `proje.setustu.com/oauth/authorize` adresine yönlendirir. Kullanıcı orada (MFA dahil) giriş yapar ve ilk seferde izin verir.
+- Studio giriş sayfasındaki "SETPROJECT ile giriş" düğmesi `proje.setustu.com/oauth/authorize` adresine yönlendirir. Kullanıcı orada (MFA dahil) giriş yapar ve her girişte "Studio'ya devam et" ile onaylar; kalıcı izin kaydı tutulmaz.
 - Kod 60 saniye geçerli, tek kullanımlık ve hash'li saklanır. Studio sunucusu kodu istemci sırrıyla `/api/oauth/token` üzerinden değiştirir ve kullanıcı bilgisini alır: `sub`, e-posta, ad, tür, roller.
-- Yalnız `INTERNAL` kullanıcılar girer. `CLIENT` hesabı her durumda reddedilir. SETPROJECT'te Owner veya Administrator olan Studio'da yönetici olur, diğerleri normal kullanıcı.
-- Studio kullanıcıyı `sub` ile bağlar. İlk girişte aynı e-postalı mevcut Studio hesabı varsa ona bağlanır, yoksa hesap açılır. SETPROJECT'te askıya alınan kullanıcı bir sonraki yenilemede Studio'ya giremez.
-- Studio'nun parolalı girişi yedek olarak kalır.
+- Yalnız `INTERNAL` kullanıcılar girer. `CLIENT` hesabı her durumda reddedilir. SETPROJECT'te Owner veya Administrator olan Studio'da yönetici olur, diğerleri normal kullanıcı. Yöneticilik Studio'da kendiliğinden geri alınmaz; son yöneticinin kilitlenmemesi için Ayarlar > Kullanıcılar'dan elle alınır.
+- Studio kullanıcıyı `sub` ile bağlar. İlk girişte aynı e-postalı mevcut Studio hesabı varsa ona bağlanır, yoksa hesap açılır. SETPROJECT ile açılan Studio oturumu 12 saat sürer; SETPROJECT'te askıya alınan kişi en geç bu sürede düşer ve yeniden giremez. CLI oturumları (30 gün) bu sınırın dışındadır.
+- Studio'nun parolalı girişi yedek olarak kalır. SETPROJECT ile açılan hesabın parolası yoktur; gerekirse yönetici parola atar.
+- Studio tarafı: `SETPROJECT_URL`, `SETPROJECT_CLIENT_ID`, `SETPROJECT_CLIENT_SECRET` (sunucudaki `studio.env`); dönüş adresi `<PUBLIC_URL>/api/auth/setproject/callback`. SETPROJECT tarafı: `STUDIO_OAUTH_CLIENT_ID`, `STUDIO_OAUTH_CLIENT_SECRET`, `STUDIO_OAUTH_REDIRECT_URI`.
 - CLI'ın cihaz koduyla girişi değişmez: onay sayfası Studio oturumunu kullanır, o oturum da SETPROJECT ile açılmış olabilir.
 
 ### 2. Proje eşleme

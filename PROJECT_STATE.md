@@ -1,12 +1,20 @@
 # Proje Durumu
 
+## SETPROJECT ile giriş — dilim 1 (2026-12-20) · commit edildi, gönderilmedi, yayında değil
+- Studio sunucusu `auth.ts`: `AuthStore.ssoLogin` (önce `setprojectSub`, ilk girişte aynı e-postalı hesaba bağlar, yoksa parolasız hesap; SETPROJECT yöneticisi Studio yöneticisi olur, geri alınmaz; oturum 12 saat, etiket "SETPROJECT"). Uçlar `GET /api/auth/setproject/start?next=` (durum + PKCE doğrulayıcı bellekte, durum çerezi `studio_sp`) ve `/callback` (çerez = durum, kod değişimi `<SETPROJECT_URL>/api/oauth/token`, hata → `/giris?hata=setproject`). `/api/auth/me` yanıtında `setproject: true`. `main.ts`: `SETPROJECT_URL`, `SETPROJECT_CLIENT_ID`, `SETPROJECT_CLIENT_SECRET` üçü varsa açılır.
+- Web: giriş ekranında "SETPROJECT ile giriş yap" düğmesi (yalnız açıkken) ve hata mesajı. ADR 0005 uygulamaya göre güncellendi.
+- SETPROJECT tarafı ayrı depoda: dal `claude/studio-sso`, commit `78f0fd9` (gönderilmedi). Ayrıntı o deponun `PROJECT_STATE.md`'sinde.
+- Doğrulama: server tsc temiz, testler 87 geçti (2 yeni: durum çerezi, PKCE, hesap bağlama, yönetici, red); web tsc temiz, 16 test. Yerel uçtan uca (SETPROJECT API + web + ayrı veri klasörlü Studio sunucusu, sahte demo kullanıcı): giriş → izin → Studio oturumu ve `next` dönüşü çalıştı.
+- Açık risk: boş bir Studio'da ilk SETPROJECT kullanıcısı (mevcut kural gereği) örtük yönetici olur; canlıda kullanıcılar zaten var.
+- Sıradaki adım: kullanıcı onayıyla SETPROJECT push + PR ve yayın (yedek → `release:deploy`, `compose.prod.yml`'e üç env), istemci sırrı sunucuda üretilip SETPROJECT env'ine ve Studio `studio.env`'ine yazılır (basılmadan); sonra Studio deploy.
+
 ## OpenRouter sağlayıcısı (2026-12-20) · canlıda (deploy + push)
 - Sunucu `settings.ts`: `openrouterKey` (yalnız sunucuda; istemciye `hasOpenrouterKey`), `openrouterModels`. `settingsModel` adı `openrouter/` ile başlayan modeli (iş modeli ya da katman) ağ geçidine değil `https://openrouter.ai/api/v1`'e gönderir; isteğe `provider.data_collection: deny` eklenir. `openrouterCatalog`: herkese açık katalog, ücretsizler önce, ucuzdan pahalıya; fiyat istemciye gitmez; metin dışı ve `:batch` modeller elenir. Uç: `GET /api/settings/openrouter/models` (yönetici, 10 dk önbellek). `/api/models` seçili modelleri anahtar varken ekler.
 - `packages/agent` `gatewayClient`'a `extra` gövde alanı. Web: Ayarlar > OpenRouter (`openrouter-panel.tsx`), katman seçicisinde ve iş başlatırken ayrı "OpenRouter" grubu.
 - Doğrulama: tsc temiz (shared, agent, server, web, desktop, cli); testler server 85, agent 35, shared 4, web 16, cli 5. Önizlemede gerçek OpenRouter kataloğu yüklendi, arama ve seçim çalıştı. Gerçek anahtarla model çağrısı denenmedi (anahtar yok).
 - Sıradaki adım: deploy; yönetici anahtarı Ayarlar > OpenRouter'a girip bir model seçer ve kısa bir işle dener.
 
-## SETPROJECT entegrasyonu (2026-12-20) · tasarım kabul, kod yok
+## SETPROJECT entegrasyonu (2026-12-20) · tasarım kabul
 - Karar: `docs/adr/0005-setproject-entegrasyonu.md`. SETPROJECT kimlik sağlayıcı (OAuth kod + PKCE, yalnız iç kullanıcılar; Owner/Admin Studio yöneticisi), Studio parolası yedek kalır; görevden iş açma outbox webhook ile; geri yazım yalnız iç yorum + bildirim; müşteri açtığı görevler uyarıyla gönderilebilir.
 - Sıradaki adım: dilim 1 (ortak giriş). SETPROJECT deposunda (`setustu-project`, dal `codex/projectos-launch-readiness`, takip edilmeyen `.claude/` ve ikon seti var) yeni dal açılacak; önce o deponun `docs/architecture` belgelerine işlenecek.
 
