@@ -1,6 +1,7 @@
 # Proje Durumu
 
-## SETPROJECT ile giriş — dilim 1 (2026-12-20) · commit edildi, gönderilmedi, yayında değil
+## SETPROJECT ile giriş — dilim 1 (2026-12-20) · canlıda (deploy + push)
+- Yayın: SETPROJECT PR #134 birleşti (`7b4c3ed`), `release:deploy` yedekle yayınlandı; `compose.prod.yml` üç `STUDIO_OAUTH_*` değişkenini geçiriyor. İstemci sırrı sunucuda üretildi, `/etc/projectos/.env` (yedek `.env.bak-20261220T142519Z`) ve yeni `/opt/stacks/setustu-studio/studio.env` (600) dosyalarına yazıldı, basılmadı. Studio deploy edildi. Canlı yoklama: `/api/auth/me` `setproject: true`, başlatma SETPROJECT izin ekranına 302 ve durum çerezi, çerezsiz dönüş `/giris?hata=setproject`. Gerçek bir hesapla tam giriş canlıda henüz denenmedi.
 - Studio sunucusu `auth.ts`: `AuthStore.ssoLogin` (önce `setprojectSub`, ilk girişte aynı e-postalı hesaba bağlar, yoksa parolasız hesap; SETPROJECT yöneticisi Studio yöneticisi olur, geri alınmaz; oturum 12 saat, etiket "SETPROJECT"). Uçlar `GET /api/auth/setproject/start?next=` (durum + PKCE doğrulayıcı bellekte, durum çerezi `studio_sp`) ve `/callback` (çerez = durum, kod değişimi `<SETPROJECT_URL>/api/oauth/token`, hata → `/giris?hata=setproject`). `/api/auth/me` yanıtında `setproject: true`. `main.ts`: `SETPROJECT_URL`, `SETPROJECT_CLIENT_ID`, `SETPROJECT_CLIENT_SECRET` üçü varsa açılır.
 - Web: giriş ekranında "SETPROJECT ile giriş yap" düğmesi (yalnız açıkken) ve hata mesajı. ADR 0005 uygulamaya göre güncellendi.
 - SETPROJECT tarafı ayrı depoda: dal `claude/studio-sso`, commit `78f0fd9` (gönderilmedi). Ayrıntı o deponun `PROJECT_STATE.md`'sinde.
