@@ -31,6 +31,9 @@ cpSync(join(web, '.next-export'), join(out, 'web'), {
   filter: (src) => !/[\\/](cache|server|types|diagnostics|trace|build)([\\/]|$)/.test(src.slice(join(web, '.next-export').length)),
 })
 
+step('CLI: tek dosya (indirme: /cli/setustu.mjs)')
+execFileSync(process.execPath, [join(repo, 'apps', 'cli', 'scripts', 'build.mjs'), join(out, 'web', 'cli', 'setustu.mjs')], { stdio: 'inherit' })
+
 // CommonJS bağımlılıkları (ör. playwright-core) ESM paket içinde require ister.
 const banner = { js: "import { createRequire as __cr } from 'node:module'; const require = __cr(import.meta.url);" }
 const common = { bundle: true, platform: 'node', format: 'esm', target: 'node24', banner, legalComments: 'none', logLevel: 'warning' }

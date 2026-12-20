@@ -1,0 +1,13 @@
+{
+  "name": "@setustu/cli",
+  "version": "0.1.0",
+  "description": "Setüstü AI Studio komut satırı istemcisi",
+  "private": true,
+  "type": "module",
+  "bin": { "setustu": "dist/setustu.mjs" },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "typecheck": "tsc -p . --noEmit",
+    "test": "node --test --test-force-exit 'src/**/*.test.ts'"
+  }
+}

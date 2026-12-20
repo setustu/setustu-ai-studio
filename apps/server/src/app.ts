@@ -581,7 +581,9 @@ const ASK_TOOLS = new Set(['write_file', 'generate_image', 'run_command', 'run_s
         const e = queue.shift()
         if (!e) {
           // Bağlantının canlı kaldığını göstermek için arada bir boş olay.
-          await Promise.race([new Promise<void>((r) => { wake = r }), new Promise((r) => setTimeout(r, 25_000))])
+          let idle: ReturnType<typeof setTimeout> | undefined
+          await Promise.race([new Promise<void>((r) => { wake = r }), new Promise((r) => { idle = setTimeout(r, 25_000) })])
+          clearTimeout(idle)
           if (!queue.length && !stream.aborted) await stream.writeSSE({ event: 'ping', data: '{"type":"ping"}' })
           continue
         }
@@ -617,7 +619,9 @@ const ASK_TOOLS = new Set(['write_file', 'generate_image', 'run_command', 'run_s
       while (!stream.aborted) {
         const e = queue.shift()
         if (!e) {
-          await Promise.race([new Promise<void>((r) => { wake = r }), new Promise((r) => setTimeout(r, 25_000))])
+          let idle: ReturnType<typeof setTimeout> | undefined
+          await Promise.race([new Promise<void>((r) => { wake = r }), new Promise((r) => { idle = setTimeout(r, 25_000) })])
+          clearTimeout(idle)
           if (!queue.length && !stream.aborted) await stream.writeSSE({ event: 'ping', data: '{"type":"ping"}' })
           continue
         }

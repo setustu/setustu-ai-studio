@@ -4,7 +4,7 @@ import { mkdtemp } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Hono } from 'hono'
-import { AuthStore, authRoutes, COOKIE, hashPassword, LoginLimiter, requireAuth, verifyPassword } from './auth.ts'
+import { AuthStore, authRoutes, COOKIE, DeviceLogins, hashPassword, LoginLimiter, requireAuth, verifyPassword } from './auth.ts'
 
 test('parola özeti doğrulanır, yanlış parola reddedilir', async () => {
   const h = await hashPassword('dogru-parola-123')
@@ -67,4 +67,53 @@ test('sunucu açıkken başka süreçte açılan kullanıcı görülür ve oturu
   await new Promise((r) => setTimeout(r, 15))
   await (await AuthStore.load(file)).setUser('yeni@ornek.test', 'baska-gizli-parola-2')
   assert.equal(server.user(token!), null)
+})
+
+test('cihaz koduyla giriş: terminal bekler, girişli kullanıcı onaylar, anahtar Bearer ile çalışır', async () => {
+  const store = AuthStore.memory()
+  await store.setUser('k@ornek.com', 'uzun-parola-123')
+  const app = new Hono()
+  const o = { store, publicUrl: 'https://studio.ornek.com' }
+  app.use('/api/*', requireAuth(o))
+  authRoutes(app, o)
+  app.get('/api/jobs', (c) => c.json({ by: c.get('userEmail') }))
+  const json = { 'content-type': 'application/json' }
+  const start = await (await app.request('/api/auth/device', { method: 'POST', headers: json, body: JSON.stringify({ name: 'iMac<script>' }) })).json() as { deviceCode: string; userCode: string; url: string }
+  assert.match(start.userCode, /^[A-Z2-9]{4}-[A-Z2-9]{4}$/)
+  assert.equal(start.url, `https://studio.ornek.com/cihaz?kod=${start.userCode}`)
+  const poll = async () => (await app.request('/api/auth/device/token', { method: 'POST', headers: json, body: JSON.stringify({ deviceCode: start.deviceCode }) })).json() as Promise<{ status: string; token?: string; email?: string }>
+  assert.equal((await poll()).status, 'pending')
+  // Onay girişsiz yapılamaz.
+  assert.equal((await app.request(`/api/auth/device/${start.userCode}`, { method: 'POST', headers: json, body: '{"approve":true}' })).status, 401)
+  const t = (await store.login('k@ornek.com', 'uzun-parola-123'))!
+  const cookie = { cookie: `${COOKIE}=${t}` }
+  const info = await (await app.request(`/api/auth/device/${start.userCode.toLowerCase()}`, { headers: cookie })).json() as { name: string }
+  assert.equal(info.name, 'iMacscript')
+  assert.equal((await app.request(`/api/auth/device/${start.userCode}`, { method: 'POST', headers: { ...json, ...cookie, origin: 'https://studio.ornek.com' }, body: '{"approve":true}' })).status, 200)
+  const done = await poll()
+  assert.equal(done.status, 'approved')
+  assert.equal(done.email, 'k@ornek.com')
+  // Kod tek kullanımlık.
+  assert.equal((await poll()).status, 'expired')
+  const bearer = { authorization: `Bearer ${done.token}` }
+  assert.deepEqual(await (await app.request('/api/jobs', { headers: bearer })).json(), { by: 'k@ornek.com' })
+  assert.equal((await app.request('/api/jobs', { headers: { authorization: 'Bearer yanlis-anahtar-0000000000000' } })).status, 401)
+  // Çıkış anahtarı geçersiz kılar.
+  await app.request('/api/auth/logout', { method: 'POST', headers: bearer })
+  assert.equal((await app.request('/api/jobs', { headers: bearer })).status, 401)
+})
+
+test('cihaz kodu: reddedilen ve süresi dolan kod anahtar vermez; adres başına sınır', () => {
+  let now = 0
+  const d = new DeviceLogins(() => now)
+  const a = d.start('a', '1.1.1.1')!
+  assert.ok(d.decide(a.userCode, 'k@ornek.com', false))
+  assert.deepEqual(d.poll(a.deviceCode), { status: 'denied' })
+  const b = d.start('b', '1.1.1.1')!
+  now += DeviceLogins.TTL_MS + 1
+  assert.equal(d.decide(b.userCode, 'k@ornek.com', true), false)
+  assert.deepEqual(d.poll(b.deviceCode), { status: 'expired' })
+  for (let i = 0; i < 5; i++) assert.ok(d.start('x', '2.2.2.2'))
+  assert.equal(d.start('x', '2.2.2.2'), null)
+  assert.ok(d.start('x', '3.3.3.3'))
 })

@@ -37,7 +37,8 @@ const mask = (e: string) => { const i = e.indexOf('@'); return i > 0 ? `${e.slic
 /** admin: ayarları, model hesaplarını ve kullanıcıları yönetir. Hiçbir kullanıcıda işaret yoksa ilk açılan yöneticidir. */
 interface User { id: string; email: string; hash: string; createdAt: string; admin?: boolean }
 export interface UserInfo { email: string; admin: boolean; createdAt: string }
-interface Session { id: string; userId: string; createdAt: string; expiresAt: string }
+/** label: web dışı oturumlarda (CLI) kaynağın adı, ör. "CLI · iMac". */
+interface Session { id: string; userId: string; createdAt: string; expiresAt: string; label?: string }
 interface Data { users: User[]; sessions: Session[] }
 
 function parse(text: string): Data {
@@ -145,6 +146,19 @@ export class AuthStore {
     return true
   }
 
+  /** Onaylanmış bir cihaz (CLI) için kullanıcı adına oturum açar; parola sorulmaz, onayı veren zaten girişli. */
+  async issue(email: string, label: string): Promise<string | null> {
+    this.sync()
+    const u = this.data.users.find((x) => x.email === normEmail(email))
+    if (!u) return null
+    const token = randomBytes(32).toString('base64url')
+    const now = Date.now()
+    this.data.sessions = this.data.sessions.filter((s) => Date.parse(s.expiresAt) > now)
+    this.data.sessions.push({ id: sha(token), userId: u.id, createdAt: new Date(now).toISOString(), expiresAt: new Date(now + SESSION_DAYS * 864e5).toISOString(), label: label.slice(0, 120) })
+    await this.save()
+    return token
+  }
+
   /** Doğruysa yeni oturum belirteci döner. Kullanıcı yoksa da aynı sürede yanıt verir. */
   async login(email: string, password: string): Promise<string | null> {
     this.sync()
@@ -216,13 +230,82 @@ export class LoginLimiter {
 }
 
 export const COOKIE = 'studio_oturum'
-const OPEN = new Set(['/api/health', '/api/auth/login', '/api/auth/me', '/api/auth/logout'])
+const OPEN = new Set(['/api/health', '/api/auth/login', '/api/auth/me', '/api/auth/logout', '/api/auth/device', '/api/auth/device/token'])
+
+/** Oturum belirteci: tarayıcıda çerez, CLI'da `Authorization: Bearer`. */
+export function tokenOf(c: Context): string | undefined {
+  const h = c.req.header('authorization')
+  const m = h ? /^Bearer\s+([\w-]{20,200})$/.exec(h) : null
+  return m?.[1] ?? getCookie(c, COOKIE)
+}
+
+/**
+ * Cihaz koduyla giriş (CLI): terminal kısa bir kod alır, kullanıcı tarayıcıda girişliyken onaylar,
+ * terminal bekleyip oturum belirtecini alır. Parola terminale yazılmaz. Bekleyen kodlar bellekte, 10 dakika.
+ */
+export class DeviceLogins {
+  private readonly pending = new Map<string, { userCode: string; name: string; ip: string; createdAt: number; email?: string; denied?: boolean }>()
+  static readonly TTL_MS = 10 * 60_000
+  private readonly now: () => number
+  constructor(now: () => number = Date.now) { this.now = now }
+
+  private sweep(): void {
+    const t = this.now()
+    for (const [k, v] of this.pending) if (t - v.createdAt > DeviceLogins.TTL_MS) this.pending.delete(k)
+  }
+
+  start(name: string, ip: string): { deviceCode: string; userCode: string } | null {
+    this.sweep()
+    // Kötüye kullanıma karşı: aynı adresten en çok 5, toplam 200 bekleyen kod.
+    if (this.pending.size >= 200 || [...this.pending.values()].filter((p) => p.ip === ip).length >= 5) return null
+    const deviceCode = randomBytes(32).toString('base64url')
+    // Karışan harfler (0/O, 1/I/L) yok: 8 karakter, ABCD-EFGH.
+    const abc = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'
+    const raw = [...randomBytes(8)].map((b) => abc[b % abc.length]).join('')
+    const userCode = `${raw.slice(0, 4)}-${raw.slice(4)}`
+    this.pending.set(deviceCode, { userCode, name: name.replace(/[^\p{L}\p{N} ._-]/gu, '').slice(0, 60) || 'CLI', ip, createdAt: this.now() })
+    return { deviceCode, userCode }
+  }
+
+  private byUser(userCode: string) {
+    this.sweep()
+    const code = userCode.trim().toUpperCase()
+    for (const v of this.pending.values()) if (v.userCode === code && !v.email && !v.denied) return v
+    return undefined
+  }
+
+  /** Onay sayfası için: hangi cihaz, hangi adresten, ne zaman istedi. */
+  info(userCode: string): { name: string; ip: string; createdAt: string } | null {
+    const v = this.byUser(userCode)
+    return v ? { name: v.name, ip: v.ip, createdAt: new Date(v.createdAt).toISOString() } : null
+  }
+
+  decide(userCode: string, email: string, approve: boolean): boolean {
+    const v = this.byUser(userCode)
+    if (!v) return false
+    if (approve) v.email = email
+    else v.denied = true
+    return true
+  }
+
+  /** Terminalin beklediği yanıt; onaylandıysa kod tek kullanımlık olarak düşer. */
+  poll(deviceCode: string): { status: 'pending' | 'denied' | 'expired' } | { status: 'approved'; email: string; name: string } {
+    this.sweep()
+    const v = this.pending.get(deviceCode)
+    if (!v) return { status: 'expired' }
+    if (v.denied) { this.pending.delete(deviceCode); return { status: 'denied' } }
+    if (!v.email) return { status: 'pending' }
+    this.pending.delete(deviceCode)
+    return { status: 'approved', email: v.email, name: v.name }
+  }
+}
 
 export interface AuthOptions {
   store: AuthStore
   /** https ise çerez Secure olur; durum değiştiren isteklerde Origin bu kökene eşit olmalı. */
   publicUrl?: string
   limiter?: LoginLimiter
+  devices?: DeviceLogins
 }
 
 function clientIp(c: Context): string {
@@ -239,7 +322,7 @@ export function requireAuth(o: AuthOptions): MiddlewareHandler {
       if (from && from !== origin) return c.json({ error: 'Geçersiz köken' }, 403)
     }
     if (OPEN.has(c.req.path)) return next()
-    const u = o.store.user(getCookie(c, COOKIE))
+    const u = o.store.user(tokenOf(c))
     if (!u) return c.json({ error: 'Giriş gerekli' }, 401)
     // Rotalar isteği yapan kullanıcıyı bilsin (ör. çalışma alanı sahipliği).
     c.set('userEmail', u.email)
@@ -267,12 +350,12 @@ export function authRoutes(app: { post: Function; get: Function; delete: Functio
     return c.json({ email: normEmail(email) })
   })
   ;(app.post as (p: string, h: (c: Context) => unknown) => void)('/api/auth/logout', async (c) => {
-    await o.store.logout(getCookie(c, COOKIE))
+    await o.store.logout(tokenOf(c))
     deleteCookie(c, COOKIE, { path: '/', secure })
     return c.json({ ok: true })
   })
   ;(app.get as (p: string, h: (c: Context) => unknown) => void)('/api/auth/me', (c) => {
-    const u = o.store.user(getCookie(c, COOKIE))
+    const u = o.store.user(tokenOf(c))
     return u ? c.json({ auth: true, email: u.email, admin: u.admin }) : c.json({ auth: true, email: null }, 401)
   })
   type H = (p: string, h: (c: Context) => unknown) => void
@@ -283,9 +366,42 @@ export function authRoutes(app: { post: Function; get: Function; delete: Functio
     const b = (await c.req.json().catch(() => null)) as { current?: unknown; next?: unknown } | null
     if (typeof b?.current !== 'string' || typeof b.next !== 'string') return c.json({ error: 'Parolalar gerekli' }, 400)
     try {
-      return (await o.store.changePassword(getCookie(c, COOKIE) ?? '', b.current.slice(0, 500), b.next.slice(0, 500)))
+      return (await o.store.changePassword(tokenOf(c) ?? '', b.current.slice(0, 500), b.next.slice(0, 500)))
         ? c.json({ ok: true }) : c.json({ error: 'Mevcut parola yanlış' }, 403)
     } catch (e) { return c.json({ error: (e as Error).message }, 400) }
+  })
+  // Cihaz koduyla giriş (CLI). Başlatma ve bekleme açık; onay girişli kullanıcıya.
+  const devices = o.devices ?? new DeviceLogins()
+  const deviceLimiter = new LoginLimiter()
+  post('/api/auth/device', async (c) => {
+    const b = (await c.req.json().catch(() => null)) as { name?: unknown } | null
+    const started = devices.start(typeof b?.name === 'string' ? b.name : 'CLI', clientIp(c))
+    if (!started) return c.json({ error: 'Çok fazla bekleyen giriş isteği. Biraz sonra yeniden dene.' }, 429)
+    const base = o.publicUrl?.replace(/\/$/, '') ?? new URL(c.req.url).origin
+    return c.json({ ...started, url: `${base}/cihaz?kod=${started.userCode}`, interval: 3, expiresIn: DeviceLogins.TTL_MS / 1000 })
+  })
+  post('/api/auth/device/token', async (c) => {
+    const b = (await c.req.json().catch(() => null)) as { deviceCode?: unknown } | null
+    if (typeof b?.deviceCode !== 'string') return c.json({ error: 'deviceCode gerekli' }, 400)
+    const r = devices.poll(b.deviceCode.slice(0, 100))
+    if (r.status !== 'approved') return c.json({ status: r.status })
+    const token = await o.store.issue(r.email, `CLI · ${r.name}`)
+    return token ? c.json({ status: 'approved', token, email: r.email }) : c.json({ status: 'expired' })
+  })
+  get('/api/auth/device/:code', (c) => {
+    const i = devices.info(c.req.param('code') ?? '')
+    return i ? c.json(i) : c.json({ error: 'Kod bulunamadı ya da süresi doldu' }, 404)
+  })
+  post('/api/auth/device/:code', async (c) => {
+    const keys = [`ip:${clientIp(c)}`]
+    if (deviceLimiter.blocked(...keys)) return c.json({ error: 'Çok fazla deneme. 15 dakika sonra yeniden dene.' }, 429)
+    const b = (await c.req.json().catch(() => null)) as { approve?: unknown } | null
+    if (typeof b?.approve !== 'boolean') return c.json({ error: 'approve gerekli' }, 400)
+    if (!devices.decide(c.req.param('code') ?? '', c.get('userEmail') ?? '', b.approve)) {
+      deviceLimiter.fail(...keys)
+      return c.json({ error: 'Kod bulunamadı ya da süresi doldu' }, 404)
+    }
+    return c.json({ ok: true })
   })
   // Kullanıcı yönetimi: yalnız yönetici.
   const admin = (c: Context) => c.get('userAdmin') === true

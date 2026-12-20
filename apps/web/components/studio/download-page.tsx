@@ -2,7 +2,7 @@
 // Masaüstü uygulaması indirme sayfası. Sürüm ve dosya adları sunucudaki güncelleme bilgisinden okunur
 // (/guncelleme/latest.yml ve latest-mac.yml); giriş gerektirmez.
 import { useEffect, useState } from 'react'
-import { Apple, Download, Monitor } from 'lucide-react'
+import { Apple, Download, Monitor, Terminal } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { parseFeed, type Feed } from '@/lib/update-feed'
 
@@ -17,6 +17,9 @@ export function DownloadPage() {
   useEffect(() => { void load('latest.yml').then(setWin); void load('latest-mac.yml').then(setMac) }, [])
   const macFile = (arch: 'arm64' | 'x64') => mac?.files.find((f) => f.endsWith(`-${arch}.dmg`)) ?? mac?.files.find((f) => f.includes(arch))
   const link = (f: string | undefined) => (f ? `/guncelleme/${f}` : undefined)
+  // Kurulum komutundaki adres: sayfanın açıldığı sunucu.
+  const [origin, setOrigin] = useState('https://studio.esensogutma.com')
+  useEffect(() => { setOrigin(window.location.origin) }, [])
 
   return (
     <main className="mx-auto grid min-h-dvh max-w-2xl content-center gap-8 px-4 py-12">
@@ -48,6 +51,20 @@ export function DownloadPage() {
             <p className="text-sm text-muted-foreground">Sürüm {mac.version}, macOS 13 ve sonrası. Uygulama henüz Apple onaylı değil, ilk açılışta "doğrulanamadı" uyarısı çıkar. Uyarıyı Bitti ile kapat, Sistem Ayarları → Gizlilik ve Güvenlik'te en alttaki Yine de Aç düğmesine bas ve parolanla onayla. Bu bir kez yapılır. Mac sürümü şimdilik kendini güncelleyemiyor; yeni sürümü bu sayfadan indir.</p>
           </>
         ) : <p className="text-sm text-muted-foreground">macOS sürümü henüz yayımlanmadı.</p>}
+      </section>
+
+      <section className="grid gap-3 rounded-xl border p-5" aria-labelledby="cli-h">
+        <h2 id="cli-h" className="flex items-center gap-2 font-medium"><Terminal className="size-4" aria-hidden />Komut satırı (setustu)</h2>
+        <p className="text-sm text-muted-foreground">
+          Terminalden iş açar, yanıtı akıtır ve onayları sorar. Masaüstü uygulaması olmayan bilgisayarlarda (Linux sunucu, SSH oturumu)
+          klasörleri ve Ollama modellerini de Studio'ya bağlar. Node.js 22 ya da üstü gerekir.
+        </p>
+        <p className="text-sm font-medium">macOS ve Linux:</p>
+        <pre className="overflow-x-auto rounded-lg bg-muted px-3 py-2 text-xs"><code>{`mkdir -p ~/.local/bin && curl -fsSL ${origin}/cli/setustu.mjs -o ~/.local/bin/setustu && chmod +x ~/.local/bin/setustu`}</code></pre>
+        <p className="text-sm font-medium">Windows (PowerShell):</p>
+        <pre className="overflow-x-auto rounded-lg bg-muted px-3 py-2 text-xs"><code>{`curl.exe -fsSL ${origin}/cli/setustu.mjs -o $HOME\\setustu.mjs; node $HOME\\setustu.mjs giris`}</code></pre>
+        <p className="text-sm text-muted-foreground">Sonra <code className="rounded bg-muted px-1">setustu giris</code> ile tarayıcıda onayla; ardından <code className="rounded bg-muted px-1">setustu "görev"</code> ya da geçerli klasörde çalışmak için <code className="rounded bg-muted px-1">setustu "görev" --burada</code>. Tüm komutlar: <code className="rounded bg-muted px-1">setustu yardim</code>. Windows'ta <code className="rounded bg-muted px-1">setustu</code> yerine <code className="rounded bg-muted px-1">node $HOME\setustu.mjs</code> yaz.</p>
+        <Button asChild variant="outline" className="w-fit"><a href="/cli/setustu.mjs" download><Download aria-hidden />setustu.mjs</a></Button>
       </section>
     </main>
   )

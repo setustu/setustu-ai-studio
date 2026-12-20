@@ -95,6 +95,10 @@ Kullanıcı kendi bilgisayarındaki Ollama modellerini de seçebilir. Sunucuda e
 - Yerel model seçilen bir işte ajan sunucuda çalışır. Her model isteği köprüyle masaüstü uygulamasına, oradan `127.0.0.1:11434` adresindeki Ollama'ya gider; yanıt parça parça geri akar.
 - Uygulama kapanırsa ya da model silinirse iş "masaüstü uygulaması açık değil" hatasıyla durur.
 
+### Komut satırı (setustu)
+
+`deploy.sh` her dağıtımda CLI'ı da derler ve `/cli/setustu.mjs` adresine koyar; ayrı bir yayın adımı yok. Kurulum ve komutlar `apps/cli/README.md` ile `/indir` sayfasında. CLI cihaz koduyla girer: terminal kodu yazar, kullanıcı Studio'da `/cihaz` sayfasında onaylar, CLI 30 günlük bir anahtar alıp `Authorization: Bearer` ile çalışır.
+
 ## 5. Masaüstü sürümü yayımla
 
 Yeni sürümde önce `apps/desktop/package.json` içindeki `version` alanını artır. Ardından paketleri üret:

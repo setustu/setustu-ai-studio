@@ -1,5 +1,13 @@
 # Proje Durumu
 
+## CLI (setustu) ve cihaz koduyla giriş (2026-12-20) · yerelde commit, deploy bekliyor
+- Sunucu `auth.ts`: `tokenOf` (çerez ya da `Authorization: Bearer`), `AuthStore.issue` (etiketli oturum), `DeviceLogins` (bellekte, 10 dk, tek kullanımlık, adres başına 5 bekleyen kod) ve `/api/auth/device`, `/device/token` (açık), `/device/:code` GET/POST (girişli, deneme sınırı). `app.ts`: SSE bekleme zamanlayıcıları artık temizleniyor (her olayda 25 sn'lik zamanlayıcı birikiyordu).
+- Web: `/cihaz` onay sayfası (`device-approve.tsx`), `/indir` sayfasına CLI kurulum bölümü.
+- `apps/cli`: `config.ts` (ayar dosyası 0600, SETUSTU_API/TOKEN/HOME), `stream.ts` (SSE okuyucu, yanıt stdout, notlar stderr, --json), `commands.ts` (giris, cikis, kim, iş açma, izle, yaz, durdur, onayla/reddet, isler, modeller, bagla, alanlar; `--burada` köprüyü komut süresince açar), `main.ts`. Köprü masaüstünün `work-bridge.ts`, `workspaces.ts`, `ollama.ts` dosyalarını kullanır. `scripts/build.mjs` tek dosya (esbuild masaüstü paketinden); `bundle.mjs` bunu `web/cli/setustu.mjs` olarak sunucu paketine koyar.
+- Doğrulama: 8 paket tsc temiz; testler server 82, web 16, desktop 28, cli 5, gateway 28, agent 35 geçti. CLI testleri gerçek sunucu uygulamasını bellekte çalıştırıyor (giriş, onay sorusu, --burada ile dosya yazma, --arka/izle). Bellekte köprü akışı kapanmadığı için CLI testleri `--test-force-exit` ile çalışıyor; köprünün kapandıktan sonra istek atmadığı ayrıca doğrulandı. Paket (828 KB) yerelde çalıştırıldı; `/cihaz` ve `/indir` önizlemede görüldü. Canlı sunucuya karşı denenmedi (deploy yok).
+- Bilinen sınır: giriş kapalı yerel sunucuda cihaz uçları yok; orada `SETUSTU_TOKEN` gerekir. Hesabım'da CLI oturumlarını listeleme/iptal yok (yalnız `setustu cikis`).
+- Sıradaki adım: deploy + push; `setustu giris` ile canlıda uçtan uca dene.
+
 ## Yerel modeller: Ollama + köprü (2026-12-20) · canlıda (deploy + push), masaüstü 0.2.2
 - Sunucu: `workspaces.ts` cihaz kaydına `models` (Ollama adları); `localModels(owner)` yalnız açık cihazların modellerini `yerel/<ad>` olarak verir; `callModel`/`chunk`/`localModelFetch` isteği köprüyle cihaza yollar, yanıtı parça parça akıtır (10 dk sessizlik zaman aşımı, iptal). `app.ts`: `yerel/` modelli işler `gatewayClient(fetchImpl=localModelFetch)` ile çalışır; `POST /api/desktop/work/:id/chunk` (cihaz+sahip denetimi, 2 MB sınır); `/api/models` kullanıcının yerel modellerini önbellek dışında ekler.
 - Masaüstü: `ollama.ts` (durum, liste, bulut modellerini ayıklama, ilerlemeli indirme, iptal, silme, `/v1/chat/completions` aktarımı; yalnız yüklü model). `work-bridge.ts` `op:'model'` ve `announce()` içinde `models`; liste değişince yeniden bildirim. `main.mts`/`preload.cts`: `models:*` IPC.
