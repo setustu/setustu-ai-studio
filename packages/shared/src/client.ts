@@ -1,7 +1,7 @@
 // Üç istemcinin de kullandığı API istemcisi. Yalnız fetch kullanır (tarayıcı, React Native, Node).
 import { z } from 'zod'
 import {
-  ApprovalDecision, BilgeFeedback, BilgeFeedbackInput, BilgeStatus, BilgeTranslateRequest, BilgeTranslation, type BilgeTarget, MemoryFact, BrowsePage, type Permission, BrowseRequest, ConnectionTest, CreateJobRequest, CreateProject, ModelList, UpdateJobRequest, FileEntry, Job, Project, SendMessageRequest, SendMessageResult, Settings, Upload, SettingsUpdate, SkillDetail, SkillSummary, UpdateProject,
+  ApprovalDecision, BilgeFeedback, BilgeFeedbackInput, BilgeStatus, BilgeTranslateRequest, BilgeTranslation, type BilgeTarget, MemoryFact, OpenrouterModel, BrowsePage, type Permission, BrowseRequest, ConnectionTest, CreateJobRequest, CreateProject, ModelList, UpdateJobRequest, FileEntry, Job, Project, SendMessageRequest, SendMessageResult, Settings, Upload, SettingsUpdate, SkillDetail, SkillSummary, UpdateProject,
 } from './schemas.ts'
 
 export interface StudioClient {
@@ -37,6 +37,8 @@ export interface StudioClient {
   eventsUrl(jobId: string): string
   settings(): Promise<Settings>
   updateSettings(u: SettingsUpdate): Promise<Settings>
+  /** OpenRouter kataloğu (yönetici); ücretsizler önce, ucuzdan pahalıya. */
+  openrouterModels(): Promise<OpenrouterModel[]>
   /** Kaydedilmiş ayarları, verilen değişikliklerle birlikte (kaydetmeden) dener. */
   testConnection(u?: SettingsUpdate): Promise<ConnectionTest>
   bilgeStatus(): Promise<BilgeStatus>
@@ -113,6 +115,7 @@ export function createClient(baseUrl: string, fetchImpl: typeof fetch = fetch): 
     eventsUrl: (id) => `${base}${job(id)}/events`,
     settings: () => call('/api/settings', Settings),
     updateSettings: (u) => call('/api/settings', Settings, { method: 'PUT', body: JSON.stringify(SettingsUpdate.parse(u)) }),
+    openrouterModels: async () => (await call('/api/settings/openrouter/models', z.object({ models: z.array(OpenrouterModel) }))).models,
     testConnection: (u) => call('/api/settings/test', ConnectionTest, post(SettingsUpdate.parse(u ?? {}))),
     bilgeStatus: () => call('/api/bilge', BilgeStatus),
     memory: () => call('/api/memory', z.array(MemoryFact)),

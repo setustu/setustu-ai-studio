@@ -10,7 +10,7 @@ import { extname, join } from 'node:path'
 import { Hono, type Context } from 'hono'
 import { cors } from 'hono/cors'
 import { streamSSE } from 'hono/streaming'
-import { ApprovalDecision, BilgeFeedbackInput, BilgeTranslateRequest, BrowserAction, BrowseRequest, CreateJobRequest, RegisterWorkspaces, SetPermission, CreateProject, SendMessageRequest, SettingsUpdate, UpdateJobRequest, UpdateProject, ModelName, type ModelList, type JobEvent, type JobMode, type Tier } from '@setustu/shared'
+import { ApprovalDecision, BilgeFeedbackInput, BilgeTranslateRequest, BrowserAction, BrowseRequest, CreateJobRequest, RegisterWorkspaces, SetPermission, CreateProject, SendMessageRequest, SettingsUpdate, UpdateJobRequest, UpdateProject, ModelName, type ModelList, type OpenrouterModel, type JobEvent, type JobMode, type Tier } from '@setustu/shared'
 import type { Registry } from '@setustu/skills'
 import { getConnInfo } from '@hono/node-server/conninfo'
 import type { DesktopBrowsers } from './desktop.ts'
@@ -30,7 +30,7 @@ import { indexJob, recallBlock, type SearchIndex } from './recall.ts'
 import { JobStore, TERMINAL } from './jobs.ts'
 import { canSee, LOCAL, type Viewer } from './owner.ts'
 import type { Persistence } from './persistence.ts'
-import { DEFAULT_TOKEN_BUDGET, merge, settingsImages, testConnection, type SettingsStore } from './settings.ts'
+import { DEFAULT_TOKEN_BUDGET, merge, openrouterCatalog, settingsImages, testConnection, type SettingsStore } from './settings.ts'
 
 export interface Deps {
   registry: Registry
@@ -868,9 +868,11 @@ const ASK_TOOLS = new Set(['write_file', 'generate_image', 'run_command', 'run_s
   let modelCache: { at: number; list: ModelList } | undefined
   app.get('/api/models', async (c) => {
     // Kullanıcının açık bilgisayarındaki Ollama modelleri listenin sonuna eklenir (önbelleğe girmez).
-    const local = d.workspaces?.localModels(whoAmI(c)) ?? []
-    const withLocal = (l: ModelList): ModelList => (local.length ? { ...l, models: [...l.models, ...local.filter((m) => !l.models.includes(m))] } : l)
     const s = d.settings?.get()
+    // Seçilen OpenRouter modelleri (anahtar kayıtlıysa) ve kullanıcının açık bilgisayarındaki Ollama modelleri
+    // listenin sonuna eklenir (önbelleğe girmez).
+    const local = [...(s?.openrouterKey ? s.openrouterModels ?? [] : []), ...(d.workspaces?.localModels(whoAmI(c)) ?? [])]
+    const withLocal = (l: ModelList): ModelList => (local.length ? { ...l, models: [...l.models, ...local.filter((m) => !l.models.includes(m))] } : l)
     if (!s) return c.json(withLocal({ models: [], tiers: { e: '', d: '', g: '' }, message: local.length ? null : 'Model listesi bu sunucuda yok' }))
     if (modelCache && Date.now() - modelCache.at < 60_000) return c.json(withLocal(modelCache.list))
     let list: ModelList
@@ -983,6 +985,16 @@ const ASK_TOOLS = new Set(['write_file', 'generate_image', 'run_command', 'run_s
     const u = parsed.data
     const trial = merge(d.settings.get(), { ...u, gatewayKey: u.gatewayKey || undefined })
     return c.json(await testConnection(trial, d.fetchImpl))
+  })
+
+  // OpenRouter kataloğu: yönetici model seçerken. 10 dakika önbellekte.
+  let openrouterCache: { at: number; models: OpenrouterModel[] } | undefined
+  app.get('/api/settings/openrouter/models', async (c) => {
+    if (!isAdmin(c)) return adminOnly(c)
+    if (!openrouterCache || Date.now() - openrouterCache.at > 600_000) {
+      try { openrouterCache = { at: Date.now(), models: await openrouterCatalog(d.fetchImpl) } } catch (e) { return c.json({ error: (e as Error).message }, 502) }
+    }
+    return c.json({ models: openrouterCache.models })
   })
 
   // Bilge (TÜBİTAK BİLGEM) çevirisi. Model Gateway üzerinden, yerel Ollama'da çalışır.

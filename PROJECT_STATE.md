@@ -1,5 +1,15 @@
 # Proje Durumu
 
+## OpenRouter sağlayıcısı (2026-12-20) · yerelde commit, deploy bekliyor
+- Sunucu `settings.ts`: `openrouterKey` (yalnız sunucuda; istemciye `hasOpenrouterKey`), `openrouterModels`. `settingsModel` adı `openrouter/` ile başlayan modeli (iş modeli ya da katman) ağ geçidine değil `https://openrouter.ai/api/v1`'e gönderir; isteğe `provider.data_collection: deny` eklenir. `openrouterCatalog`: herkese açık katalog, ücretsizler önce, ucuzdan pahalıya; fiyat istemciye gitmez; metin dışı ve `:batch` modeller elenir. Uç: `GET /api/settings/openrouter/models` (yönetici, 10 dk önbellek). `/api/models` seçili modelleri anahtar varken ekler.
+- `packages/agent` `gatewayClient`'a `extra` gövde alanı. Web: Ayarlar > OpenRouter (`openrouter-panel.tsx`), katman seçicisinde ve iş başlatırken ayrı "OpenRouter" grubu.
+- Doğrulama: tsc temiz (shared, agent, server, web, desktop, cli); testler server 85, agent 35, shared 4, web 16, cli 5. Önizlemede gerçek OpenRouter kataloğu yüklendi, arama ve seçim çalıştı. Gerçek anahtarla model çağrısı denenmedi (anahtar yok).
+- Sıradaki adım: deploy; yönetici anahtarı Ayarlar > OpenRouter'a girip bir model seçer ve kısa bir işle dener.
+
+## SETPROJECT entegrasyonu (2026-12-20) · tasarım kabul, kod yok
+- Karar: `docs/adr/0005-setproject-entegrasyonu.md`. SETPROJECT kimlik sağlayıcı (OAuth kod + PKCE, yalnız iç kullanıcılar; Owner/Admin Studio yöneticisi), Studio parolası yedek kalır; görevden iş açma outbox webhook ile; geri yazım yalnız iç yorum + bildirim; müşteri açtığı görevler uyarıyla gönderilebilir.
+- Sıradaki adım: dilim 1 (ortak giriş). SETPROJECT deposunda (`setustu-project`, dal `codex/projectos-launch-readiness`, takip edilmeyen `.claude/` ve ikon seti var) yeni dal açılacak; önce o deponun `docs/architecture` belgelerine işlenecek.
+
 ## CLI (setustu) ve cihaz koduyla giriş (2026-12-20) · canlıda (deploy + push)
 - Sunucu `auth.ts`: `tokenOf` (çerez ya da `Authorization: Bearer`), `AuthStore.issue` (etiketli oturum), `DeviceLogins` (bellekte, 10 dk, tek kullanımlık, adres başına 5 bekleyen kod) ve `/api/auth/device`, `/device/token` (açık), `/device/:code` GET/POST (girişli, deneme sınırı). `app.ts`: SSE bekleme zamanlayıcıları artık temizleniyor (her olayda 25 sn'lik zamanlayıcı birikiyordu).
 - Web: `/cihaz` onay sayfası (`device-approve.tsx`), `/indir` sayfasına CLI kurulum bölümü.

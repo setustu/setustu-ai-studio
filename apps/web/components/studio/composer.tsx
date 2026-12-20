@@ -24,7 +24,8 @@ const MODEL_LABELS: Record<string, string> = {
 }
 /** Kullanıcının bilgisayarındaki Ollama modeli (masaüstü köprüsüyle çalışır). */
 export const LOCAL_MODEL = 'yerel/'
-export const modelLabel = (m: string) => (m.startsWith(LOCAL_MODEL) ? m.slice(LOCAL_MODEL.length) : MODEL_LABELS[m] ?? m)
+export const OPENROUTER_MODEL = 'openrouter/'
+export const modelLabel = (m: string) => (m.startsWith(LOCAL_MODEL) ? m.slice(LOCAL_MODEL.length) : m.startsWith(OPENROUTER_MODEL) ? m.slice(OPENROUTER_MODEL.length) : MODEL_LABELS[m] ?? m)
 
 // Model listesi bir dakika saklanır: yerel modeller masaüstü uygulaması açılıp kapandıkça ve model indikçe değişir.
 let modelsOnce: { at: number; p: Promise<ModelList> } | null = null
@@ -121,9 +122,12 @@ export function Composer({ mode, kind, initialSkill, skills, busy, canStop, onSu
   const chosenModel = choice.startsWith('m:') ? choice.slice(2) : null
   const tier: Tier = chosenModel ? lastTier : (choice as Tier)
   // Katmana eşli modeller de listelenir: işi Ayarlar'daki katman değişikliğinden bağımsız sabitler. Takma adlar (tier-e) gösterilmez.
-  const extraModels = (models?.models ?? []).filter((m) => !/^tier-[edg]$/.test(m) && !m.startsWith(LOCAL_MODEL))
+  const extraModels = (models?.models ?? []).filter((m) => !/^tier-[edg]$/.test(m) && !m.startsWith(LOCAL_MODEL) && !m.startsWith(OPENROUTER_MODEL))
   const localModels = (models?.models ?? []).filter((m) => m.startsWith(LOCAL_MODEL))
-  if (chosenModel && !extraModels.includes(chosenModel) && !localModels.includes(chosenModel)) (chosenModel.startsWith(LOCAL_MODEL) ? localModels : extraModels).unshift(chosenModel)
+  const routerModels = (models?.models ?? []).filter((m) => m.startsWith(OPENROUTER_MODEL))
+  if (chosenModel && !extraModels.includes(chosenModel) && !localModels.includes(chosenModel) && !routerModels.includes(chosenModel)) {
+    (chosenModel.startsWith(LOCAL_MODEL) ? localModels : chosenModel.startsWith(OPENROUTER_MODEL) ? routerModels : extraModels).unshift(chosenModel)
+  }
   const [skill, setSkill] = useState<string>('auto')
   useEffect(() => { if (initialSkill) setSkill(initialSkill) }, [initialSkill])
   const [sending, setSending] = useState(false)
@@ -282,6 +286,15 @@ export function Composer({ mode, kind, initialSkill, skills, busy, canStop, onSu
                   <SelectGroup>
                     <SelectLabel>Bu iş için model</SelectLabel>
                     {extraModels.map((m) => <SelectItem key={m} value={`m:${m}`}>{modelLabel(m)}</SelectItem>)}
+                  </SelectGroup>
+                </>
+              )}
+              {routerModels.length > 0 && (
+                <>
+                  <SelectSeparator />
+                  <SelectGroup>
+                    <SelectLabel>OpenRouter</SelectLabel>
+                    {routerModels.map((m) => <SelectItem key={m} value={`m:${m}`}>{modelLabel(m)}</SelectItem>)}
                   </SelectGroup>
                 </>
               )}

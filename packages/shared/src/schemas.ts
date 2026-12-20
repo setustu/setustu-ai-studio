@@ -267,8 +267,17 @@ export const Settings = z.object({
   maxSteps: z.number().int().min(1).max(200),
   /** Görsel modeli: chatgpt (ChatGPT hesabı) ya da openai/<ad> (OpenAI API). */
   imageModel: z.string().max(200),
+  /** OpenRouter anahtarı kayıtlı mı (anahtarın kendisi dönmez). */
+  hasOpenrouterKey: z.boolean(),
+  /** Model seçicide görünen OpenRouter modelleri: openrouter/<sağlayıcı>/<ad>. */
+  openrouterModels: z.array(z.string()),
 })
 export type Settings = z.infer<typeof Settings>
+
+export const OpenrouterModelName = z.string().trim().max(200).regex(/^openrouter\/[\w.:@-]+\/[\w.:@/-]+$/, 'openrouter/<sağlayıcı>/<ad> olmalı')
+/** OpenRouter kataloğundaki bir model (ücret bilgisi arayüze gitmez; liste ucuzdan pahalıya sıralıdır). */
+export const OpenrouterModel = z.object({ id: z.string(), name: z.string(), context: z.number().nullable(), tools: z.boolean(), free: z.boolean() })
+export type OpenrouterModel = z.infer<typeof OpenrouterModel>
 
 /** Ayar güncellemesi. gatewayKey yalnız yazılır; boş metin anahtarı siler. */
 export const SettingsUpdate = z.object({
@@ -279,6 +288,9 @@ export const SettingsUpdate = z.object({
   tokenBudget: TokenBudget.optional(),
   maxSteps: z.number().int().min(1).max(200).optional(),
   imageModel: z.string().trim().max(200).regex(/^(chatgpt|openai\/\S+)$/, 'chatgpt ya da openai/<ad> olmalı').optional(),
+  /** Yalnız yazılır; boş metin anahtarı siler. */
+  openrouterKey: z.string().trim().max(500).regex(/^[\w-]*$/, 'Geçersiz OpenRouter anahtarı').optional(),
+  openrouterModels: z.array(OpenrouterModelName).max(50).optional(),
 })
 export type SettingsUpdate = z.infer<typeof SettingsUpdate>
 

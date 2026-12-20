@@ -161,7 +161,8 @@ async function readStream(res: Response, onDelta: (text: string) => void): Promi
 }
 
 /** retryWaitMs: Retry-After saniyesini beklenecek ms'e çevirir (testlerde kısaltılır). */
-export function gatewayClient(opts: { baseUrl: string; apiKey: string; models?: Partial<Record<Tier, string>>; fetchImpl?: typeof fetch; retryWaitMs?: (seconds: number) => number }): ModelClient {
+/** extra: istek gövdesine eklenen sağlayıcıya özel alanlar (ör. OpenRouter'ın provider tercihleri). */
+export function gatewayClient(opts: { baseUrl: string; apiKey: string; models?: Partial<Record<Tier, string>>; fetchImpl?: typeof fetch; retryWaitMs?: (seconds: number) => number; extra?: Record<string, unknown> }): ModelClient {
   const f = opts.fetchImpl ?? fetch
   const url = opts.baseUrl.replace(/\/$/, '') + '/chat/completions'
   const wait = opts.retryWaitMs ?? ((s: number) => s * 1000)
@@ -172,6 +173,7 @@ export function gatewayClient(opts: { baseUrl: string; apiKey: string; models?: 
         messages: wireMessages(messages),
         ...(tools.length ? { tools: tools.map((t) => ({ type: 'function', function: t })) } : {}),
         ...(onDelta ? { stream: true, stream_options: { include_usage: true } } : {}),
+        ...opts.extra,
       })
       let res: Response
       for (let attempt = 0; ; attempt++) {
