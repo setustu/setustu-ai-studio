@@ -19,13 +19,13 @@ import type { BrowserEvent, RemoteBrowsers } from './browser.ts'
 import { ProjectStore } from './projects.ts'
 import { BILGE_DEFAULT_MODEL, BilgeError, exportMarkdown, FeedbackStore, translate as bilgeTranslate } from './bilge.ts'
 import {
-  approvalTool, browseTool, chatPrompt, fileTools, imageTool, visit, withProject, listFiles, planTool, readVersion, runAgent, writeVersioned, scriptTool, skillTools, systemPrompt, terminalTool,
+  approvalTool, browseTool, chatPrompt, fileTools, gatewayClient, imageTool, visit, withProject, listFiles, planTool, readVersion, runAgent, writeVersioned, scriptTool, skillTools, systemPrompt, terminalTool,
   SUMMARY_MARK, type ChatMessage, type CompactOptions, type ImagePart, type InboxMessage, type ModelClient, type Sandbox,
 } from '@setustu/agent'
 import { extractMemory, memoryPrompt, type MemoryStore } from './memory.ts'
 import { authRoutes, requireAuth, type AuthOptions } from './auth.ts'
 import { isProvider, type Accounts } from './accounts.ts'
-import { workspacePrompt, workspaceTools, type LocalWorkspaces } from './workspaces.ts'
+import { LOCAL_PREFIX, localModelFetch, workspacePrompt, workspaceTools, type LocalWorkspaces } from './workspaces.ts'
 import { indexJob, recallBlock, type SearchIndex } from './recall.ts'
 import { JobStore, TERMINAL } from './jobs.ts'
 import { canSee, LOCAL, type Viewer } from './owner.ts'
@@ -355,7 +355,13 @@ const ASK_TOOLS = new Set(['write_file', 'generate_image', 'run_command', 'run_s
 
   /** İşe özel model seçildiyse her model çağrısı (sıkıştırma dahil) o modelle gider. */
   const modelFor = (id: string): ModelClient => {
-    const name = store.peek(id)?.model
+    const job = store.peek(id)
+    const name = job?.model
+    // Yerel model: istek köprüyle işi açan kullanıcının bilgisayarındaki Ollama'ya gider.
+    if (name?.startsWith(LOCAL_PREFIX) && d.workspaces) {
+      const local = gatewayClient({ baseUrl: 'http://yerel.invalid/v1', apiKey: '', fetchImpl: localModelFetch(d.workspaces, jobOwner(id).id) })
+      return { chat: (req) => local.chat({ ...req, model: name }) }
+    }
     return name ? { chat: (req) => d.model.chat({ ...req, model: name }) } : d.model
   }
 
@@ -628,6 +634,14 @@ const ASK_TOOLS = new Set(['write_file', 'generate_image', 'run_command', 'run_s
     const done = d.workspaces!.answer(c.req.param('id'), device, whoAmI(c), { ok: b.ok, result: b.result, ...(typeof b.error === 'string' ? { error: b.error.slice(0, 2000) } : {}) })
     return done ? c.json({ ok: true as const }) : c.json({ error: 'Çağrı bulunamadı' }, 404)
   })
+  // Yerel model yanıtının bir parçası (ham metin: SSE satırları ya da JSON'un bir bölümü).
+  app.post('/api/desktop/work/:id/chunk', async (c) => {
+    const device = c.req.query('device') ?? ''
+    if (!wsOk(c)) return c.json({ error: 'Yasak' }, 403)
+    const data = await c.req.text()
+    if (data.length > 2_000_000) return c.json({ error: 'Parça çok büyük' }, 413)
+    return d.workspaces!.chunk(c.req.param('id'), device, whoAmI(c), data) ? c.json({ ok: true as const }) : c.json({ error: 'Çağrı bulunamadı' }, 404)
+  })
 
   app.post('/api/browse', async (c) => {
     const parsed = BrowseRequest.safeParse(await c.req.json().catch(() => null))
@@ -849,9 +863,12 @@ const ASK_TOOLS = new Set(['write_file', 'generate_image', 'run_command', 'run_s
   // Seçilebilir modeller: ağ geçidinin listesi, kısa süre önbellekte. Anahtar istemciye gitmez.
   let modelCache: { at: number; list: ModelList } | undefined
   app.get('/api/models', async (c) => {
+    // Kullanıcının açık bilgisayarındaki Ollama modelleri listenin sonuna eklenir (önbelleğe girmez).
+    const local = d.workspaces?.localModels(whoAmI(c)) ?? []
+    const withLocal = (l: ModelList): ModelList => (local.length ? { ...l, models: [...l.models, ...local.filter((m) => !l.models.includes(m))] } : l)
     const s = d.settings?.get()
-    if (!s) return c.json({ models: [], tiers: { e: '', d: '', g: '' }, message: 'Model listesi bu sunucuda yok' } satisfies ModelList)
-    if (modelCache && Date.now() - modelCache.at < 60_000) return c.json(modelCache.list)
+    if (!s) return c.json(withLocal({ models: [], tiers: { e: '', d: '', g: '' }, message: local.length ? null : 'Model listesi bu sunucuda yok' }))
+    if (modelCache && Date.now() - modelCache.at < 60_000) return c.json(withLocal(modelCache.list))
     let list: ModelList
     try {
       const res = await fetch(`${s.gatewayUrl.replace(/\/$/, '')}/models`, { headers: { authorization: `Bearer ${s.gatewayKey}` }, signal: AbortSignal.timeout(10_000) })
@@ -862,7 +879,7 @@ const ASK_TOOLS = new Set(['write_file', 'generate_image', 'run_command', 'run_s
       list = { models: [], tiers: { ...s.models }, message: `Ağ geçidine ulaşılamadı: ${(e as Error).message}` }
     }
     if (!list.message) modelCache = { at: Date.now(), list }
-    return c.json(list)
+    return c.json(withLocal(list))
   })
 
   app.post('/api/jobs/:id/permission', async (c) => {

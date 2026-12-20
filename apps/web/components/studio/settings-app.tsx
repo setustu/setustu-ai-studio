@@ -22,6 +22,7 @@ import { GatewaySettings } from './gateway-settings'
 import { MemoryPanel } from './memory-panel'
 import { AppUpdatePanel } from './app-update'
 import { AccountsPanel } from './accounts-panel'
+import { LocalModelsPanel } from './local-models'
 import { BackupPanel } from './backup-status'
 import { PasswordPanel, UsersPanel } from './users-panel'
 import { ResizableSidebarProvider } from './resize'
@@ -38,6 +39,7 @@ const SECTIONS = [
   { id: 'baglanti', label: 'Model bağlantısı' },
   { id: 'katmanlar', label: 'Model katmanları' },
   { id: 'sinirlar', label: 'Çalışma sınırları' },
+  { id: 'yerel-modeller', label: 'Yerel modeller' },
   { id: 'hafiza', label: 'Hafıza' },
   { id: 'gorunum', label: 'Görünüm' },
   { id: 'sunucu', label: 'Sunucu' },
@@ -446,6 +448,10 @@ export function SettingsApp() {
                 </Section>
 
                 </>}
+
+                <Section id="yerel-modeller" title="Yerel modeller" description="Bu bilgisayarda Ollama ile çalışan modeller: indir, sil, işlerde kullan.">
+                  <LocalModelsPanel />
+                </Section>
 
                 <Section id="hafiza" title="Hafıza" description="Studio'nun sohbetler arasında hatırladıkları. Her yeni konuşmada önemliler başta olmak üzere modele verilir. Yanlış ya da istemediğin bilgiyi buradan sil.">
                   <MemoryPanel />

@@ -22,14 +22,21 @@ export const TIERS: { value: Tier; label: string; hint: string }[] = [
 const MODEL_LABELS: Record<string, string> = {
   'claude-haiku': 'Claude Haiku', 'claude-sonnet': 'Claude Sonnet', 'claude-opus': 'Claude Opus', chatgpt: 'ChatGPT',
 }
-export const modelLabel = (m: string) => MODEL_LABELS[m] ?? m
+/** Kullanıcının bilgisayarındaki Ollama modeli (masaüstü köprüsüyle çalışır). */
+export const LOCAL_MODEL = 'yerel/'
+export const modelLabel = (m: string) => (m.startsWith(LOCAL_MODEL) ? m.slice(LOCAL_MODEL.length) : MODEL_LABELS[m] ?? m)
 
-// Model listesi oturum boyunca bir kez istenir; hata olursa sonraki açılışta yeniden denenir.
-let modelsOnce: Promise<ModelList> | null = null
+// Model listesi bir dakika saklanır: yerel modeller masaüstü uygulaması açılıp kapandıkça ve model indikçe değişir.
+let modelsOnce: { at: number; p: Promise<ModelList> } | null = null
 function loadModels(): Promise<ModelList> {
-  modelsOnce ??= api.models().catch((e) => { modelsOnce = null; throw e })
-  return modelsOnce
+  if (!modelsOnce || Date.now() - modelsOnce.at > 60_000) {
+    const p = api.models().catch((e) => { modelsOnce = null; throw e })
+    modelsOnce = { at: Date.now(), p }
+  }
+  return modelsOnce.p
 }
+/** Yerel model indirilince ya da silinince seçici yeniden istesin. */
+export function forgetModels() { modelsOnce = null }
 
 /** Seçici değeri: katman ('e' | 'd' | 'g') ya da 'm:<model>'. */
 type Choice = string
@@ -114,8 +121,9 @@ export function Composer({ mode, kind, initialSkill, skills, busy, canStop, onSu
   const chosenModel = choice.startsWith('m:') ? choice.slice(2) : null
   const tier: Tier = chosenModel ? lastTier : (choice as Tier)
   // Katmana eşli modeller de listelenir: işi Ayarlar'daki katman değişikliğinden bağımsız sabitler. Takma adlar (tier-e) gösterilmez.
-  const extraModels = (models?.models ?? []).filter((m) => !/^tier-[edg]$/.test(m))
-  if (chosenModel && !extraModels.includes(chosenModel)) extraModels.unshift(chosenModel)
+  const extraModels = (models?.models ?? []).filter((m) => !/^tier-[edg]$/.test(m) && !m.startsWith(LOCAL_MODEL))
+  const localModels = (models?.models ?? []).filter((m) => m.startsWith(LOCAL_MODEL))
+  if (chosenModel && !extraModels.includes(chosenModel) && !localModels.includes(chosenModel)) (chosenModel.startsWith(LOCAL_MODEL) ? localModels : extraModels).unshift(chosenModel)
   const [skill, setSkill] = useState<string>('auto')
   useEffect(() => { if (initialSkill) setSkill(initialSkill) }, [initialSkill])
   const [sending, setSending] = useState(false)
@@ -274,6 +282,15 @@ export function Composer({ mode, kind, initialSkill, skills, busy, canStop, onSu
                   <SelectGroup>
                     <SelectLabel>Bu iş için model</SelectLabel>
                     {extraModels.map((m) => <SelectItem key={m} value={`m:${m}`}>{modelLabel(m)}</SelectItem>)}
+                  </SelectGroup>
+                </>
+              )}
+              {localModels.length > 0 && (
+                <>
+                  <SelectSeparator />
+                  <SelectGroup>
+                    <SelectLabel>Bu bilgisayarda (yerel)</SelectLabel>
+                    {localModels.map((m) => <SelectItem key={m} value={`m:${m}`}>{modelLabel(m)}</SelectItem>)}
                   </SelectGroup>
                 </>
               )}

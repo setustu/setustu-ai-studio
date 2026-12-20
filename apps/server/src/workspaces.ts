@@ -5,12 +5,15 @@ import { randomUUID } from 'node:crypto'
 import type { Tool } from '@setustu/agent'
 import type { RegisterWorkspaces, Workspace, WorkspaceInfo } from '@setustu/shared'
 
-export type WorkOp = 'list' | 'read' | 'write' | 'exec'
+export type WorkOp = 'list' | 'read' | 'write' | 'exec' | 'model'
+/** Yerel model adlarının öneki: `yerel/qwen3:8b` → kullanıcının bilgisayarındaki Ollama'da `qwen3:8b`. */
+export const LOCAL_PREFIX = 'yerel/'
+const MODEL_TIMEOUT_MS = 10 * 60_000
 export interface WorkCall { type: 'call'; id: string; workspace: string; op: WorkOp; input: Record<string, unknown> }
 export type WorkEvent = WorkCall | { type: 'cancel'; id: string }
 
-interface Device { owner: string; name: string; platform: string; workspaces: WorkspaceInfo[]; listeners: Set<(e: WorkEvent) => void> }
-interface Pending { device: string; resolve: (v: unknown) => void; reject: (e: Error) => void; timer: NodeJS.Timeout }
+interface Device { owner: string; name: string; platform: string; workspaces: WorkspaceInfo[]; models: string[]; listeners: Set<(e: WorkEvent) => void> }
+interface Pending { device: string; resolve: (v: unknown) => void; reject: (e: Error) => void; timer: NodeJS.Timeout; onChunk?: (data: string) => void; restart?: () => void }
 
 export class LocalWorkspaces {
   private readonly devices = new Map<string, Device>()
@@ -19,16 +22,63 @@ export class LocalWorkspaces {
   /** Cihaz ilk kaydedenin (giriş yapmış kullanıcının) olur; başkası aynı kimlikle kaydolamaz, dinleyemez, yanıtlayamaz. */
   private device(id: string, owner: string): Device | null {
     let d = this.devices.get(id)
-    if (!d) { d = { owner, name: '', platform: '', workspaces: [], listeners: new Set() }; this.devices.set(id, d) }
+    if (!d) { d = { owner, name: '', platform: '', workspaces: [], models: [], listeners: new Set() }; this.devices.set(id, d) }
     return d.owner === owner ? d : null
   }
 
-  register(r: RegisterWorkspaces, owner: string): boolean {
+  register(r: Omit<RegisterWorkspaces, 'models'> & { models?: string[] }, owner: string): boolean {
     const d = this.device(r.device, owner)
     if (!d) return false
     d.name = r.deviceName
     d.platform = r.platform
     d.workspaces = r.workspaces
+    d.models = r.models ?? []
+    return true
+  }
+
+  /** Bu kullanıcının açık bilgisayarlarındaki yerel modeller (`yerel/<ad>`). */
+  localModels(owner: string): string[] {
+    const out = new Set<string>()
+    for (const d of this.devices.values()) if (d.owner === owner && d.listeners.size) for (const m of d.models) out.add(LOCAL_PREFIX + m)
+    return [...out].sort()
+  }
+
+  /**
+   * Yerel modele istek: kullanıcının modeli yüklü, açık bilgisayarına iletilir; uygulama Ollama'nın yanıtını
+   * parça parça yollar (onChunk). Süre her parçada yeniden başlar (yavaş modeller uzun düşünebilir).
+   */
+  callModel(owner: string, model: string, body: string, onChunk: (data: string) => void, signal?: AbortSignal): Promise<unknown> {
+    const entry = [...this.devices.entries()].find(([, d]) => d.owner === owner && d.listeners.size && d.models.includes(model))
+    if (!entry) {
+      const known = [...this.devices.values()].some((d) => d.owner === owner && d.models.includes(model))
+      return Promise.reject(new Error(known
+        ? `"${model}" modelinin yüklü olduğu bilgisayarda Studio masaüstü uygulaması açık değil`
+        : `"${model}" yerel modeli bağlı bir bilgisayarda bulunamadı`))
+    }
+    const [device, d] = entry
+    const id = randomUUID()
+    return new Promise((resolve, reject) => {
+      const expire = () => {
+        for (const l of d.listeners) l({ type: 'cancel', id })
+        this.settle(id, new Error('Yerel model yanıt vermedi (süre doldu)'))
+      }
+      const p: Pending = { device, resolve, reject, timer: setTimeout(expire, MODEL_TIMEOUT_MS), onChunk }
+      p.restart = () => { clearTimeout(p.timer); p.timer = setTimeout(expire, MODEL_TIMEOUT_MS) }
+      this.pending.set(id, p)
+      signal?.addEventListener('abort', () => {
+        for (const l of d.listeners) l({ type: 'cancel', id })
+        this.settle(id, new Error('İş durduruldu'))
+      }, { once: true })
+      for (const l of d.listeners) l({ type: 'call', id, workspace: '', op: 'model', input: { model, body } })
+    })
+  }
+
+  /** Yerel model yanıtının bir parçası. Yalnız çağrının gönderildiği cihaz yollayabilir. */
+  chunk(id: string, device: string, owner: string, data: string): boolean {
+    const p = this.pending.get(id)
+    if (!p?.onChunk || p.device !== device || this.devices.get(device)?.owner !== owner) return false
+    p.restart?.()
+    p.onChunk(data)
     return true
   }
 
@@ -163,4 +213,24 @@ export function workspacePrompt(w: Workspace): string {
     + 'read_file, write_file ve list_files bu klasöre göre göreli yol alır; dosyalar doğrudan kullanıcının diskinde değişir. '
     + 'Önce list_files ile yapıyı gör, değiştireceğin dosyayı okumadan yazma. run_command her seferinde kullanıcıya sorulur; '
     + 'silme, taşıma ve geri alınamaz komutlardan kaçın, gerekiyorsa nedenini açıkça yaz.'
+}
+
+/**
+ * Ağ geçidi istemcisinin kullandığı fetch'in yerel model karşılığı: `yerel/<ad>` isteğini köprüyle kullanıcının
+ * bilgisayarındaki Ollama'ya yollar ve yanıtı akış olarak döndürür (akış istenmediyse tek JSON).
+ */
+export function localModelFetch(ws: LocalWorkspaces, owner: string): typeof fetch {
+  return (async (_url: string | URL | Request, init?: RequestInit) => {
+    const raw = typeof init?.body === 'string' ? init.body : ''
+    const req = JSON.parse(raw || '{}') as { model?: string; stream?: boolean }
+    const model = String(req.model ?? '').slice(LOCAL_PREFIX.length)
+    const body = JSON.stringify({ ...req, model })
+    const enc = new TextEncoder()
+    let ctl!: ReadableStreamDefaultController<Uint8Array>
+    const stream = new ReadableStream<Uint8Array>({ start(c) { ctl = c } })
+    const signal = init?.signal ?? undefined
+    ws.callModel(owner, model, body, (data) => ctl.enqueue(enc.encode(data)), signal)
+      .then(() => ctl.close(), (e: Error) => ctl.error(e))
+    return new Response(stream, { status: 200, headers: { 'content-type': req.stream ? 'text/event-stream' : 'application/json' } })
+  }) as typeof fetch
 }

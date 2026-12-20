@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { LocalWorkspaces, workspaceTools, type WorkEvent } from './workspaces.ts'
+import { gatewayClient } from '@setustu/agent'
+import { LocalWorkspaces, localModelFetch, workspaceTools, type WorkEvent } from './workspaces.ts'
 
 const reg = (ws: LocalWorkspaces) => ws.register({ device: 'mac1', deviceName: 'iMac', platform: 'darwin', workspaces: [{ id: 'w1', name: 'site', path: '/Users/k/site' }] }, 'ali')
 
@@ -77,4 +78,46 @@ test('cihaz ilk kaydedene aittir: başka kullanıcı alanı göremez, kaydı eze
   assert.equal(ws.answer(seen[0]!.id, 'mac1', 'veli', { ok: true, result: 'sahte' }), false)
   ws.answer(seen[0]!.id, 'mac1', 'ali', { ok: true, result: 'gercek' })
   assert.equal(await p, 'gercek')
+})
+
+test('yerel modeller: yalnız sahibine ve uygulama açıkken listelenir; istek köprüyle gider, yanıt akarak gelir', async () => {
+  const ws = new LocalWorkspaces()
+  ws.register({ device: 'mac1', deviceName: 'iMac', platform: 'darwin', workspaces: [], models: ['qwen3:8b'] }, 'ali')
+  assert.deepEqual(ws.localModels('ali'), [])
+  const seen: WorkEvent[] = []
+  ws.subscribe('mac1', 'ali', (e) => seen.push(e))
+  assert.deepEqual(ws.localModels('ali'), ['yerel/qwen3:8b'])
+  assert.deepEqual(ws.localModels('veli'), [])
+
+  const deltas: string[] = []
+  const client = gatewayClient({ baseUrl: 'http://yerel.invalid/v1', apiKey: '', fetchImpl: localModelFetch(ws, 'ali') })
+  const p = client.chat({ tier: 'd', model: 'yerel/qwen3:8b', messages: [{ role: 'user', content: 'selam' }], tools: [], onDelta: (t) => deltas.push(t) })
+  await new Promise((r) => setTimeout(r, 0))
+  const call = seen[0]
+  assert.ok(call && call.type === 'call' && call.op === 'model')
+  // Cihaza giden istekte önek düşer; başka cihaz parça yollayamaz.
+  assert.equal(JSON.parse(String(call.input.body)).model, 'qwen3:8b')
+  assert.equal(ws.chunk(call.id, 'baska', 'ali', 'x'), false)
+  const sse = (t: string) => `data: ${JSON.stringify({ choices: [{ delta: { content: t } }] })}\n\n`
+  assert.equal(ws.chunk(call.id, 'mac1', 'ali', sse('Mer')), true)
+  ws.chunk(call.id, 'mac1', 'ali', sse('haba') + 'data: [DONE]\n\n')
+  ws.answer(call.id, 'mac1', 'ali', { ok: true })
+  const r = await p
+  assert.equal(r.content, 'Merhaba')
+  assert.deepEqual(deltas, ['Mer', 'haba'])
+})
+
+test('yerel model: başkasının modeli ya da kapalı uygulama açıklayıcı hata verir; uygulama hatası işe yansır', async () => {
+  const ws = new LocalWorkspaces()
+  ws.register({ device: 'mac1', deviceName: 'iMac', platform: 'darwin', workspaces: [], models: ['qwen3:8b'] }, 'ali')
+  const chat = (owner: string) => gatewayClient({ baseUrl: 'http://y/v1', apiKey: '', fetchImpl: localModelFetch(ws, owner) })
+    .chat({ tier: 'd', model: 'yerel/qwen3:8b', messages: [{ role: 'user', content: 'a' }], tools: [] })
+  await assert.rejects(chat('ali'), /masaüstü uygulaması açık değil/)
+  await assert.rejects(chat('veli'), /bulunamadı/)
+  const seen: WorkEvent[] = []
+  ws.subscribe('mac1', 'ali', (e) => seen.push(e))
+  const p = chat('ali')
+  await new Promise((r) => setTimeout(r, 0))
+  ws.answer(seen[0]!.type === 'call' ? seen[0]!.id : '', 'mac1', 'ali', { ok: false, error: 'Ollama çalışmıyor' })
+  await assert.rejects(p, /Ollama çalışmıyor/)
 })

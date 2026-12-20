@@ -2,6 +2,7 @@
 // çağrılarını (listele, oku, yaz, komut) bu bilgisayarda yürütür ve sonucu geri yollar.
 // Oturum çereziyle bağlanır; giriş yapılmamışsa (401) bir süre sonra yeniden dener.
 import { execIn, listTree, readText, writeText, type WorkspaceStore } from './workspaces.ts'
+import type { Ollama } from './ollama.ts'
 
 export interface AgentOutput { id: string; workspace: string; command: string; chunk?: string; done?: { exitCode: number; ms: number } }
 
@@ -13,6 +14,8 @@ export interface BridgeDeps {
   deviceName: string
   platform: string
   backupDir: (workspaceId: string) => string
+  /** Yerel modeller (Ollama); yoksa model çağrıları reddedilir. */
+  ollama?: Ollama
   onAgentOutput?: (o: AgentOutput) => void
   onStatus?: (s: BridgeStatus) => void
   log?: (msg: string) => void
@@ -20,7 +23,7 @@ export interface BridgeDeps {
 
 export type BridgeStatus = 'connecting' | 'online' | 'signed-out' | 'offline'
 
-type Call = { type: 'call'; id: string; workspace: string; op: 'list' | 'read' | 'write' | 'exec'; input: Record<string, unknown> }
+type Call = { type: 'call'; id: string; workspace: string; op: 'list' | 'read' | 'write' | 'exec' | 'model'; input: Record<string, unknown> }
 type Incoming = Call | { type: 'cancel'; id: string } | { type: 'ready' } | { type: 'ping' }
 
 export class WorkBridge {
@@ -38,7 +41,7 @@ export class WorkBridge {
   async announce(): Promise<boolean> {
     const r = await this.d.fetch(`${this.d.api}/api/desktop/workspaces`, {
       method: 'PUT', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ device: this.d.device, deviceName: this.d.deviceName, platform: this.d.platform, workspaces: this.d.store.list() }),
+      body: JSON.stringify({ device: this.d.device, deviceName: this.d.deviceName, platform: this.d.platform, workspaces: this.d.store.list(), models: this.d.ollama?.names() ?? [] }),
     }).catch(() => null)
     if (r?.status === 401) this.set('signed-out')
     return !!r?.ok
@@ -121,7 +124,19 @@ export class WorkBridge {
     }).catch((e: Error) => this.d.log?.(`sonuç yollanamadı: ${e.message}`))
   }
 
+  /** Yerel model: Ollama'nın yanıtı sırayla parça parça sunucuya yollanır; sonuç gövdesi boş kalır. */
+  private async model(c: Call, signal: AbortSignal): Promise<null> {
+    if (!this.d.ollama) throw new Error('Bu uygulamada yerel model desteği yok')
+    const url = `${this.d.api}/api/desktop/work/${encodeURIComponent(c.id)}/chunk?device=${encodeURIComponent(this.d.device)}`
+    await this.d.ollama.chat(String(c.input.body ?? ''), async (data) => {
+      const r = await this.d.fetch(url, { method: 'POST', headers: { 'content-type': 'text/plain; charset=utf-8' }, body: data, signal })
+      if (!r.ok) throw new Error(`Sunucu parçayı almadı (${r.status})`)
+    }, signal)
+    return null
+  }
+
   private async exec(c: Call, signal: AbortSignal): Promise<unknown> {
+    if (c.op === 'model') return this.model(c, signal)
     const w = this.d.store.get(c.workspace)
     if (!w) throw new Error('Bu çalışma alanı uygulamada artık yok')
     const s = (k: string) => (typeof c.input[k] === 'string' ? (c.input[k] as string) : '')

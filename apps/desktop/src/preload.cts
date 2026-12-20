@@ -58,6 +58,20 @@ contextBridge.exposeInMainWorld('setustuDesktop', {
       return () => { ipcRenderer.off('term:agent', fn) }
     },
   },
+  // Yerel modeller (Ollama): durum, indirme, silme; istekler köprüyle buraya gelir.
+  models: {
+    state: () => ipcRenderer.invoke('models:state'),
+    refresh: () => ipcRenderer.invoke('models:refresh'),
+    pull: (name: string) => ipcRenderer.invoke('models:pull', name),
+    cancel: (name: string) => ipcRenderer.invoke('models:cancel', name),
+    remove: (name: string) => ipcRenderer.invoke('models:remove', name),
+    install: () => ipcRenderer.invoke('models:install'),
+    onState: (cb: (state: unknown) => void) => {
+      const fn = (_e: IpcRendererEvent, state: unknown) => cb(state)
+      ipcRenderer.on('models:state', fn)
+      return () => { ipcRenderer.off('models:state', fn) }
+    },
+  },
   // Yerel yedek: sunucunun şifreli gece yedeğini seçilen klasöre kaydeder.
   backup: {
     state: () => ipcRenderer.invoke('backup:state'),

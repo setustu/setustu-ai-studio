@@ -1,5 +1,12 @@
 # Proje Durumu
 
+## Yerel modeller: Ollama + köprü (2026-12-20) · yerelde commit, deploy/push/sürüm bekliyor
+- Sunucu: `workspaces.ts` cihaz kaydına `models` (Ollama adları); `localModels(owner)` yalnız açık cihazların modellerini `yerel/<ad>` olarak verir; `callModel`/`chunk`/`localModelFetch` isteği köprüyle cihaza yollar, yanıtı parça parça akıtır (10 dk sessizlik zaman aşımı, iptal). `app.ts`: `yerel/` modelli işler `gatewayClient(fetchImpl=localModelFetch)` ile çalışır; `POST /api/desktop/work/:id/chunk` (cihaz+sahip denetimi, 2 MB sınır); `/api/models` kullanıcının yerel modellerini önbellek dışında ekler.
+- Masaüstü: `ollama.ts` (durum, liste, bulut modellerini ayıklama, ilerlemeli indirme, iptal, silme, `/v1/chat/completions` aktarımı; yalnız yüklü model). `work-bridge.ts` `op:'model'` ve `announce()` içinde `models`; liste değişince yeniden bildirim. `main.mts`/`preload.cts`: `models:*` IPC.
+- Web: Ayarlar > Yerel modeller (`local-models.tsx`; masaüstü dışında açıklama), model seçicide "Bu bilgisayarda (yerel)" grubu; model listesi 1 dk önbellek.
+- Doğrulama: 7 paket tsc temiz; testler server 80, web 16, desktop 28, gateway 28, agent 35 geçti. Ayarlar paneli yerel önizlemede sahte köprüyle görüldü. Gerçek Ollama ile uçtan uca denenmedi (bu Mac'te Ollama kurulu ama çalışmıyordu); masaüstü 0.2.2 derlenmedi.
+- Sıradaki adım: deploy + push, masaüstü 0.2.2 derleyip yayımla; Ollama açıkken bir modelle iş çalıştırıp dene. Küçük modeller araç çağrısında zayıf kalabilir.
+
 ## Arayüz: Mac güncellemesi, resim önizlemesi, seçiciler (2026-12-17) · canlıda (deploy + push)
 - Mac'te "Yeniden başlat" çalışmıyordu (imzasız paket, Squirrel kurmayı reddediyor). `app-update.tsx`: Mac'te düğme yerine "İndirme sayfasını aç" (sistem tarayıcısında /indir) ve kurulum talimatı. Arayüz sunucudan geldiği için eski kurulu uygulamalarda da geçerli. Commit `fb45c58`.
 - `composer.tsx`: görsel ekler 112 px kare önizleme (yükleniyor/hata katmanı, köşede kaldır). `project-picker.tsx` yeni; çalışma yeri ve proje seçicileri mesaj kutusunun altında, izin notu sağda; açık işte salt okunur. Commit `5e70a79`.

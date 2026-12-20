@@ -23,6 +23,22 @@ export interface DesktopBridge {
   terminal?: TerminalBridge
   /** Şifreli yedeği bu bilgisayardaki klasöre otomatik kaydetme (eski sürümlerde yok). */
   backup?: LocalBackupBridge
+  /** Bu bilgisayardaki Ollama modelleri (eski sürümlerde yok). */
+  models?: LocalModelsBridge
+}
+
+export interface LocalModel { name: string; bytes: number; params: string | null; quant: string | null; modifiedAt: string | null }
+export interface PullProgress { model: string; status: string; percent: number | null; error?: string; done?: boolean }
+export interface OllamaState { running: boolean; version: string | null; host: string; models: LocalModel[]; pulls: PullProgress[]; message: string }
+export interface LocalModelsBridge {
+  state(): Promise<OllamaState | null>
+  refresh(): Promise<OllamaState | null>
+  pull(name: string): Promise<OllamaState | null>
+  cancel(name: string): Promise<boolean>
+  remove(name: string): Promise<OllamaState | null>
+  /** Ollama indirme sayfasını sistem tarayıcısında açar. */
+  install(): Promise<boolean>
+  onState(cb: (s: OllamaState) => void): () => void
 }
 
 export interface LocalBackupState {

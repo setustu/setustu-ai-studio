@@ -86,6 +86,15 @@ ssh -t -i ~/.ssh/id_ed25519_setustu root@<sunucu> docker exec -it setustu-studio
 
 Bağlantıyı Studio'da Ayarlar > Sunucu bölümünden sına.
 
+### Yerel modeller (Ollama)
+
+Kullanıcı kendi bilgisayarındaki Ollama modellerini de seçebilir. Sunucuda ek kurulum gerekmez.
+
+- Masaüstü uygulamasında Ayarlar > Yerel modeller bölümü Ollama'yı denetler, model indirir ve siler. Ollama kurulu değilse indirme sayfasını açar.
+- Uygulama açıkken yüklü modeller sunucuya bildirilir. Model seçicide "Bu bilgisayarda (yerel)" grubunda `yerel/<ad>` olarak görünür ve yalnız o kullanıcıya listelenir.
+- Yerel model seçilen bir işte ajan sunucuda çalışır. Her model isteği köprüyle masaüstü uygulamasına, oradan `127.0.0.1:11434` adresindeki Ollama'ya gider; yanıt parça parça geri akar.
+- Uygulama kapanırsa ya da model silinirse iş "masaüstü uygulaması açık değil" hatasıyla durur.
+
 ## 5. Masaüstü sürümü yayımla
 
 Yeni sürümde önce `apps/desktop/package.json` içindeki `version` alanını artır. Ardından paketleri üret:

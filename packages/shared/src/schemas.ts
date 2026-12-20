@@ -97,6 +97,8 @@ export const RegisterWorkspaces = z.object({
   deviceName: z.string().max(200).default(''),
   platform: z.string().max(20).default(''),
   workspaces: WorkspaceInfo.array().max(100),
+  /** Bu bilgisayarda Ollama'da yüklü modeller (eski uygulamalar göndermez). */
+  models: z.string().max(200).regex(/^[\w.:@/-]+$/).array().max(200).default([]),
 })
 export type RegisterWorkspaces = z.infer<typeof RegisterWorkspaces>
 export const Workspace = WorkspaceInfo.extend({ device: z.string(), deviceName: z.string(), platform: z.string(), online: z.boolean() })

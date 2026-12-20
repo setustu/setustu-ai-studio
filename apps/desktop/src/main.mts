@@ -14,6 +14,7 @@ import updaterPkg from 'electron-updater'
 import { GatewayManager, type GatewayState } from './gateway-manager.ts'
 import { UpdateController } from './updater.ts'
 import { LocalBackups } from './local-backups.ts'
+import { DOWNLOAD_URL, Ollama } from './ollama.ts'
 import { Terminals, type SpawnPty } from './terminals.ts'
 import { WorkBridge, type AgentOutput } from './work-bridge.ts'
 import { WorkspaceStore } from './workspaces.ts'
@@ -245,7 +246,32 @@ function deviceId(): string {
 }
 const sendWin = (channel: string, ...args: unknown[]) => { if (win && !win.isDestroyed()) win.webContents.send(channel, ...args) }
 
+// --- Yerel modeller (Ollama): liste değişince köprü sunucuya yeniden bildirir.
+let ollama: Ollama | null = null
+let announcedModels = ''
+function setupOllama() {
+  ollama = new Ollama({
+    onChange: (st) => {
+      sendWin('models:state', st)
+      const names = st.models.map((m) => m.name).join('\n')
+      if (names !== announcedModels) { announcedModels = names; void bridge?.announce() }
+    },
+  })
+  void ollama.refresh()
+  setInterval(() => void ollama?.refresh(), 60_000)
+  const on = (channel: string, fn: (a: unknown) => unknown) => ipcMain.handle(channel, (e, a: unknown) => (trusted(e) && ollama ? fn(a) : null))
+  const name = (v: unknown) => (typeof v === 'string' ? v.trim() : '')
+  on('models:state', () => ollama!.state())
+  on('models:refresh', () => ollama!.refresh())
+  // İndirme uzun sürer: hemen döner, ilerleme models:state olayıyla gelir.
+  on('models:pull', (m) => { void ollama!.pull(name(m)).catch(() => {}); return ollama!.state() })
+  on('models:cancel', (m) => { ollama!.cancel(name(m)); return true })
+  on('models:remove', (m) => ollama!.remove(name(m)).catch((e: Error) => ({ ...ollama!.state(), message: e.message })))
+  on('models:install', () => { void shell.openExternal(DOWNLOAD_URL); return true })
+}
+
 async function setupWorkspaces() {
+  setupOllama()
   store = await new WorkspaceStore(join(app.getPath('userData'), 'workspaces.json')).load()
   bridge = new WorkBridge({
     api: STUDIO_API,
@@ -256,6 +282,7 @@ async function setupWorkspaces() {
     deviceName: hostname().replace(/\.local$/, '').slice(0, 200),
     platform: process.platform,
     backupDir: (id) => join(app.getPath('userData'), 'yedekler', id),
+    ...(ollama ? { ollama } : {}),
     onAgentOutput: (o: AgentOutput) => sendWin('term:agent', o),
     onStatus: (st) => sendWin('ws:status', st),
     log: (m) => console.log(m),
