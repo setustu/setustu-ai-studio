@@ -1,6 +1,6 @@
 # Proje Durumu
 
-## OpenRouter sağlayıcısı (2026-12-20) · yerelde commit, deploy bekliyor
+## OpenRouter sağlayıcısı (2026-12-20) · canlıda (deploy + push)
 - Sunucu `settings.ts`: `openrouterKey` (yalnız sunucuda; istemciye `hasOpenrouterKey`), `openrouterModels`. `settingsModel` adı `openrouter/` ile başlayan modeli (iş modeli ya da katman) ağ geçidine değil `https://openrouter.ai/api/v1`'e gönderir; isteğe `provider.data_collection: deny` eklenir. `openrouterCatalog`: herkese açık katalog, ücretsizler önce, ucuzdan pahalıya; fiyat istemciye gitmez; metin dışı ve `:batch` modeller elenir. Uç: `GET /api/settings/openrouter/models` (yönetici, 10 dk önbellek). `/api/models` seçili modelleri anahtar varken ekler.
 - `packages/agent` `gatewayClient`'a `extra` gövde alanı. Web: Ayarlar > OpenRouter (`openrouter-panel.tsx`), katman seçicisinde ve iş başlatırken ayrı "OpenRouter" grubu.
 - Doğrulama: tsc temiz (shared, agent, server, web, desktop, cli); testler server 85, agent 35, shared 4, web 16, cli 5. Önizlemede gerçek OpenRouter kataloğu yüklendi, arama ve seçim çalıştı. Gerçek anahtarla model çağrısı denenmedi (anahtar yok).
