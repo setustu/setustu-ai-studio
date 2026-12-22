@@ -1,20 +1,21 @@
 # Proje Durumu
 
-## Bitmiş sosyal medya postu (2026-12-22) · deploy edilmedi
+## Bitmiş sosyal medya postu (2026-12-22) · canlıda (deploy; push edilmedi)
 - Belirti: Studio post yerine zeminsiz süsleme/metin üretiyordu; `.png` her zaman saydam isteniyordu, logo eklenemiyordu.
 - `generate_image`: zemin varsayılan dolu, saydamlık yalnız `transparent: true` + `.png`. Yeni `post_size` (1080x1350, 1080x1080), `logo` (adres ya da iş dosyası), `logo_position`. Logo üretimden önce indirilir (`downloadFile`, özel ağ kapalı); son adım bozulursa görsel ham haliyle uyarıyla kaydedilir.
 - `apps/server/src/finish-image.ts`: ImageMagick `convert` + `rsvg-convert` ile kırpma ve logo bindirme. Dockerfile'a `librsvg2-bin` eklendi. Bu araçların olmadığı ortamda (Mac/Windows'ta yerel sunucu) logo adımı uyarı verir.
 - `open_url` sayfadaki olası logo dosyalarını ajana listeler. Sistem istemi: post istenince bitmiş görsel de üretilir; araç açıklaması kısa brief ister.
-- Doğrulama: agent, gateway, server tsc temiz; testler agent 38, gateway 29, server 90 geçti. Uçtan uca: yeni kod Mac'te ayrı kapı ve veriyle açıldı, görsel araçları `node:24-bookworm-slim` konteynerinden çalıştırıldı; tek cümlelik istekle ajan logoyu siteden buldu, 1080x1350 postu ve altyazıyı üretti, yazılar gözle doğrulandı. Canlıda denenmedi.
+- Doğrulama: agent, gateway, server tsc temiz; testler agent 38, gateway 29, server 90 geçti. Uçtan uca: yeni kod Mac'te ayrı kapı ve veriyle açıldı, görsel araçları `node:24-bookworm-slim` konteynerinden çalıştırıldı; tek cümlelik istekle ajan logoyu siteden buldu, 1080x1350 postu ve altyazıyı üretti, yazılar gözle doğrulandı.
+- Canlı denetim: sağlık denetimi geçti, konteynerde `convert` ve `rsvg-convert` var. Canlı Studio aynı türden tek cümlelik istekle yaklaşık 2 dakikada dolu zeminli, gerçek logolu 1080x1350 PNG postu ve altyazıyı üretti; yazılar gözle doğrulandı, o işte sohbete işaretleme sızmadı.
 - Açık: araç işaretlemesi sohbete sızıyor (`</invoke>`, `</tool_calls>`, `_placeholder`); ajan ürettiği görseli göremiyor, yazı denetimi kullanıcıda; logo-zemin kontrastı denetlenmiyor.
-- Sıradaki adım: kullanıcı onayıyla deploy, canlıda aynı isteği dene.
+- Sıradaki adım: kullanıcı onayıyla push; sonra ajanın ürettiği görseli görüp yazıyı denetlemesi ve işaretleme sızıntısı.
 
-## Sunucuda arka planlı görsel (JPEG) düzeltmesi (2026-12-22) · deploy edilmedi
+## Sunucuda arka planlı görsel (JPEG) düzeltmesi (2026-12-22) · canlıda (deploy; push edilmedi)
 - Belirti: canlıda `.jpg` görsel isteği "Görsel JPEG'e çevrilemedi" (502) ile bitiyordu. ChatGPT görseli üretiyor, çevirme adımı Linux'ta olmayan `sips` komutunu çağırdığı için görsel atılıyordu. Saydam PNG çalışıyordu.
 - Düzeltme: `packages/gateway/src/command.ts` `toJpegCommand` komutu platforma göre seçer (macOS `sips`, Windows PowerShell, Linux ImageMagick `convert`); `deploy/Dockerfile`'a `imagemagick` eklendi.
-- Doğrulama: gateway tsc temiz, 29 test geçti (1 yeni). `node:24-bookworm-slim` içinde `convert` ile PNG → JPEG denendi, geçerli JPEG çıktı. Sunucu imajının tamamı ve canlı üretim denenmedi.
+- Doğrulama: gateway tsc temiz, 29 test geçti (1 yeni). `node:24-bookworm-slim` içinde `convert` ile PNG → JPEG denendi, geçerli JPEG çıktı. Canlı konteynerde aynı dönüştürme komutu geçerli JPEG verdi; Studio'dan uçtan uca `.jpg` üretimi denenmedi (canlı deneme PNG üretti).
 - Aynı denemede görülen açık kusurlar: araç çağrısından kalan işaretleme sohbete sızabiliyor (`callsplaceholder </invoke>`, `parseXmlCalls` yalnız düzgün biçimi temizliyor); sunucuda betik/komut çalışma ortamı kurulu değil (`run_command` 127); iş durdurulurken gönderilen mesaj sessizce kaybolabiliyor.
-- Sıradaki adım: kullanıcı onayıyla deploy, sonra Studio'da `.jpg` görsel üretimiyle doğrulama.
+- Sıradaki adım: Studio'da `.jpg` isteyen bir işle doğrulama.
 
 ## SETPROJECT ile giriş — dilim 1 (2026-12-20) · canlıda (deploy + push)
 - Yayın: SETPROJECT PR #134 birleşti (`7b4c3ed`), `release:deploy` yedekle yayınlandı; `compose.prod.yml` üç `STUDIO_OAUTH_*` değişkenini geçiriyor. İstemci sırrı sunucuda üretildi, `/etc/projectos/.env` (yedek `.env.bak-20261220T142519Z`) ve yeni `/opt/stacks/setustu-studio/studio.env` (600) dosyalarına yazıldı, basılmadı. Studio deploy edildi. Canlı yoklama: `/api/auth/me` `setproject: true`, başlatma SETPROJECT izin ekranına 302 ve durum çerezi, çerezsiz dönüş `/giris?hata=setproject`. Gerçek bir hesapla tam giriş canlıda henüz denenmedi.
