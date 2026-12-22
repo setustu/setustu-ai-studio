@@ -1,12 +1,14 @@
 # Proje Durumu
 
-## Doğal yazım her içerikte otomatik (2026-12-22) · deploy edilmedi
+## Doğal yazım her içerikte otomatik (2026-12-22) · canlıda (deploy edildi, push edilmedi)
 - `packages/agent/src/prose.ts`: `WRITING` kuralı iş ve sohbet sistem metnine her zaman girer. `withProseCheck`, `write_file` sonrasında metni denetler (md, txt, srt, vtt, html, csv, tsv, json; yalnız okura görünen metin) ve bulguları ya da "temiz" sonucunu ajana döndürür; dosya başına en çok iki tur. `withImageTextCheck`, görsele basılacak tırnak içi yazıyı üretimden önce denetler ve en çok bir kez geri çevirir.
 - Kalıplar `human-writing/scripts/patterns.tsv` dosyasından okunur, kopyalanmaz (166 desenin hepsi okunuyor). Skill yoksa denetim çalışmaz, kural yine geçerlidir. Yerel çalışma alanındaki `write_file` de sarılıdır.
 - Doğrulama: tsc temiz; testler agent 49, server 92 geçti (5 Postgres testi `TEST_DATABASE_URL` olmadığı için atlandı). Gerçek modelle (Claude Sonnet, yerel): kalıp dolu cümle yakalandı ve ajan düzeltti; iki post metni "temiz" sonucuyla bitti; sohbet yanıtı elle okundu.
 - Denenmedi: görsel yazısı denetimi gerçek üretimle, ChatGPT ve diğer modeller.
 - Açık: sohbet yanıtı ve iş raporu yalnız kuralla yönlenir, betikle denetlenmez. Eski işler sürdürülürse ilk günkü sistem metnini kullanır, dosya denetimi onlarda da çalışır.
-- Sıradaki adım: kullanıcı onayıyla commit ve deploy (`news-editor` skill'i de aynı deploy ile canlıya gider).
+- Canlı denetim: sağlık denetimi geçti, 89 skill (`news-editor` dahil). Uydurma bülten habere çevrildi: tanıtım ifadeleri çıkarıldı, bilgiler atıflı yazıldı, doğal yazım denetimi temiz çıktı.
+- Açık: canlıda skill betikleri çalışmıyor (`run_script` 127, sunucuda kum havuzu yok); `news_check.py` bu yüzden `NOT_TESTED` raporlandı.
+- Sıradaki adım: push için kullanıcı onayı, sonra sunucuda betik kum havuzu.
 
 ## Sohbete sızan araç işaretlemesi düzeltildi (2026-12-22) · canlıda (deploy + push)
 - Neden: Claude, araç protokolündeki JSON yerine bazen kendi `<invoke>` biçimini yazıyor, ardından `</tool_calls>`, "Not valid; correcting" gibi notlar ve aynı çağrının (bazen boş) ikizini ekliyordu. Artık metin sohbete sızıyor, boş ikiz gerçekten çalıştırılıyordu.
