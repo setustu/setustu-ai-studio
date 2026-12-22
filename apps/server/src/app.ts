@@ -1,6 +1,6 @@
 // HTTP API. Kimlik doğrulama henüz yok (ADR 0001, açık karar 2): sunucu yalnız 127.0.0.1'de dinler.
 import { latestDownload, readBackupStatus } from './backup-status.ts'
-import { createReadStream } from 'node:fs'
+import { createReadStream, readFileSync } from 'node:fs'
 import { Readable } from 'node:stream'
 import { execFile } from 'node:child_process'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
@@ -19,8 +19,8 @@ import type { BrowserEvent, RemoteBrowsers } from './browser.ts'
 import { ProjectStore } from './projects.ts'
 import { BILGE_DEFAULT_MODEL, BilgeError, exportMarkdown, FeedbackStore, translate as bilgeTranslate } from './bilge.ts'
 import {
-  approvalTool, browseTool, chatPrompt, fileTools, gatewayClient, downloadFile, imageTool, visit, withProject, listFiles, planTool, readVersion, runAgent, writeVersioned, scriptTool, skillTools, systemPrompt, terminalTool,
-  SUMMARY_MARK, type ChatMessage, type CompactOptions, type ImagePart, type InboxMessage, type ModelClient, type Sandbox,
+  approvalTool, browseTool, chatPrompt, fileTools, parseProsePatterns, withImageTextCheck, withProseCheck, gatewayClient, downloadFile, imageTool, visit, withProject, listFiles, planTool, readVersion, runAgent, writeVersioned, scriptTool, skillTools, systemPrompt, terminalTool,
+  SUMMARY_MARK, type ChatMessage, type CompactOptions, type ImagePart, type InboxMessage, type ModelClient, type ProsePattern, type Sandbox,
 } from '@setustu/agent'
 import { imageFinisher, imagePreview } from './finish-image.ts'
 import { extractMemory, memoryPrompt, type MemoryStore } from './memory.ts'
@@ -247,6 +247,14 @@ export function createApp(d: Deps) {
     },
   }
 
+  // Doğal yazım kalıpları human-writing skill'inden okunur; skill yoksa denetim çalışmaz.
+  const proseDir = d.registry.get('human-writing')?.dir
+  let prosePatterns: ProsePattern[] = []
+  if (proseDir) {
+    try { prosePatterns = parseProsePatterns(readFileSync(join(proseDir, 'scripts', 'patterns.tsv'), 'utf8')) }
+    catch (e) { console.warn('Doğal yazım kalıpları okunamadı:', (e as Error).message) }
+  }
+
   /** İşi (ya da sürdürmeyi) arka planda çalıştırır. */
   /** Sohbet araçsız konuşur; iş ajanın tüm araçlarıyla çalışır. */
   function toolsFor(id: string, mode: JobMode, dir: string) {
@@ -265,13 +273,13 @@ export function createApp(d: Deps) {
       ]
     return [
       ...skillTools(d.registry),
-      ...local,
-      ...(d.settings ? [imageTool(settingsImages(d.settings, d.fetchImpl), dir, {
+      ...local.map((t) => (t.name === 'write_file' ? withProseCheck(t, prosePatterns) : t)),
+      ...(d.settings ? [withImageTextCheck(imageTool(settingsImages(d.settings, d.fetchImpl), dir, {
         onWrite: (w) => store.emit(id, { type: 'file', ...w }),
         finish: imageFinisher(),
         preview: imagePreview(),
         download: (u) => downloadFile(u, d.fetchImpl ? { fetchImpl: d.fetchImpl } : {}),
-      })] : []),
+      }), prosePatterns)] : []),
       browseTool((v) => store.emit(id, { type: 'browse', ...v }), d.fetchImpl ? { fetchImpl: d.fetchImpl } : {}),
       ...(d.browsers || d.desktop ? browserTools(agentBrowsers, browserSession(id)) : []),
       planTool((items) => store.emit(id, { type: 'plan', items })),

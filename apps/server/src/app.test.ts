@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp } from 'node:fs/promises'
+import { mkdir, mkdtemp, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { ModelClient, Sandbox } from '@setustu/agent'
@@ -442,4 +442,22 @@ test('yerel çalışma alanı: iş klasöre bağlanır, araç çağrıları uygu
   const events = (await store.subscribe(id, () => {}))!.past
   assert.ok(events.some((e) => e.type === 'terminal' && e.command === 'ls' && e.stdout.includes('README')))
   await reader.cancel()
+})
+
+test('doğal yazım: metin dosyası yazılınca human-writing denetimi kendiliğinden çalışır', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'hw-'))
+  await mkdir(join(dir, 'scripts'))
+  await writeFile(join(dir, 'scripts', 'patterns.tsv'), 'tr\tabarti\tönemli bir rol oyna\tSomut yaz.\n')
+  const hw = { name: 'human-writing', group: 'g', description: 'd', dir }
+  const seen: string[] = []
+  const steps = model([{ name: 'write_file', args: { path: 'post.md', content: 'Bakım ışığı önemli bir rol oynar.' } }])
+  const { app, store } = createApp({
+    registry: { list: () => [hw], get: (n) => (n === hw.name ? hw : undefined), body: async () => '' }, sandbox,
+    model: { chat: (r) => { seen.push(JSON.stringify(r.messages)); return steps.chat(r) } },
+    jobsDir: await mkdtemp(join(tmpdir(), 'jobs-')), allowedOrigins: [],
+  })
+  const { id } = (await (await app.request('/api/jobs', { method: 'POST', body: JSON.stringify({ task: 'x', tier: 'e' }) })).json()) as { id: string }
+  await until(async () => (await store.get(id))?.status === 'done')
+  assert.match(seen[0]!, /Doğal yazım \(her zaman/)
+  assert.match(seen[1]!, /Doğal yazım denetimi 1 öneri verdi/)
 })

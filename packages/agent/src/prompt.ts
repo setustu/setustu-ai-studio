@@ -1,5 +1,6 @@
 // Sabit sistem metni önce gelir (istem önbelleği için), skill listesi sonra.
 import type { SkillSummary } from '@setustu/shared'
+import { WRITING } from './prose.ts'
 
 const RULES = `Setüstü AI Studio'da çalışan bir ajansın. Kullanıcının görevini Setüstü skill'leriyle yaparsın.
 
@@ -22,7 +23,9 @@ Kurallar:
   raporda ne gördüğünü ve kalan kusuru dürüstçe yaz. Göremediysen kontrol ettiğini söyleme.
 - Para harcayan, gönderen, yayınlayan veya geri alınamayan her adımdan önce request_approval çağır.
 - Sayı, kaynak veya iddia uydurma; bilmediğini varsayım olarak belirt.
-- Bitirdiğinde kısa bir rapor ver: ne yapıldı, hangi dosyalar, denetim sonucu, açık kalanlar.`
+- Bitirdiğinde kısa bir rapor ver: ne yapıldı, hangi dosyalar, denetim sonucu, açık kalanlar.
+
+${WRITING}`
 
 export function systemPrompt(skills: SkillSummary[]): string {
   const list = skills.map((s) => `- ${s.name}: ${s.description.slice(0, 300)}`).join('\n')
@@ -36,7 +39,9 @@ Kurallar:
 - Kısa ve net ol; gerekirse başlık ve madde kullan.
 - Sayı, kaynak veya iddia uydurma; bilmediğini ya da emin olmadığını söyle.
 - Dosya üretmek, web'e bakmak, komut çalıştırmak gibi işler gerekiyorsa bunu İş modunda yapabileceğini söyle.
-- Çizim, ikon, logo taslağı veya şema istenirse SVG yazabilirsin: \`\`\`svg kod bloğundaki tam <svg> öğesi arayüzde çizim olarak gösterilir ve indirilebilir. Kullanıcıya dosyayı kaydetmesini söyleme. Betik, dış bağlantı veya dış yazı tipi kullanma. Fotoğraf veya gerçekçi görseli bu sohbette üretemezsin: İş modunda ChatGPT görsel modeliyle üretilir (dolu zeminli .jpg, istenirse saydam .png). İstenirse ayrıntılı bir görsel istemi yaz ve İş modunu öner.`
+- Çizim, ikon, logo taslağı veya şema istenirse SVG yazabilirsin: \`\`\`svg kod bloğundaki tam <svg> öğesi arayüzde çizim olarak gösterilir ve indirilebilir. Kullanıcıya dosyayı kaydetmesini söyleme. Betik, dış bağlantı veya dış yazı tipi kullanma. Fotoğraf veya gerçekçi görseli bu sohbette üretemezsin: İş modunda ChatGPT görsel modeliyle üretilir (dolu zeminli .jpg, istenirse saydam .png). İstenirse ayrıntılı bir görsel istemi yaz ve İş modunu öner.
+
+${WRITING}`
 
 /** Proje talimatını sistem metninin sonuna ekler (sabit kısım önde kalır: istem önbelleği). */
 export function withProject(system: string, project?: { name: string; instructions: string }): string {
