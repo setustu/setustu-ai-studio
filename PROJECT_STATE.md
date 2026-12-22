@@ -1,11 +1,12 @@
 # Proje Durumu
 
-## Sohbete sızan araç işaretlemesi düzeltildi (2026-12-22) · deploy edilmedi
+## Sohbete sızan araç işaretlemesi düzeltildi (2026-12-22) · canlıda (deploy + push)
 - Neden: Claude, araç protokolündeki JSON yerine bazen kendi `<invoke>` biçimini yazıyor, ardından `</tool_calls>`, "Not valid; correcting" gibi notlar ve aynı çağrının (bazen boş) ikizini ekliyordu. Artık metin sohbete sızıyor, boş ikiz gerçekten çalıştırılıyordu.
 - `gateway.ts`: konuşmanın sonuna `TOOL_REMINDER` (yalnız Claude, yalnız araçlı istek). `parseToolReply`: sondaki JSON düzeltmesi geçerli sayılır; çağrıdan sonraki metin atılır; yinelenen ve boş ikiz çağrı elenir; çağrıyla gelen tek sözcük (`_end`, `_placeholder`) atılır; çağrısız yanıtta yalnız uçlardaki etiket silinir. `jsonContentStream` ilk boşluğa kadar bekletir.
 - Doğrulama: tsc temiz (agent, gateway, server); testler gateway 31, agent 41, server 91 geçti. Gerçek Claude Sonnet ile kayıtlı iş adımları yeniden oynatıldı: JSON olmayan yanıt önce 12'de 6, hatırlatmayla 24'te 0. Yerelde uçtan uca bir iş artıksız bitti.
 - Denenmedi: Haiku ve Opus ile oran ölçümü. Eski işlerin geçmişindeki artıklar olduğu gibi kalır.
-- Sıradaki adım: kullanıcı onayıyla deploy.
+- Canlı denetim: sağlık denetimi geçti; sayfa okuma, dosya yazma ve geri okuma içeren bir iş canlıda artıksız bitti.
+- Sıradaki adım: Haiku ve Opus ile biçim oranını ölçmek.
 
 ## Ajan ürettiği görseli görüyor (2026-12-22) · canlıda (deploy + push)
 - `Tool.run` artık metin ya da `{ text, images }` döndürebilir. `generate_image` sonucu küçük bir JPEG kopyayla (`imagePreview`, en çok 1200x1500; saydam zemin gri) modele gösterilir. Görsel, bitişik araç yanıtlarından sonra ayrı bir mesajla gider; aynı dosyanın yalnız son sürümü gönderilir, istek başına en çok 4 görsel.
