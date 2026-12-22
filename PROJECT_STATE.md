@@ -1,5 +1,13 @@
 # Proje Durumu
 
+## Skill betikleri canlıda çalışıyor: kum havuzu (2026-12-22) · canlıda (push edilmedi)
+- Yeni `setustu-kum` konteyneri (`deploy/kum/`, `deploy/compose.yaml`): ağ, veri birimi ve sır yok; kök salt okunur. Studio `packages/agent/src/socket-sandbox.ts` ile Unix soketinden yalnız işin ve skill'in dosyalarını yollar, değişenleri sürümleyerek geri alır. `SANDBOX_SOCKET` yoksa eski Docker yolu kullanılır (yerel ve masaüstü değişmedi).
+- Sınırlar: 60 sn, 768 MB, 1 CPU, istek başına 32 MB dosya; işler sırayla çalışır. İmajda yalnız Python stdlib ve temel kabuk araçları var.
+- Doğrulama: tsc temiz, agent 52, server 92 geçti (5 Postgres testi atlandı). Yerelde gerçek ayarlarla 13 yalıtım ve sınır denemesi geçti (ağ, kök yazma, soket, ortam, kalıntı, süre, fork bombası, disk, bağlantı, eşzamanlılık, bellek); 45 Python betiği `--help` ile açıldı. Canlıda `news_check.py` 0 hata, 0 uyarı verdi.
+- Denenmedi: 45 betiğin gerçek girdiyle tam çalışması (yalnız `news_check.py` denendi); 32 MB üstü iş klasörü canlıda.
+- Açık: `run_script` yalnız Python çalıştırır, 10 kabuk betiği kapsam dışı. Ağ, ffmpeg veya Blender isteyen betikler kum havuzunda iş görmez.
+- Sıradaki adım: push için kullanıcı onayı.
+
 ## Doğal yazım her içerikte otomatik (2026-12-22) · canlıda (deploy edildi, push edilmedi)
 - `packages/agent/src/prose.ts`: `WRITING` kuralı iş ve sohbet sistem metnine her zaman girer. `withProseCheck`, `write_file` sonrasında metni denetler (md, txt, srt, vtt, html, csv, tsv, json; yalnız okura görünen metin) ve bulguları ya da "temiz" sonucunu ajana döndürür; dosya başına en çok iki tur. `withImageTextCheck`, görsele basılacak tırnak içi yazıyı üretimden önce denetler ve en çok bir kez geri çevirir.
 - Kalıplar `human-writing/scripts/patterns.tsv` dosyasından okunur, kopyalanmaz (166 desenin hepsi okunuyor). Skill yoksa denetim çalışmaz, kural yine geçerlidir. Yerel çalışma alanındaki `write_file` de sarılıdır.
