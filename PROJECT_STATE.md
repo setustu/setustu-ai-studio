@@ -1,12 +1,13 @@
 # Proje Durumu
 
-## Ajan ürettiği görseli görüyor (2026-12-22) · deploy edilmedi
+## Ajan ürettiği görseli görüyor (2026-12-22) · canlıda (deploy + push)
 - `Tool.run` artık metin ya da `{ text, images }` döndürebilir. `generate_image` sonucu küçük bir JPEG kopyayla (`imagePreview`, en çok 1200x1500; saydam zemin gri) modele gösterilir. Görsel, bitişik araç yanıtlarından sonra ayrı bir mesajla gider; aynı dosyanın yalnız son sürümü gönderilir, istek başına en çok 4 görsel.
 - Aynı dosya bir çalıştırmada en çok 3 kez üretilir; hak bitince ajan kalan kusuru raporlar. Görsel okuyamayan model isteği reddederse (400/404/413/415/422/500) görsel çıkarılıp bir kez daha denenir ve ajana kontrol ettiğini söylememesi yazılır.
 - Doğrulama: agent, gateway, server tsc temiz; testler agent 41, gateway 29, server 91 geçti. Gerçek modelle (Claude Sonnet, Mac'te ayrı kapı): "Mutlu Yilar 2072" yazılı kusurlu görselde ajan düzelten istemle yeniden üretti; istenmeyen cümle ve logoyu da raporladı. Tek cümlelik gerçek post isteği yaklaşık 3,5 dakikada bitti (1080x1350 JPG, gerçek logo); ajanın gördüğünü yazdığı rapor görselle karşılaştırıldı, tutuyor. Bu, `.jpg` üretimini Studio'dan uçtan uca (Mac'te) ilk kez doğruladı.
 - Aynı işte işaretleme sızıntısı yine görüldü (`</tool_calls>`, `_end`).
 - Denenmedi: ChatGPT, OpenRouter ve yerel modellerle görsel kontrolü; görsel reddi yalnız sahte modelle test edildi.
-- Sıradaki adım: kullanıcı onayıyla deploy ve canlıda bir post isteğiyle doğrulama.
+- Canlı denetim: sağlık denetimi geçti; canlı Studio 1080x1080 JPG görseli gerçek logoyla üretti, ajanın görsel kontrol raporu görselle uyuştu. Canlıda kusurlu görselin yeniden üretilmesi görülmedi (kusur çıkmadı).
+- Sıradaki adım: sohbete sızan araç işaretlemesini düzeltmek (`parseXmlCalls`).
 
 ## Bitmiş sosyal medya postu (2026-12-22) · canlıda (deploy + push)
 - Belirti: Studio post yerine zeminsiz süsleme/metin üretiyordu; `.png` her zaman saydam isteniyordu, logo eklenemiyordu.
@@ -23,7 +24,7 @@
 - Düzeltme: `packages/gateway/src/command.ts` `toJpegCommand` komutu platforma göre seçer (macOS `sips`, Windows PowerShell, Linux ImageMagick `convert`); `deploy/Dockerfile`'a `imagemagick` eklendi.
 - Doğrulama: gateway tsc temiz, 29 test geçti (1 yeni). `node:24-bookworm-slim` içinde `convert` ile PNG → JPEG denendi, geçerli JPEG çıktı. Canlı konteynerde aynı dönüştürme komutu geçerli JPEG verdi; Studio'dan uçtan uca `.jpg` üretimi denenmedi (canlı deneme PNG üretti).
 - Aynı denemede görülen açık kusurlar: araç çağrısından kalan işaretleme sohbete sızabiliyor (`callsplaceholder </invoke>`, `parseXmlCalls` yalnız düzgün biçimi temizliyor); sunucuda betik/komut çalışma ortamı kurulu değil (`run_command` 127); iş durdurulurken gönderilen mesaj sessizce kaybolabiliyor.
-- Sıradaki adım: Studio'da `.jpg` isteyen bir işle doğrulama.
+- Sonradan doğrulandı: canlı Studio `.jpg` görseli uçtan uca üretti.
 
 ## SETPROJECT ile giriş — dilim 1 (2026-12-20) · canlıda (deploy + push)
 - Yayın: SETPROJECT PR #134 birleşti (`7b4c3ed`), `release:deploy` yedekle yayınlandı; `compose.prod.yml` üç `STUDIO_OAUTH_*` değişkenini geçiriyor. İstemci sırrı sunucuda üretildi, `/etc/projectos/.env` (yedek `.env.bak-20261220T142519Z`) ve yeni `/opt/stacks/setustu-studio/studio.env` (600) dosyalarına yazıldı, basılmadı. Studio deploy edildi. Canlı yoklama: `/api/auth/me` `setproject: true`, başlatma SETPROJECT izin ekranına 302 ve durum çerezi, çerezsiz dönüş `/giris?hata=setproject`. Gerçek bir hesapla tam giriş canlıda henüz denenmedi.
