@@ -27,6 +27,8 @@ interface Session {
   resizing: boolean
   /** Ekran akışı açık mı: yalnız izleyen varken akar (işlemci yükü). */
   casting: boolean
+  /** Akıştan gelen son kare; aynısı yeniden gelirse sayfa değişmemiştir. */
+  lastCast: string
   /** Son kullanıcı girdisi (ms): etkileşimde akış hızlanır. */
   inputAt: number
   /** Keskin kare, ekran akışı durulunca alınır. */
@@ -220,7 +222,7 @@ export class RemoteBrowsers {
     const page = await context.newPage()
     const cdp = await context.newCDPSession(page)
     const s: Session = {
-      context, page, cdp, listeners: new Set(), closed: false, dpr: size.dpr, capturing: false, resizing: false, casting: false, inputAt: 0, pending: false, cursor: 'default', cursorBusy: false, mobile: false, desktopUA: await page.evaluate(() => navigator.userAgent).catch(() => ''),
+      context, page, cdp, listeners: new Set(), closed: false, dpr: size.dpr, capturing: false, resizing: false, casting: false, lastCast: '', inputAt: 0, pending: false, cursor: 'default', cursorBusy: false, mobile: false, desktopUA: await page.evaluate(() => navigator.userAgent).catch(() => ''),
       state: { url: HOME, title: '', loading: false, canGoBack: false, canGoForward: false, error: null, width: size.w, height: size.h },
     }
     // Yeni pencere açan bağlantılar aynı sekmede açılır.
@@ -250,6 +252,9 @@ export class RemoteBrowsers {
       // Ölçü değişirken eski boyutta kare gelebilir; panelde sıkışık görünürdü.
       const { deviceWidth: w, deviceHeight: h } = f.metadata
       if (s.resizing || (h && Math.abs(w / h - s.state.width / s.state.height) > 0.02)) return
+      // Keskin kare almak da akışı tetikler: değişmeyen kare yok sayılmazsa ikisi birbirini sonsuza dek çağırır.
+      if (f.data === s.lastCast) return
+      s.lastCast = f.data
       this.emitFrame(s, f.data)
       if (s.dpr === 1) return
       clearTimeout(s.sharpTimer)
@@ -265,6 +270,7 @@ export class RemoteBrowsers {
 
   private async startScreencast(s: Session) {
     s.casting = true
+    s.lastCast = ''
     await s.cdp.send('Page.startScreencast', { format: 'jpeg', quality: 75, maxWidth: s.state.width, maxHeight: s.state.height }).catch(() => {})
   }
 
