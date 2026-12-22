@@ -22,7 +22,7 @@ import {
   approvalTool, browseTool, chatPrompt, fileTools, gatewayClient, downloadFile, imageTool, visit, withProject, listFiles, planTool, readVersion, runAgent, writeVersioned, scriptTool, skillTools, systemPrompt, terminalTool,
   SUMMARY_MARK, type ChatMessage, type CompactOptions, type ImagePart, type InboxMessage, type ModelClient, type Sandbox,
 } from '@setustu/agent'
-import { imageFinisher } from './finish-image.ts'
+import { imageFinisher, imagePreview } from './finish-image.ts'
 import { extractMemory, memoryPrompt, type MemoryStore } from './memory.ts'
 import { authRoutes, requireAuth, type AuthOptions } from './auth.ts'
 import { isProvider, type Accounts } from './accounts.ts'
@@ -269,6 +269,7 @@ export function createApp(d: Deps) {
       ...(d.settings ? [imageTool(settingsImages(d.settings, d.fetchImpl), dir, {
         onWrite: (w) => store.emit(id, { type: 'file', ...w }),
         finish: imageFinisher(),
+        preview: imagePreview(),
         download: (u) => downloadFile(u, d.fetchImpl ? { fetchImpl: d.fetchImpl } : {}),
       })] : []),
       browseTool((v) => store.emit(id, { type: 'browse', ...v }), d.fetchImpl ? { fetchImpl: d.fetchImpl } : {}),

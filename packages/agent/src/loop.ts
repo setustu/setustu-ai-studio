@@ -1,13 +1,16 @@
 // Ajan döngüsü. Onay kapısı modelden bağımsızdır: needsApproval taşıyan her araç,
 // approve() true dönmeden çalışmaz.
 import type { JobEvent, Tier, Usage } from '@setustu/shared'
-import type { ChatMessage, ImagePart, ModelClient, ToolSpec } from './model.ts'
+import { ModelError, type ChatMessage, type ImagePart, type ModelClient, type ToolSpec } from './model.ts'
 import { compactHistory, type CompactOptions } from './compact.ts'
+
+/** Araç sonucu: düz metin ya da modelin göreceği görsellerle metin. */
+export interface ToolOutput { text: string; images?: ImagePart[] }
 
 export interface Tool extends ToolSpec {
   /** true ise araç çalışmadan önce kullanıcı onayı istenir. */
   needsApproval?: boolean
-  run(input: Record<string, unknown>): Promise<string>
+  run(input: Record<string, unknown>): Promise<string | ToolOutput>
 }
 
 export interface ApprovalAsk {
@@ -61,6 +64,10 @@ export interface RunResult {
   messages: ChatMessage[]
 }
 
+/** Görsel desteklemeyen modellerin döndürdüğü durumlar (Ollama 500 verebiliyor). */
+const REJECTED = new Set([400, 404, 413, 415, 422, 500])
+const UNSEEN = 'Bu model görseli göremiyor: kontrol ettiğini söyleme, raporda kullanıcıdan yazıları ve logoyu gözle kontrol etmesini iste.'
+
 export async function runAgent(o: RunOptions): Promise<RunResult> {
   const recalled = async (text: string): Promise<ChatMessage[]> => {
     if (!o.recall) return []
@@ -112,12 +119,21 @@ export async function runAgent(o: RunOptions): Promise<RunResult> {
         throw e
       }
     }
+    const ask = () => o.model.chat({
+      tier: o.tier, messages, tools: specs, ...(o.signal ? { signal: o.signal } : {}),
+      onDelta: (text) => o.onEvent({ type: 'delta', text }),
+    })
     let r
     try {
-      r = await o.model.chat({
-        tier: o.tier, messages, tools: specs, ...(o.signal ? { signal: o.signal } : {}),
-        onDelta: (text) => o.onEvent({ type: 'delta', text }),
-      })
+      try {
+        r = await ask()
+      } catch (e) {
+        // Görsel okuyamayan model isteği geri çevirebilir; aracın görselleri çıkarılıp bir kez daha denenir.
+        if (o.signal?.aborted || !(e instanceof ModelError) || !REJECTED.has(e.status) || !messages.some((m) => m.role === 'tool' && m.images)) throw e
+        messages = messages.map((m) => (m.role === 'tool' && m.images
+          ? { role: 'tool', tool_call_id: m.tool_call_id, content: `${m.content}\n${UNSEEN}` } : m))
+        r = await ask()
+      }
     } catch (e) {
       if (o.signal?.aborted) return end('cancelled', null, step - 1)
       throw e
@@ -150,10 +166,11 @@ export async function runAgent(o: RunOptions): Promise<RunResult> {
 
     for (const call of r.toolCalls) {
       // Araç yanıtı her çağrı için zorunlu; durdurulduysa çalıştırmadan kapat.
-      const content = o.signal?.aborted
+      const out = o.signal?.aborted
         ? 'DURDURULDU: kullanıcı işi durdurdu.'
         : await runTool(o, byName.get(call.name), call.name, call.arguments)
-      messages.push({ role: 'tool', tool_call_id: call.id, content })
+      const { text: content, images } = typeof out === 'string' ? { text: out, images: undefined } : out
+      messages.push({ role: 'tool', tool_call_id: call.id, content, ...(images?.length ? { images } : {}) })
       o.onEvent({ type: 'message', role: 'tool', content: content.slice(0, 4000) })
     }
     o.onHistory?.(messages)
@@ -162,7 +179,7 @@ export async function runAgent(o: RunOptions): Promise<RunResult> {
   return end('failed', null, maxSteps)
 }
 
-async function runTool(o: RunOptions, tool: Tool | undefined, name: string, raw: string): Promise<string> {
+async function runTool(o: RunOptions, tool: Tool | undefined, name: string, raw: string): Promise<string | ToolOutput> {
   if (!tool) return `HATA: bilinmeyen araç ${name}`
   let input: Record<string, unknown>
   try {

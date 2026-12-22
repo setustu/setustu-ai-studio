@@ -4,7 +4,7 @@ import { mkdtemp, readFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { JobEvent, PlanItem } from '@setustu/shared'
-import { approvalTool, dockerArgs, fileTools, imageTool, inside, listFiles, planTool, readVersion, runAgent, type ChatResult, type ModelClient } from './index.ts'
+import { approvalTool, dockerArgs, fileTools, imageTool, inside, listFiles, planTool, readVersion, runAgent, ModelError, type ChatMessage, type ChatResult, type ModelClient, type ToolOutput } from './index.ts'
 
 /** Sırayla verilen yanıtları döndüren sahte model. */
 function scripted(replies: Partial<ChatResult>[]): ModelClient & { calls: number } {
@@ -18,6 +18,7 @@ function scripted(replies: Partial<ChatResult>[]): ModelClient & { calls: number
   return m
 }
 
+const textOf = (r: string | ToolOutput) => (typeof r === 'string' ? r : r.text)
 const call = (name: string, args: object, id = name) => ({ id, name, arguments: JSON.stringify(args) })
 
 test('ajan dosya yazar, maliyeti toplar ve bitirir', async () => {
@@ -177,7 +178,7 @@ test('generate_image: zemin varsayılan olarak dolu, saydamlık yalnız isteninc
   const dir = await mkdtemp(join(tmpdir(), 'img-'))
   const jobs: unknown[] = []
   const tool = imageTool(async (job) => { jobs.push(job); return { bytes: new Uint8Array([1, 2, 3]) } }, dir)
-  assert.match(await tool.run({ prompt: 'kahve', path: 'g/kahve.jpg' }), /g\/kahve.jpg \(sürüm 1, 3 bayt\)/)
+  assert.match(textOf(await tool.run({ prompt: 'kahve', path: 'g/kahve.jpg' })), /g\/kahve.jpg \(sürüm 1, 3 bayt\)/)
   assert.deepEqual(jobs[0], { prompt: 'kahve', background: 'opaque', format: 'jpeg', size: 'auto' })
   await tool.run({ prompt: 'post', path: 'post.png' })
   assert.deepEqual(jobs[1], { prompt: 'post', background: 'opaque', format: 'png', size: 'auto' })
@@ -203,7 +204,7 @@ test('generate_image: post ölçüsü ve logo son adıma gider; logo inmezse ür
   await assert.rejects(noLogo.run(args), /404/)
   assert.equal(made, 1)
   const broken = imageTool(gen, dir, { finish: async () => { throw new Error('araç yok') }, download: async () => new Uint8Array([7]) })
-  assert.match(await broken.run(args), /ham haliyle kaydedildi: araç yok/)
+  assert.match(textOf(await broken.run(args)), /ham haliyle kaydedildi: araç yok/)
 })
 
 test('model istemcisi: onDelta ile akış ister, metni parça parça verir, araç çağrısını birleştirir', async () => {
@@ -296,4 +297,63 @@ test('görseller OpenAI parçası olarak gider; yalnız son 4 görsel, öncekile
   assert.ok(parts[2]!.image_url!.url.startsWith('data:image/png;base64,AAAA'))
   // 1,2 MB base64 tokene sayılmaz: görsel başına ~1600.
   assert.ok(r.promptTokens < 10_000, String(r.promptTokens))
+})
+
+test('generate_image sonucu modele gösterilir: küçük kopya, sınırlı yeniden üretim', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'img-'))
+  const gen = async () => ({ bytes: new Uint8Array([1, 2, 3]) })
+  const tool = imageTool(gen, dir, { preview: async () => new Uint8Array([5]) })
+  const first = await tool.run({ prompt: 'x', path: 'a.png' }) as ToolOutput
+  assert.deepEqual(first.images, [{ name: 'a.png', mime: 'image/jpeg', data: Buffer.from([5]).toString('base64') }])
+  assert.match(first.text, /kalan hak: 2/)
+  await tool.run({ prompt: 'x', path: 'a.png' })
+  assert.match(textOf(await tool.run({ prompt: 'x', path: 'a.png' })), /hakkın bitti/)
+  await assert.rejects(tool.run({ prompt: 'x', path: 'a.png' }), /3 kez üretildi/)
+  // Küçültme bozulursa asıl dosya gösterilir; o da çok büyükse gösterilemediği söylenir.
+  const raw = await imageTool(gen, dir, { preview: async () => { throw new Error('yok') } }).run({ prompt: 'x', path: 'b.png' }) as ToolOutput
+  assert.equal(raw.images![0]!.mime, 'image/png')
+  const huge = await imageTool(async () => ({ bytes: new Uint8Array(3_750_001) }), dir).run({ prompt: 'x', path: 'c.png' })
+  assert.match(String(huge), /gösterilemedi/)
+})
+
+test('araç görseli bitişik araç yanıtlarından sonra gider; aynı dosyanın yalnız son sürümü gönderilir', async () => {
+  const { gatewayClient } = await import('./model.ts')
+  let sent: { role: string; content: unknown }[] = []
+  const fetchImpl = (async (_u: string, init: RequestInit) => {
+    sent = JSON.parse(String(init.body)).messages
+    return Response.json({ choices: [{ message: { content: 'ok' } }] })
+  }) as typeof fetch
+  const img = (data: string) => ({ name: 'post.png', mime: 'image/jpeg' as const, data })
+  await gatewayClient({ baseUrl: 'http://x/v1', apiKey: 'k', fetchImpl }).chat({ tier: 'd', tools: [], messages: [
+    { role: 'user', content: 't' },
+    { role: 'assistant', content: null, tool_calls: [call('g', {}, '1')] },
+    { role: 'tool', tool_call_id: '1', content: 'v1', images: [img('AAAA')] },
+    { role: 'assistant', content: null, tool_calls: [call('g', {}, '2'), call('h', {}, '3')] },
+    { role: 'tool', tool_call_id: '2', content: 'v2', images: [img('BBBB')] },
+    { role: 'tool', tool_call_id: '3', content: 'h' },
+  ] })
+  assert.equal(sent.map((m) => m.role).join(','), 'user,assistant,tool,assistant,tool,tool,user')
+  assert.ok(sent.every((m) => !('images' in m)))
+  const body = JSON.stringify(sent)
+  assert.ok(body.includes('BBBB') && !body.includes('AAAA'))
+})
+
+test('görsel okuyamayan model isteği reddederse görsel çıkarılıp bir kez daha denenir; başka hata denenmez', async () => {
+  const seen: ChatMessage[][] = []
+  const tool = { name: 'g', description: '', parameters: {}, run: async () => ({ text: 'kaydedildi', images: [{ name: 'a.png', mime: 'image/png' as const, data: 'AAAA' }] }) }
+  const make = (status: number): ModelClient => ({
+    async chat({ messages }) {
+      seen.push(messages)
+      const base = { content: null, toolCalls: [], promptTokens: 1, completionTokens: 1, costUsd: 0 }
+      if (messages.length === 2) return { ...base, toolCalls: [call('g', {})] }
+      if (messages.some((m) => m.role === 'tool' && m.images)) throw new ModelError(status, 'image yok')
+      return { ...base, content: 'bitti' }
+    },
+  })
+  const opts = { task: 't', tier: 'd' as const, system: 's', tools: [tool], approve: async () => true, onEvent: () => {} }
+  const r = await runAgent({ ...opts, model: make(404) })
+  assert.equal(r.answer, 'bitti')
+  assert.match(String(r.messages.find((m) => m.role === 'tool')?.content), /göremiyor/)
+  assert.equal(seen.length, 3)
+  await assert.rejects(runAgent({ ...opts, model: make(429) }), /image yok/)
 })

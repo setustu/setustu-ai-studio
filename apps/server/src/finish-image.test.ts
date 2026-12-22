@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { writeFile } from 'node:fs/promises'
 import { test } from 'node:test'
-import { imageFinisher, imageSize, logoKind } from './finish-image.ts'
+import { imageFinisher, imagePreview, imageSize, logoKind } from './finish-image.ts'
 
 const jpeg = Buffer.from('ffd8ffe000040000ffc0000b080600040001011100ffd9', 'hex')
 const svg = Buffer.from('<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg"/>')
@@ -29,4 +29,12 @@ test('SVG logo önce çizilir, sonra ölçüye kırpılan görsele bindirilir', 
 test('logo olmayan içerik ve eksik araç açık hata verir', async () => {
   await assert.rejects(imageFinisher(async () => {})({ bytes: jpeg, format: 'jpeg', logo: Buffer.from('<html>') }), /Logo SVG/)
   await assert.rejects(imageFinisher(async () => { throw Object.assign(new Error('x'), { code: 'ENOENT' }) })({ bytes: jpeg, format: 'jpeg', logo: svg }), /kurulu değil/)
+})
+
+test('önizleme: küçültülmüş JPEG, saydam zemin griye oturur; görsel olmayan içerik reddedilir', async () => {
+  let args: string[] = []
+  const out = await imagePreview(async (_c, a) => { args = a; await writeFile(a.at(-1)!.replace('jpeg:', ''), 'kucuk') })(jpeg)
+  assert.equal(Buffer.from(out).toString(), 'kucuk')
+  assert.match(args.join(' '), /-background #808080 -flatten -resize 1200x1500> -quality 85 jpeg:/)
+  await assert.rejects(imagePreview(async () => {})(svg), /PNG ya da JPEG/)
 })

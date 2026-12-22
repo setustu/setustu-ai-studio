@@ -44,7 +44,7 @@ test('HTML okunabilir metne ve bağlantılara çevrilir', () => {
 test('tarayıcı aracı sayfayı açar ve olay yayınlar', async () => {
   const seen: PageVisit[] = []
   const f: typeof fetch = async () => new Response('<title>Merhaba</title><p>İçerik</p>', { status: 200, headers: { 'content-type': 'text/html; charset=utf-8' } })
-  const out = await browseTool((v) => seen.push(v), { fetchImpl: f, resolve: publicDns }).run({ url: 'https://site.test/' })
+  const out = String(await browseTool((v) => seen.push(v), { fetchImpl: f, resolve: publicDns }).run({ url: 'https://site.test/' }))
   assert.match(out, /Başlık: Merhaba/)
   assert.equal(seen[0]?.title, 'Merhaba')
   assert.equal(seen[0]?.status, 200)
@@ -54,7 +54,7 @@ test('terminal aracı komutu sandbox\'ta çalıştırır', async () => {
   const runs: TerminalRun[] = []
   const dir = await mkdtemp(join(tmpdir(), 'term-'))
   const tool = terminalTool({ run: async () => ({ exitCode: 0, stdout: '', stderr: '' }), exec: async (r) => ({ exitCode: 0, stdout: `çalıştı: ${r.command}`, stderr: '' }) }, dir, (r) => runs.push(r))
-  assert.match(await tool.run({ command: 'ls -la' }), /^çıkış kodu: 0/)
+  assert.match(String(await tool.run({ command: 'ls -la' })), /^çıkış kodu: 0/)
   assert.equal(runs[0]?.stdout, 'çalıştı: ls -la')
   const none = terminalTool({ run: async () => ({ exitCode: 0, stdout: '', stderr: '' }) }, dir, () => {})
   await assert.rejects(none.run({ command: 'ls' }), /terminal yok/)

@@ -68,13 +68,23 @@ export interface ImageToolOptions {
   finish?: ImageFinisher
   /** Logoyu adresinden indirir. */
   download?: (url: string) => Promise<Uint8Array>
+  /** Ajanın bakacağı küçük JPEG kopyayı üretir; yoksa ya da bozulursa asıl dosya gösterilir. */
+  preview?: (bytes: Uint8Array) => Promise<Uint8Array>
 }
+
+/** Aynı dosya bir çalıştırmada en çok bu kadar üretilir: ajan kusur ararken döngüye girmesin. */
+const MAX_TAKES = 3
+/** Modele gösterilebilecek en büyük dosya (sağlayıcı sınırı base64 ile yaklaşık 5 MB). */
+const MAX_VIEW_BYTES = 3_750_000
+const CHECK = 'Görsel sana gösteriliyor. Bitirmeden önce bak: yazılar istenenle harfi harfine aynı mı (Türkçe karakterler dahil), '
+  + 'fazladan yazı ya da uydurma logo var mı, logo okunuyor ve başka öğeyle çakışmıyor mu, kesilen ya da bozuk bir şey var mı.'
 
 /**
  * Görsel üretir ve iş klasörüne yazar. Zemin her zaman doludur; saydamlık yalnız
  * transparent: true ile ve .png dosyada istenir.
  */
 export function imageTool(generate: ImageGenerator, jobDir: string, o: ImageToolOptions = {}): Tool {
+  const takes = new Map<string, number>()
   return {
     name: 'generate_image',
     description: 'Fotoğraf, sosyal medya postu veya başka görsel üretir (ChatGPT görsel modeli) ve iş klasörüne kaydeder. Zemin dolu gelir; '
@@ -82,7 +92,7 @@ export function imageTool(generate: ImageGenerator, jobDir: string, o: ImageTool
       + 'prompt kısa bir reklam brief\'i olsun (firma ne yapar, amaç, marka renkleri, sektöre özgü tek fikir), görseldeki yazıları tırnak içinde '
       + 'harfi harfine ver; yerleşimi, ışığı ve dekoru tek tek dikte etme, tasarımı modele bırak. Logoyu modele çizdirme: logo parametresine '
       + 'adresini ver, prompt\'ta o köşede sade ve logoyla kontrast bir boşluk iste ve logo ya da firma adı çizmemesini söyle. '
-      + 'Her çağrı tek görsel üretir ve uzun sürebilir.',
+      + 'Her çağrı tek görsel üretir ve uzun sürebilir. Sonuç sana gösterilir; belirgin kusur varsa aynı path ile, kusuru düzelten bir istemle yeniden üret.',
     parameters: {
       type: 'object',
       properties: {
@@ -100,6 +110,8 @@ export function imageTool(generate: ImageGenerator, jobDir: string, o: ImageTool
       const path = str(i.path, 'path')
       const ext = path.toLowerCase().match(/\.(jpe?g|png)$/)?.[1]
       if (!ext) throw new Error('path .jpg, .jpeg ya da .png ile bitmeli')
+      const take = (takes.get(path) ?? 0) + 1
+      if (take > MAX_TAKES) throw new Error(`${path} bu çalıştırmada ${MAX_TAKES} kez üretildi. Yeniden üretme; eldeki sürümü teslim et ve kalan kusurları raporda açıkça yaz.`)
       const transparent = i.transparent === true || i.transparent === 'true'
       if (transparent && ext !== 'png') throw new Error('Saydam zemin için path .png ile bitmeli')
       const format = ext === 'png' ? 'png' : 'jpeg'
@@ -129,8 +141,16 @@ export function imageTool(generate: ImageGenerator, jobDir: string, o: ImageTool
         }
       } else if (postSize) notes.push('Ölçüye kırpılamadı; görsel ham haliyle kaydedildi')
       const w = await writeVersioned(jobDir, path, bytes)
+      takes.set(path, take)
       o.onWrite?.(w)
-      return `Görsel kaydedildi: ${w.path} (sürüm ${w.version}, ${w.bytes} bayt)${notes.length ? `. Uyarı: ${notes.join('. ')}` : ''}`
+      const text = `Görsel kaydedildi: ${w.path} (sürüm ${w.version}, ${w.bytes} bayt)${notes.length ? `. Uyarı: ${notes.join('. ')}` : ''}`
+      const small = await o.preview?.(bytes).catch(() => null)
+      const view = small ?? bytes
+      if (view.byteLength > MAX_VIEW_BYTES) return `${text}. Görsel sana gösterilemedi; raporda kullanıcıdan gözle kontrol etmesini iste.`
+      return {
+        text: `${text}\n${CHECK} ${take < MAX_TAKES ? `Belirgin kusur varsa yeniden üretebilirsin (kalan hak: ${MAX_TAKES - take}); beğeni farkı için üretme.` : 'Yeniden üretme hakkın bitti; kalan kusurları raporda açıkça yaz.'}`,
+        images: [{ name: w.path, mime: small || format === 'jpeg' ? 'image/jpeg' : 'image/png', data: Buffer.from(view).toString('base64') }],
+      }
     },
   }
 }

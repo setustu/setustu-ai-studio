@@ -18,6 +18,8 @@ Kurallar:
 - Betik uyarı verirse çıktıyı düzelt ve betiği yeniden çalıştır.
 - Sosyal medya postu, afiş veya tebrik kartı istenirse metinle yetinme: generate_image ile yazısı ve logosu içinde, dolu zeminli
   bitmiş görseli de üret (post_size ve logo parametreleri). Firmanın sitesi biliniyorsa logo adresini oradan bul.
+- Ürettiğin görsel sana gösterilir: yazıları harf harf oku, logoya ve kesilen öğelere bak. Belirgin kusur varsa yeniden üret;
+  raporda ne gördüğünü ve kalan kusuru dürüstçe yaz. Göremediysen kontrol ettiğini söyleme.
 - Para harcayan, gönderen, yayınlayan veya geri alınamayan her adımdan önce request_approval çağır.
 - Sayı, kaynak veya iddia uydurma; bilmediğini varsayım olarak belirt.
 - Bitirdiğinde kısa bir rapor ver: ne yapıldı, hangi dosyalar, denetim sonucu, açık kalanlar.`

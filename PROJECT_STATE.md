@@ -1,16 +1,24 @@
 # Proje Durumu
 
-## Bitmiş sosyal medya postu (2026-12-22) · canlıda (deploy; push edilmedi)
+## Ajan ürettiği görseli görüyor (2026-12-22) · deploy edilmedi
+- `Tool.run` artık metin ya da `{ text, images }` döndürebilir. `generate_image` sonucu küçük bir JPEG kopyayla (`imagePreview`, en çok 1200x1500; saydam zemin gri) modele gösterilir. Görsel, bitişik araç yanıtlarından sonra ayrı bir mesajla gider; aynı dosyanın yalnız son sürümü gönderilir, istek başına en çok 4 görsel.
+- Aynı dosya bir çalıştırmada en çok 3 kez üretilir; hak bitince ajan kalan kusuru raporlar. Görsel okuyamayan model isteği reddederse (400/404/413/415/422/500) görsel çıkarılıp bir kez daha denenir ve ajana kontrol ettiğini söylememesi yazılır.
+- Doğrulama: agent, gateway, server tsc temiz; testler agent 41, gateway 29, server 91 geçti. Gerçek modelle (Claude Sonnet, Mac'te ayrı kapı): "Mutlu Yilar 2072" yazılı kusurlu görselde ajan düzelten istemle yeniden üretti; istenmeyen cümle ve logoyu da raporladı. Tek cümlelik gerçek post isteği yaklaşık 3,5 dakikada bitti (1080x1350 JPG, gerçek logo); ajanın gördüğünü yazdığı rapor görselle karşılaştırıldı, tutuyor. Bu, `.jpg` üretimini Studio'dan uçtan uca (Mac'te) ilk kez doğruladı.
+- Aynı işte işaretleme sızıntısı yine görüldü (`</tool_calls>`, `_end`).
+- Denenmedi: ChatGPT, OpenRouter ve yerel modellerle görsel kontrolü; görsel reddi yalnız sahte modelle test edildi.
+- Sıradaki adım: kullanıcı onayıyla deploy ve canlıda bir post isteğiyle doğrulama.
+
+## Bitmiş sosyal medya postu (2026-12-22) · canlıda (deploy + push)
 - Belirti: Studio post yerine zeminsiz süsleme/metin üretiyordu; `.png` her zaman saydam isteniyordu, logo eklenemiyordu.
 - `generate_image`: zemin varsayılan dolu, saydamlık yalnız `transparent: true` + `.png`. Yeni `post_size` (1080x1350, 1080x1080), `logo` (adres ya da iş dosyası), `logo_position`. Logo üretimden önce indirilir (`downloadFile`, özel ağ kapalı); son adım bozulursa görsel ham haliyle uyarıyla kaydedilir.
 - `apps/server/src/finish-image.ts`: ImageMagick `convert` + `rsvg-convert` ile kırpma ve logo bindirme. Dockerfile'a `librsvg2-bin` eklendi. Bu araçların olmadığı ortamda (Mac/Windows'ta yerel sunucu) logo adımı uyarı verir.
 - `open_url` sayfadaki olası logo dosyalarını ajana listeler. Sistem istemi: post istenince bitmiş görsel de üretilir; araç açıklaması kısa brief ister.
 - Doğrulama: agent, gateway, server tsc temiz; testler agent 38, gateway 29, server 90 geçti. Uçtan uca: yeni kod Mac'te ayrı kapı ve veriyle açıldı, görsel araçları `node:24-bookworm-slim` konteynerinden çalıştırıldı; tek cümlelik istekle ajan logoyu siteden buldu, 1080x1350 postu ve altyazıyı üretti, yazılar gözle doğrulandı.
 - Canlı denetim: sağlık denetimi geçti, konteynerde `convert` ve `rsvg-convert` var. Canlı Studio aynı türden tek cümlelik istekle yaklaşık 2 dakikada dolu zeminli, gerçek logolu 1080x1350 PNG postu ve altyazıyı üretti; yazılar gözle doğrulandı, o işte sohbete işaretleme sızmadı.
-- Açık: araç işaretlemesi sohbete sızıyor (`</invoke>`, `</tool_calls>`, `_placeholder`); ajan ürettiği görseli göremiyor, yazı denetimi kullanıcıda; logo-zemin kontrastı denetlenmiyor.
-- Sıradaki adım: kullanıcı onayıyla push; sonra ajanın ürettiği görseli görüp yazıyı denetlemesi ve işaretleme sızıntısı.
+- Açık: araç işaretlemesi sohbete sızıyor (`</invoke>`, `</tool_calls>`, `_placeholder`); ajanın görseli görmesi üstteki maddede eklendi.
+- Sıradaki adım: işaretleme sızıntısı.
 
-## Sunucuda arka planlı görsel (JPEG) düzeltmesi (2026-12-22) · canlıda (deploy; push edilmedi)
+## Sunucuda arka planlı görsel (JPEG) düzeltmesi (2026-12-22) · canlıda (deploy + push)
 - Belirti: canlıda `.jpg` görsel isteği "Görsel JPEG'e çevrilemedi" (502) ile bitiyordu. ChatGPT görseli üretiyor, çevirme adımı Linux'ta olmayan `sips` komutunu çağırdığı için görsel atılıyordu. Saydam PNG çalışıyordu.
 - Düzeltme: `packages/gateway/src/command.ts` `toJpegCommand` komutu platforma göre seçer (macOS `sips`, Windows PowerShell, Linux ImageMagick `convert`); `deploy/Dockerfile`'a `imagemagick` eklendi.
 - Doğrulama: gateway tsc temiz, 29 test geçti (1 yeni). `node:24-bookworm-slim` içinde `convert` ile PNG → JPEG denendi, geçerli JPEG çıktı. Canlı konteynerde aynı dönüştürme komutu geçerli JPEG verdi; Studio'dan uçtan uca `.jpg` üretimi denenmedi (canlı deneme PNG üretti).

@@ -50,6 +50,24 @@ export function imageSize(b: Uint8Array): { w: number; h: number } {
   throw new Error('Görselin ölçüsü okunamadı')
 }
 
+/** Ajanın bakacağı kopya: en çok 1200x1500, JPEG. Saydam zemin griye oturur; beyaz ve koyu yazı da görünür. */
+export function imagePreview(e: Exec = exec): (bytes: Uint8Array) => Promise<Uint8Array> {
+  return async (bytes) => {
+    const kind = logoKind(bytes)
+    if (kind !== 'png' && kind !== 'jpeg') throw new Error('Görsel PNG ya da JPEG değil')
+    const tmp = await mkdtemp(join(tmpdir(), 'onizleme-'))
+    try {
+      const src = join(tmp, 'kaynak')
+      const out = join(tmp, 'kucuk')
+      await writeFile(src, bytes)
+      await e('convert', [`${kind}:${src}`, '-background', '#808080', '-flatten', '-resize', '1200x1500>', '-quality', '85', `jpeg:${out}`])
+      return await readFile(out)
+    } finally {
+      await rm(tmp, { recursive: true, force: true })
+    }
+  }
+}
+
 export function imageFinisher(e: Exec = exec): ImageFinisher {
   return async (job) => {
     const kind = job.logo ? logoKind(job.logo) : null
