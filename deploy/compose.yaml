@@ -9,6 +9,8 @@ services:
     environment:
       PUBLIC_URL: https://studio.esensogutma.com
       SANDBOX_SOCKET: /kum/kum.sock
+      BROWSER_WS: ws://setustu-tarayici:3000/tarayici
+      BROWSER_EGRESS_HOST: studio-cikis
     env_file:
       - path: ./studio.env
         required: false
@@ -17,7 +19,9 @@ services:
       - ./guncelleme:/data/guncelleme:ro
       - kum-soket:/kum:ro
     networks:
-      - proxy
+      proxy:
+      tarayici:
+        aliases: [studio-cikis]
     security_opt:
       - no-new-privileges:true
     mem_limit: 3g
@@ -63,9 +67,44 @@ services:
         max-size: 5m
         max-file: "2"
 
+  # Ajanın tarayıcısı. İç ağda: internete yalnız Studio'daki denetimli çıkıştan ulaşır, veri birimi ve sır görmez.
+  tarayici:
+    build: ./tarayici
+    image: setustu-tarayici:latest
+    container_name: setustu-tarayici
+    restart: unless-stopped
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 1536m
+    memswap_limit: 1536m
+    cpus: 2
+    pids_limit: 512
+    shm_size: 256m
+    environment:
+      HOME: /tmp
+    tmpfs:
+      - /tmp:size=256m,mode=1777
+    networks:
+      - tarayici
+    healthcheck:
+      test: ["CMD", "node", "-e", "require('net').connect(3000,'127.0.0.1',()=>process.exit(0)).on('error',()=>process.exit(1))"]
+      interval: 60s
+      timeout: 10s
+      start_period: 10s
+    logging:
+      driver: json-file
+      options:
+        max-size: 5m
+        max-file: "2"
+
 networks:
   proxy:
     external: true
+  tarayici:
+    internal: true
 
 volumes:
   kum-soket:

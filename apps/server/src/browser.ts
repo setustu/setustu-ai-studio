@@ -187,6 +187,8 @@ export class RemoteBrowsers {
       b.on('disconnected', () => { this.browser = undefined; this.sessions.clear() })
       return b
     })
+    // Başlatılamadıysa hata saklanmaz; sonraki istek yeniden dener.
+    this.browser.catch(() => { this.browser = undefined })
     return this.browser
   }
 

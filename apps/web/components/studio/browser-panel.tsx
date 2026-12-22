@@ -17,6 +17,7 @@ type Mod = 'Alt' | 'Control' | 'Meta' | 'Shift'
 const mods = (e: { altKey: boolean; ctrlKey: boolean; metaKey: boolean; shiftKey: boolean }): Mod[] =>
   [e.altKey && 'Alt', e.ctrlKey && 'Control', e.metaKey && 'Meta', e.shiftKey && 'Shift'].filter(Boolean) as Mod[]
 const BUTTONS = ['left', 'middle', 'right'] as const
+const embeddedBrowser = () => { const b = desktopBridge(); return b?.remote ? undefined : b }
 
 /** Görünüm ölçüleri. "Panele sığdır" panelin boyutunu kullanır; diğerleri sabit ölçüdür ve panele ölçeklenir. */
 const DEVICES = {
@@ -61,9 +62,10 @@ export function BrowserPanel({ visits, sid, agentActive = false }: { visits: Bro
   const target = !size ? null : device === 'fit' ? { ...size, mobile: false } : { w: preset.w, h: preset.h, mobile: preset.mobile }
   const chain = useRef<Promise<unknown>>(Promise.resolve())
   // Masaüstü uygulamasında sayfa, pencereye gömülü gerçek bir tarayıcı görünümünde açılır; kare akışı yoktur.
+  // Uygulama uzak sunucuya bağlıysa ajan sunucunun tarayıcısını kullanır; panel web'deki gibi onu gösterir.
   // Köprü ilk boyamadan sonra okunur (sunucu çiziminde window yok).
   const [desk, setDesk] = useState<DesktopBridge | undefined>(undefined)
-  useEffect(() => { setDesk(desktopBridge()) }, [])
+  useEffect(() => { setDesk(embeddedBrowser()) }, [])
 
   // Eylemler sırayla gider (tıklama, yazma sırası korunur). Fare hareketi sıraya girmez: biri yoldayken
   // yalnız son konum bekletilir, böylece hareketler tıklamaları geciktirmez.
@@ -120,7 +122,7 @@ export function BrowserPanel({ visits, sid, agentActive = false }: { visits: Bro
     return () => { off(); void desk.browser.detach(sid) }
   }, [desk, sid])
   useEffect(() => {
-    if (!ready || desk !== undefined || desktopBridge()) return
+    if (!ready || desk !== undefined || embeddedBrowser()) return
     const s = sizeRef.current!
     // Retina ekranda kareler 2x üretilir; yoksa büyütülüp bulanık görünür.
     const dpr = Math.min(2, Math.max(1, Math.round(window.devicePixelRatio || 1)))

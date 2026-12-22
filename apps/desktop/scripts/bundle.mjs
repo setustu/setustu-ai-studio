@@ -5,7 +5,7 @@
 //   skills/  skill grupları (catalog/ ve skills/ klasörleri)
 // Kullanım: node scripts/bundle.mjs   (apps/desktop içinden)
 import { execFileSync } from 'node:child_process'
-import { cpSync, existsSync, mkdirSync, readdirSync, rmSync, statSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, readdirSync, realpathSync, rmSync, statSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
@@ -34,12 +34,14 @@ cpSync(join(web, '.next-export'), join(out, 'web'), {
 step('CLI: tek dosya (indirme: /cli/setustu.mjs)')
 execFileSync(process.execPath, [join(repo, 'apps', 'cli', 'scripts', 'build.mjs'), join(out, 'web', 'cli', 'setustu.mjs')], { stdio: 'inherit' })
 
-// CommonJS bağımlılıkları (ör. playwright-core) ESM paket içinde require ister.
+// CommonJS bağımlılıkları ESM paket içinde require ister.
 const banner = { js: "import { createRequire as __cr } from 'node:module'; const require = __cr(import.meta.url);" }
 const common = { bundle: true, platform: 'node', format: 'esm', target: 'node24', banner, legalComments: 'none', logLevel: 'warning' }
 
 step('Sunucu: tek dosya')
-await build({ ...common, entryPoints: [join(repo, 'apps', 'server', 'src', 'main.ts')], outfile: join(out, 'server', 'main.mjs'), external: ['chromium-bidi/*', 'electron'] })
+await build({ ...common, entryPoints: [join(repo, 'apps', 'server', 'src', 'main.ts')], outfile: join(out, 'server', 'main.mjs'), external: ['playwright-core'] })
+// playwright-core kendi klasöründeki dosyaları okur; tek dosyaya gömülünce çalışmaz, paket olarak kopyalanır.
+cpSync(realpathSync(join(repo, 'apps', 'server', 'node_modules', 'playwright-core')), join(out, 'server', 'node_modules', 'playwright-core'), { recursive: true })
 
 await build({ ...common, entryPoints: [join(repo, 'apps', 'server', 'src', 'create-user.ts')], outfile: join(out, 'server', 'create-user.mjs') })
 

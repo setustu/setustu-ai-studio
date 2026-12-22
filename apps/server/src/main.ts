@@ -14,6 +14,7 @@ import { FeedbackStore } from './bilge.ts'
 import { MemoryStore } from './memory.ts'
 import { backfill, SearchIndex } from './recall.ts'
 import { RemoteBrowsers } from './browser.ts'
+import { egressProxy } from './egress-proxy.ts'
 import { DesktopBrowsers } from './desktop.ts'
 import { staticFiles } from './static.ts'
 import { AuthStore, type AuthOptions } from './auth.ts'
@@ -63,7 +64,16 @@ const projects = await ProjectStore.load(env.PROJECTS_FILE ?? here('../../../.da
 const schedules = await ScheduleStore.load(env.SCHEDULES_FILE ?? here('../../../.data/schedules.json'))
 
 // Canlı tarayıcı: Chromium ilk kullanımda başlar (Playwright önbelleğindeki sürüm). BROWSER=off kapatır.
-const browsers = env.BROWSER === 'off' ? undefined : new RemoteBrowsers()
+// BROWSER_WS verilirse ayrı konteynerdeki Chromium'a bağlanır; onun internete tek çıkışı BROWSER_EGRESS_HOST'ta dinleyen vekildir.
+const ws = env.BROWSER_WS
+const browsers = env.BROWSER === 'off' ? undefined : new RemoteBrowsers(ws
+  ? { launch: async () => (await import('playwright-core')).chromium.connect(ws, { timeout: 15_000 }) }
+  : {})
+if (env.BROWSER_EGRESS_HOST) {
+  egressProxy()
+    .on('error', (e) => console.error('Tarayıcı çıkışı açılamadı:', e.message))
+    .listen(3128, env.BROWSER_EGRESS_HOST)
+}
 const desktop = new DesktopBrowsers()
 for (const sig of ['SIGINT', 'SIGTERM'] as const) process.once(sig, () => { void Promise.all([browsers?.shutdown(), desktop.shutdown()]).finally(() => process.exit(0)) })
 

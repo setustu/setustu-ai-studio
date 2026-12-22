@@ -48,7 +48,8 @@ export function isPrivateAddress(ip: string): boolean {
     const s = ip.toLowerCase()
     const mapped = s.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/)
     if (mapped) return isPrivateAddress(mapped[1]!)
-    return s === '::' || s === '::1' || s.startsWith('fc') || s.startsWith('fd') || /^fe[89ab]/.test(s) || s.startsWith('ff')
+    // '::' ile başlayan her adres (döngü, IPv4 eşlemeli ::ffff:7f00:1 gibi yazımlar) genel ağda kullanılmaz.
+    return s.startsWith('::') || s.startsWith('fc') || s.startsWith('fd') || /^fe[89ab]/.test(s) || s.startsWith('ff')
   }
   return true
 }
