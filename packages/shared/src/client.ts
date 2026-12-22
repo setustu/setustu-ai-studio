@@ -1,7 +1,7 @@
 // Üç istemcinin de kullandığı API istemcisi. Yalnız fetch kullanır (tarayıcı, React Native, Node).
 import { z } from 'zod'
 import {
-  ApprovalDecision, BilgeFeedback, BilgeFeedbackInput, BilgeStatus, BilgeTranslateRequest, BilgeTranslation, type BilgeTarget, MemoryFact, OpenrouterModel, BrowsePage, type Permission, BrowseRequest, ConnectionTest, CreateJobRequest, CreateProject, ModelList, UpdateJobRequest, FileEntry, Job, Project, SendMessageRequest, SendMessageResult, Settings, Upload, SettingsUpdate, SkillDetail, SkillSummary, UpdateProject,
+  ApprovalDecision, BilgeFeedback, BilgeFeedbackInput, BilgeStatus, BilgeTranslateRequest, BilgeTranslation, type BilgeTarget, MemoryFact, OpenrouterModel, BrowsePage, type Permission, BrowseRequest, ConnectionTest, CreateJobRequest, CreateProject, ModelList, UpdateJobRequest, FileEntry, Job, Project, SendMessageRequest, SendMessageResult, Schedule, ScheduleInput, type UpdateSchedule, Settings, Upload, SettingsUpdate, SkillDetail, SkillSummary, UpdateProject,
 } from './schemas.ts'
 
 export interface StudioClient {
@@ -14,6 +14,13 @@ export interface StudioClient {
   createProject(p: z.input<typeof CreateProject>): Promise<Project>
   updateProject(id: string, p: UpdateProject): Promise<Project>
   deleteProject(id: string): Promise<void>
+  /** Zamanlanmış görevler. Hata durumunda sunucunun mesajını taşıyan Error fırlatılır. */
+  schedules(): Promise<Schedule[]>
+  createSchedule(s: ScheduleInput): Promise<Schedule>
+  updateSchedule(id: string, u: UpdateSchedule): Promise<Schedule>
+  deleteSchedule(id: string): Promise<void>
+  /** Takvimi değiştirmeden şimdi bir kez çalıştırır. */
+  runSchedule(id: string): Promise<{ jobId: string }>
   createJob(req: z.input<typeof CreateJobRequest>): Promise<Job>
   job(id: string): Promise<Job>
   /** En yeni işler; project verilirse yalnız o projenin işleri, q verilirse başlık ve konuşmada arama. */
@@ -67,6 +74,14 @@ export function createClient(baseUrl: string, fetchImpl: typeof fetch = fetch): 
     if (!res.ok) throw new Error(`${init?.method ?? 'GET'} ${path}: ${res.status}`)
     return schema.parse(await res.json())
   }
+  /** call gibi, ama sunucunun kullanıcıya dönük hata metnini taşır. */
+  async function say<T>(path: string, schema: z.ZodType<T>, init?: RequestInit): Promise<T> {
+    const res = await fetchImpl(base + path, { ...init, headers: { 'content-type': 'application/json' } })
+    const data: unknown = await res.json().catch(() => null)
+    const message = (data as { error?: unknown } | null)?.error
+    if (!res.ok) throw new Error(typeof message === 'string' ? message : `Sunucu hatası (${res.status})`)
+    return schema.parse(data)
+  }
   const post = (body: unknown): RequestInit => ({ method: 'POST', body: JSON.stringify(body) })
   return {
     skills: () => call('/api/skills', z.array(SkillSummary)),
@@ -82,6 +97,11 @@ export function createClient(baseUrl: string, fetchImpl: typeof fetch = fetch): 
     createProject: (p) => call('/api/projects', Project, post(CreateProject.parse(p))),
     updateProject: (id, p) => call(`/api/projects/${encodeURIComponent(id)}`, Project, { method: 'PATCH', body: JSON.stringify(UpdateProject.parse(p)) }),
     deleteProject: async (id) => { await call(`/api/projects/${encodeURIComponent(id)}`, Ok, { method: 'DELETE' }) },
+    schedules: () => say('/api/schedules', z.array(Schedule)),
+    createSchedule: (s) => say('/api/schedules', Schedule, post(s)),
+    updateSchedule: (id, u) => say(`/api/schedules/${encodeURIComponent(id)}`, Schedule, { method: 'PATCH', body: JSON.stringify(u) }),
+    deleteSchedule: async (id) => { await say(`/api/schedules/${encodeURIComponent(id)}`, Ok, { method: 'DELETE' }) },
+    runSchedule: (id) => say(`/api/schedules/${encodeURIComponent(id)}/run`, z.object({ jobId: z.string() }), post({})),
     createJob: (req) => call('/api/jobs', Job, post(CreateJobRequest.parse(req))),
     job: (id) => call(job(id), Job),
     jobs: (limit, project, search) => {

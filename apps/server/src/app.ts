@@ -3,20 +3,21 @@ import { latestDownload, readBackupStatus } from './backup-status.ts'
 import { createReadStream, readFileSync } from 'node:fs'
 import { Readable } from 'node:stream'
 import { execFile } from 'node:child_process'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { randomUUID } from 'node:crypto'
 import { extname, join } from 'node:path'
 import { Hono, type Context } from 'hono'
 import { cors } from 'hono/cors'
 import { streamSSE } from 'hono/streaming'
-import { ApprovalDecision, BilgeFeedbackInput, BilgeTranslateRequest, BrowserAction, BrowseRequest, CreateJobRequest, RegisterWorkspaces, SetPermission, CreateProject, SendMessageRequest, SettingsUpdate, UpdateJobRequest, UpdateProject, ModelName, type ModelList, type OpenrouterModel, type JobEvent, type JobMode, type Tier } from '@setustu/shared'
+import { ApprovalDecision, BilgeFeedbackInput, BilgeTranslateRequest, BrowserAction, BrowseRequest, CreateJobRequest, RegisterWorkspaces, SetPermission, CreateProject, SendMessageRequest, SettingsUpdate, UpdateJobRequest, UpdateProject, UpdateSchedule, ScheduleInput, ModelName, type Schedule, type ModelList, type OpenrouterModel, type JobEvent, type JobMode, type Tier } from '@setustu/shared'
 import type { Registry } from '@setustu/skills'
 import { getConnInfo } from '@hono/node-server/conninfo'
 import type { DesktopBrowsers } from './desktop.ts'
 import { BROWSER_WRITE_TOOLS, browserSession, browserTools } from './browser-tools.ts'
 import type { BrowserEvent, RemoteBrowsers } from './browser.ts'
 import { ProjectStore } from './projects.ts'
+import { MAX_PER_USER, nextRun, REOPENED, Scheduler, ScheduleStore } from './schedules.ts'
 import { BILGE_DEFAULT_MODEL, BilgeError, exportMarkdown, FeedbackStore, translate as bilgeTranslate } from './bilge.ts'
 import {
   approvalTool, browseTool, chatPrompt, fileTools, parseProsePatterns, withImageTextCheck, withProseCheck, gatewayClient, downloadFile, imageTool, visit, withProject, listFiles, planTool, readVersion, runAgent, writeVersioned, scriptTool, skillTools, systemPrompt, terminalTool,
@@ -56,6 +57,7 @@ export interface Deps {
   settings?: SettingsStore
   fetchImpl?: typeof fetch
   projects?: ProjectStore
+  schedules?: ScheduleStore
   /** Canlı tarayıcı; verilmezse panel yalnız okuma görünümünü kullanır. */
   browsers?: RemoteBrowsers
   /** Masaüstü uygulamasının gömülü tarayıcısı; bağlıyken ajan onu kullanır. */
@@ -149,6 +151,7 @@ const PING_MS = Number(process.env.STUDIO_SSE_PING_MS) || 20_000
 export function createApp(d: Deps) {
   const store = new JobStore(d.persistence)
   const projects = d.projects ?? ProjectStore.memory()
+  const schedules = d.schedules ?? ScheduleStore.memory()
   const states = new Map<string, RunState>()
   const state = (id: string): RunState => {
     let s = states.get(id)
@@ -695,6 +698,92 @@ const ASK_TOOLS = new Set(['write_file', 'generate_image', 'run_command', 'run_s
   app.delete('/api/projects/:id', async (c) =>
     (await projects.remove(c.req.param('id'), me(c))) ? c.json({ ok: true as const }) : c.json({ error: 'Bulunamadı' }, 404))
 
+  // Zamanlanmış görevler: her çalışma, sahibinin adına açılan normal bir iştir (onay kapısı ve token sınırı aynıdır).
+  /** Önceki çalışmalarda yazılan metinlerin başlıkları: ajan aynı konuyu yeniden yazmasın. */
+  async function earlier(s: Schedule): Promise<string> {
+    const lines: string[] = []
+    for (const r of s.runs) {
+      if (!r.jobId || lines.length >= 20) continue
+      const files = (await listFiles(jobDir(r.jobId)).catch(() => [])).filter((f) => /\.(md|markdown|txt|html?)$/i.test(f.path) && !/(^|\/)\.|^ekler\//.test(f.path.replace(/^\.setustu\//, '')) && f.bytes < 500_000)
+      for (const f of files.slice(0, 5)) {
+        const text = await readFile(join(jobDir(r.jobId), f.path), 'utf8').catch(() => '')
+        const title = (/<h1[^>]*>([\s\S]*?)<\/h1>/i.exec(text)?.[1] ?? /^#\s+(.+)$/m.exec(text)?.[1] ?? '').replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim().slice(0, 160)
+        if (title) lines.push(`- ${r.at.slice(0, 10)}: ${title}`)
+      }
+    }
+    return lines.length ? `\n\nÖnceki çalışmalarda yazılan başlıklar (yalnız bilgi; görev aksini istemiyorsa aynı konuyu yineleme):\n${lines.slice(0, 20).join('\n')}` : ''
+  }
+  const scheduler = new Scheduler({
+    store: schedules,
+    status: async (id) => (await store.get(id))?.status,
+    ownerExists: (o) => !d.auth || !o || d.auth.store.users().some((u) => u.email === o),
+    start: async (s) => {
+      if (s.skill && !d.registry.get(s.skill)) throw new Error(`"${s.skill}" skill'i artık yok.`)
+      const project = s.projectId ? projects.get(s.projectId, ownerOf(s.ownerId)) : undefined
+      if (s.projectId && !project) throw new Error('Görevin projesi silinmiş.')
+      const now = new Date()
+      const day = new Intl.DateTimeFormat('tr-TR', { timeZone: s.timeZone, day: 'numeric', month: 'long', year: 'numeric' }).format(now)
+      const full = new Intl.DateTimeFormat('tr-TR', { timeZone: s.timeZone, dateStyle: 'full', timeStyle: 'short' }).format(now)
+      const context = `\n\n(Bu iş "${s.name}" adlı zamanlanmış görevden açıldı. Şu an: ${full}, ${s.timeZone}. Kullanıcı başında değil: soru sorup bekleme, makul varsayımla ilerle ve varsayımını raporda yaz. Bilgi bulunamazsa uydurma, eksik olduğunu belirt.)${s.skill ? `\n(Kullanılacak skill: ${s.skill})` : ''}`
+      const previous = await earlier(s)
+      const job = store.create(s.task, s.tier, 'work', project?.id ?? null, s.permission, null, s.ownerId, null)
+      store.update(job.id, { title: `${s.name} · ${day}`.slice(0, 200) })
+      store.emit(job.id, { type: 'user_message', content: s.task })
+      run(job.id, s.task + context + previous, s.tier, 'work', withProject(systemPrompt(d.registry.list()), project))
+      return job.id
+    },
+  })
+  const scheduleView = async (s: Schedule): Promise<Schedule> =>
+    ({ ...s, runs: await Promise.all(s.runs.map(async (r) => ({ ...r, status: r.jobId ? (await store.get(r.jobId))?.status ?? null : null }))) })
+  /** Girdiyi doğrular; sorun varsa kullanıcıya gösterilecek metin döner. */
+  const checkSchedule = (s: ScheduleInput, viewer: Viewer): string | null => {
+    if (s.skill && !d.registry.get(s.skill)) return `Bilinmeyen skill: ${s.skill}`
+    if (s.projectId && !projects.get(s.projectId, viewer)) return 'Bilinmeyen proje'
+    return nextRun(s.repeat, s.time, s.timeZone, Date.now()) === null ? 'Seçilen tarih ve saat geçmişte kaldı.' : null
+  }
+
+  app.get('/api/schedules', async (c) => c.json(await Promise.all(schedules.list(me(c)).map(scheduleView))))
+  app.post('/api/schedules', async (c) => {
+    const parsed = ScheduleInput.safeParse(await c.req.json().catch(() => null))
+    if (!parsed.success) return c.json({ error: parsed.error.issues[0]?.message ?? 'Geçersiz istek' }, 400)
+    const problem = checkSchedule(parsed.data, me(c))
+    if (problem) return c.json({ error: problem }, 400)
+    if (schedules.list(me(c)).length >= MAX_PER_USER) return c.json({ error: `En çok ${MAX_PER_USER} zamanlanmış görev olabilir.` }, 400)
+    return c.json(await schedules.create(parsed.data, me(c).id), 201)
+  })
+  app.patch('/api/schedules/:id', async (c) => {
+    const cur = schedules.get(c.req.param('id'), me(c))
+    if (!cur) return c.json({ error: 'Bulunamadı' }, 404)
+    const body: unknown = await c.req.json().catch(() => null)
+    // Aç/kapat ile tam düzenleme ayrı doğrulanır ki hata metni anlaşılır olsun.
+    const toggle = body !== null && typeof body === 'object' && 'enabled' in body
+    const parsed = (toggle ? UpdateSchedule : ScheduleInput).safeParse(body)
+    if (!parsed.success) return c.json({ error: toggle ? 'Geçersiz istek' : parsed.error.issues[0]?.message ?? 'Geçersiz istek' }, 400)
+    const off = 'enabled' in parsed.data && !parsed.data.enabled
+    const next: ScheduleInput = 'enabled' in parsed.data ? cur : parsed.data
+    const problem = off ? null : checkSchedule(next, ownerOf(cur.ownerId))
+    if (problem) return c.json({ error: problem }, 400)
+    const enabled = 'enabled' in parsed.data ? parsed.data.enabled : cur.enabled || !!cur.pausedReason || cur.repeat.kind === 'once'
+    const at = enabled ? nextRun(next.repeat, next.time, next.timeZone, Date.now()) : null
+    // Durdurulmuş görev açılınca başarısızlık sayımı baştan başlar.
+    const runs = enabled && cur.pausedReason ? [{ at: new Date().toISOString(), jobId: null, note: REOPENED, status: null }, ...cur.runs] : cur.runs
+    const s = await schedules.patch(cur.id, { ...('enabled' in parsed.data ? {} : parsed.data), enabled, pausedReason: enabled ? null : cur.pausedReason, nextRunAt: at === null ? null : new Date(at).toISOString(), runs })
+    return c.json(await scheduleView(s!))
+  })
+  app.delete('/api/schedules/:id', async (c) => {
+    const s = schedules.get(c.req.param('id'), me(c))
+    if (!s) return c.json({ error: 'Bulunamadı' }, 404)
+    await schedules.remove(s.id)
+    return c.json({ ok: true as const })
+  })
+  /** Takvimi değiştirmeden şimdi bir kez çalıştırır. */
+  app.post('/api/schedules/:id/run', async (c) => {
+    const s = schedules.get(c.req.param('id'), me(c))
+    if (!s) return c.json({ error: 'Bulunamadı' }, 404)
+    const r = await scheduler.run(s, Date.now(), true)
+    return 'jobId' in r ? c.json(r, 201) : c.json({ error: r.note }, 409)
+  })
+
   app.get('/api/jobs/:id', async (c) => {
     const job = await visibleJob(c, c.req.param('id'))
     return job ? c.json(job) : c.json({ error: 'Bulunamadı' }, 404)
@@ -1058,5 +1147,5 @@ const ASK_TOOLS = new Set(['write_file', 'generate_image', 'run_command', 'run_s
     return c.body(md, 200, { 'content-type': 'text/markdown; charset=utf-8', 'content-disposition': 'attachment; filename="bilge-geri-bildirim.md"' })
   })
 
-  return { app, store }
+  return { app, store, scheduler }
 }

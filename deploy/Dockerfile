@@ -31,6 +31,7 @@ ENV NODE_ENV=production \
     MEMORY_FILE=/data/memory.json \
     SEARCH_DB=/data/search.db \
     PROJECTS_FILE=/data/projects.json \
+    SCHEDULES_FILE=/data/schedules.json \
     BILGE_FEEDBACK_FILE=/data/bilge-feedback.jsonl \
     BACKUP_STATUS_FILE=/data/backup-status.json \
     GATEWAY_URL=http://127.0.0.1:8317/v1

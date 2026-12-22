@@ -9,6 +9,7 @@ import { migrate, pgPersistence, type Persistence } from './persistence.ts'
 import { filePersistence } from './file-persistence.ts'
 import { SettingsStore, settingsModel } from './settings.ts'
 import { ProjectStore } from './projects.ts'
+import { ScheduleStore } from './schedules.ts'
 import { FeedbackStore } from './bilge.ts'
 import { MemoryStore } from './memory.ts'
 import { backfill, SearchIndex } from './recall.ts'
@@ -59,6 +60,7 @@ const memory = await MemoryStore.load(env.MEMORY_FILE ?? here('../../../.data/me
 const search = SearchIndex.open(env.SEARCH_DB ?? here('../../../.data/search.db'))
 if (persistence) void backfill(search, persistence).then((n) => { if (n) console.log(`Arama dizinine ${n} eski iş eklendi`) }).catch((e) => console.error('Arama dizini:', e))
 const projects = await ProjectStore.load(env.PROJECTS_FILE ?? here('../../../.data/projects.json'))
+const schedules = await ScheduleStore.load(env.SCHEDULES_FILE ?? here('../../../.data/schedules.json'))
 
 // Canlı tarayıcı: Chromium ilk kullanımda başlar (Playwright önbelleğindeki sürüm). BROWSER=off kapatır.
 const browsers = env.BROWSER === 'off' ? undefined : new RemoteBrowsers()
@@ -90,12 +92,13 @@ if (authOn) {
 const loopback = ['127.0.0.1', 'localhost', '::1'].includes(env.HOST ?? '127.0.0.1')
 const accounts = env.ACCOUNTS !== 'off' && (auth || loopback) ? new Accounts() : undefined
 
-const { app } = createApp({
+const { app, scheduler } = createApp({
   ...(accounts ? { accounts } : {}),
   workspaces: new LocalWorkspaces(),
   ...(auth ? { auth } : {}),
   ...(compactMax ? { compact: { maxTokens: compactMax, keepTokens: compactKeep ?? Math.floor(compactMax / 4), keepToolOutputs: 6, clipChars: 2_000 } } : {}),
   projects,
+  schedules,
   memory,
   search,
   bilge: { feedback: bilgeFeedback, ...(env.BILGE_MODEL ? { model: env.BILGE_MODEL } : {}) },
@@ -133,3 +136,8 @@ const host = env.HOST ?? '127.0.0.1'
 serve({ fetch: app.fetch, hostname: host, port }, () => {
   console.log(`Setüstü AI Studio sunucusu http://${host}:${port} (${registry.list().length} skill)`)
 })
+
+// Zamanlanmış görevler: vadesi gelenler en çok 20 saniye gecikmeyle başlar.
+const tick = () => void scheduler.tick().catch((e) => console.error('Zamanlayıcı:', e))
+tick()
+setInterval(tick, 20_000).unref()

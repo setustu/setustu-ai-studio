@@ -1,14 +1,21 @@
 # Proje Durumu
 
-## Skill betikleri canlıda çalışıyor: kum havuzu (2026-12-22) · canlıda (push edilmedi)
+## Zamanlanmış görevler (2026-12-22) · yerelde hazır, commit ve deploy edilmedi
+- Yeni sayfa `/zamanlanmis`: haftanın günleri (istenirse gün içinde N saatte bir), ayda bir ya da bir kez. Blog, haber ve sosyal medya örnekleri var. Her çalışma sahibinin adına normal bir iş açar (`apps/server/src/schedules.ts`, `/api/schedules`); kayıt `SCHEDULES_FILE` (canlıda `/data/schedules.json`, gecelik yedeğe girer).
+- Kurallar: tam yetki seçilemez, onay kapısı aynıdır. Önceki iş sürüyor ya da onay bekliyorsa yenisi açılmaz. Son 3 iş başarısızsa görev durur. Sunucu kapalıyken kaçan çalışma 12 saat içinde bir kez telafi edilir. Ajan önceki çalışmaların başlıklarını görür.
+- Doğrulama: tsc temiz (server, web), server testleri geçti (5 Postgres testi atlandı), arayüz derlendi. Yerelde gerçek modelle (Claude Sonnet) 18:55'e kurulan görev kendiliğinden başladı ve blog.md yazdı; ikinci çalışma farklı bir başlık seçti.
+- Denenmedi: haber ve sosyal medya örnekleri gerçek kaynaklarla, uzun süreli (günlerce) çalışma, canlı sunucu.
+- Açık: çalışma bitince bildirim gitmez. Siteye kendiliğinden yayın yok; içerik taslak olarak kalır. Site bağlantısı (ör. WordPress taslağı) ayrı iş.
+- Sıradaki adım: kullanıcı onayıyla commit ve deploy.
+
+## Skill betikleri canlıda çalışıyor: kum havuzu (2026-12-22) · canlıda (deploy + push)
 - Yeni `setustu-kum` konteyneri (`deploy/kum/`, `deploy/compose.yaml`): ağ, veri birimi ve sır yok; kök salt okunur. Studio `packages/agent/src/socket-sandbox.ts` ile Unix soketinden yalnız işin ve skill'in dosyalarını yollar, değişenleri sürümleyerek geri alır. `SANDBOX_SOCKET` yoksa eski Docker yolu kullanılır (yerel ve masaüstü değişmedi).
 - Sınırlar: 60 sn, 768 MB, 1 CPU, istek başına 32 MB dosya; işler sırayla çalışır. İmajda yalnız Python stdlib ve temel kabuk araçları var.
 - Doğrulama: tsc temiz, agent 52, server 92 geçti (5 Postgres testi atlandı). Yerelde gerçek ayarlarla 13 yalıtım ve sınır denemesi geçti (ağ, kök yazma, soket, ortam, kalıntı, süre, fork bombası, disk, bağlantı, eşzamanlılık, bellek); 45 Python betiği `--help` ile açıldı. Canlıda `news_check.py` 0 hata, 0 uyarı verdi.
 - Denenmedi: 45 betiğin gerçek girdiyle tam çalışması (yalnız `news_check.py` denendi); 32 MB üstü iş klasörü canlıda.
 - Açık: `run_script` yalnız Python çalıştırır, 10 kabuk betiği kapsam dışı. Ağ, ffmpeg veya Blender isteyen betikler kum havuzunda iş görmez.
-- Sıradaki adım: push için kullanıcı onayı.
 
-## Doğal yazım her içerikte otomatik (2026-12-22) · canlıda (deploy edildi, push edilmedi)
+## Doğal yazım her içerikte otomatik (2026-12-22) · canlıda (deploy + push)
 - `packages/agent/src/prose.ts`: `WRITING` kuralı iş ve sohbet sistem metnine her zaman girer. `withProseCheck`, `write_file` sonrasında metni denetler (md, txt, srt, vtt, html, csv, tsv, json; yalnız okura görünen metin) ve bulguları ya da "temiz" sonucunu ajana döndürür; dosya başına en çok iki tur. `withImageTextCheck`, görsele basılacak tırnak içi yazıyı üretimden önce denetler ve en çok bir kez geri çevirir.
 - Kalıplar `human-writing/scripts/patterns.tsv` dosyasından okunur, kopyalanmaz (166 desenin hepsi okunuyor). Skill yoksa denetim çalışmaz, kural yine geçerlidir. Yerel çalışma alanındaki `write_file` de sarılıdır.
 - Doğrulama: tsc temiz; testler agent 49, server 92 geçti (5 Postgres testi `TEST_DATABASE_URL` olmadığı için atlandı). Gerçek modelle (Claude Sonnet, yerel): kalıp dolu cümle yakalandı ve ajan düzeltti; iki post metni "temiz" sonucuyla bitti; sohbet yanıtı elle okundu.

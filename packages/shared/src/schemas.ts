@@ -355,3 +355,66 @@ export const MemoryFact = z.object({
   owner: z.string().nullable().default(null),
 })
 export type MemoryFact = z.infer<typeof MemoryFact>
+
+// --- Zamanlanmış görevler
+
+const isTimeZone = (tz: string): boolean => { try { new Intl.DateTimeFormat('en', { timeZone: tz }); return true } catch { return false } }
+const isDate = (s: string): boolean => { const d = new Date(`${s}T00:00:00Z`); return !Number.isNaN(d.getTime()) && d.toISOString().startsWith(s) }
+
+/**
+ * Tekrar. days: seçili haftanın günleri (1 pazartesi … 7 pazar); everyHours verilirse o gün, başlangıç saatinden
+ * gece yarısına kadar aralıkla sürer. monthly: ay o kadar uzun değilse ayın son günü.
+ */
+export const Repeat = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('once'), date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Geçersiz tarih').refine(isDate, 'Geçersiz tarih') }),
+  z.object({
+    kind: z.literal('days'),
+    days: z.array(z.number().int().min(1).max(7)).min(1, 'En az bir gün seçin').max(7).transform((d) => [...new Set(d)].sort()),
+    everyHours: z.number().int().min(1).max(12).nullable(),
+  }),
+  z.object({ kind: z.literal('monthly'), day: z.number().int().min(1).max(31) }),
+])
+export type Repeat = z.infer<typeof Repeat>
+
+export const ScheduleInput = z.object({
+  name: z.string().trim().min(1, 'Ad boş olamaz').max(80),
+  task: z.string().trim().min(1, 'Görev boş olamaz').max(20_000),
+  skill: z.string().max(200).nullable(),
+  projectId: z.string().max(100).nullable(),
+  tier: Tier,
+  /** Tam yetki yok: kimse başında değilken harcama, gönderme ve yayın her zaman onay bekler. */
+  permission: z.enum(['ask', 'auto']),
+  repeat: Repeat,
+  /** Yerel saat, SS:DD. */
+  time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Geçersiz saat'),
+  timeZone: z.string().max(64).refine(isTimeZone, 'Geçersiz saat dilimi'),
+})
+export type ScheduleInput = z.infer<typeof ScheduleInput>
+
+/** Bir çalışma ya da neden çalışmadığı. */
+export const ScheduleRun = z.object({
+  at: z.string(),
+  jobId: z.string().nullable(),
+  /** İş açılmadıysa nedeni. */
+  note: z.string().nullable(),
+  /** İşin şimdiki durumu (yalnız listelemede); iş silindiyse null. */
+  status: JobStatus.nullable().default(null),
+})
+export type ScheduleRun = z.infer<typeof ScheduleRun>
+
+export const Schedule = ScheduleInput.extend({
+  id: z.string(),
+  ownerId: z.string().nullable(),
+  enabled: z.boolean(),
+  /** Studio'nun kendisi durdurduysa nedeni. */
+  pausedReason: z.string().nullable(),
+  nextRunAt: z.string().nullable(),
+  createdAt: z.string(),
+  /** En yeni önce. */
+  runs: z.array(ScheduleRun),
+})
+export type Schedule = z.infer<typeof Schedule>
+
+/** Düzenleme (bütün alanlar) ya da yalnız aç/kapat. */
+export const UpdateSchedule = z.union([z.object({ enabled: z.boolean() }).strict(), ScheduleInput])
+export type UpdateSchedule = z.infer<typeof UpdateSchedule>

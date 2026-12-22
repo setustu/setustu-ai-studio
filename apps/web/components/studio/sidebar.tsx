@@ -1,7 +1,7 @@
 'use client'
 import { useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
-import { MessageCircle, FolderKanban, Inbox, Languages, LayoutGrid, MoreHorizontal, Pencil, Plus, Search, Settings, Trash2, Wallet, X } from 'lucide-react'
+import { CalendarClock, MessageCircle, FolderKanban, Inbox, Languages, LayoutGrid, MoreHorizontal, Pencil, Plus, Search, Settings, Trash2, Wallet, X } from 'lucide-react'
 import { api } from '@/lib/api'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { jobTitle, type Job } from '@setustu/shared'
@@ -29,10 +29,11 @@ interface Props {
   current?: NavPage
 }
 
-export type NavPage = 'settings' | 'projects' | 'catalog' | 'usage' | 'bilge'
+export type NavPage = 'settings' | 'projects' | 'schedules' | 'catalog' | 'usage' | 'bilge'
 
 const NAV: { id: NavPage; href: string; label: string; icon: typeof Settings }[] = [
   { id: 'projects', href: '/projeler', label: 'Projeler', icon: FolderKanban },
+  { id: 'schedules', href: '/zamanlanmis', label: 'Zamanlanmış görevler', icon: CalendarClock },
   { id: 'catalog', href: '/katalog', label: 'Skill kataloğu', icon: LayoutGrid },
   { id: 'usage', href: '/kullanim', label: 'Kullanım', icon: Wallet },
   { id: 'bilge', href: '/bilge', label: 'Bilge çeviri', icon: Languages },
