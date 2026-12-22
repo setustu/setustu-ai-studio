@@ -19,9 +19,10 @@ import type { BrowserEvent, RemoteBrowsers } from './browser.ts'
 import { ProjectStore } from './projects.ts'
 import { BILGE_DEFAULT_MODEL, BilgeError, exportMarkdown, FeedbackStore, translate as bilgeTranslate } from './bilge.ts'
 import {
-  approvalTool, browseTool, chatPrompt, fileTools, gatewayClient, imageTool, visit, withProject, listFiles, planTool, readVersion, runAgent, writeVersioned, scriptTool, skillTools, systemPrompt, terminalTool,
+  approvalTool, browseTool, chatPrompt, fileTools, gatewayClient, downloadFile, imageTool, visit, withProject, listFiles, planTool, readVersion, runAgent, writeVersioned, scriptTool, skillTools, systemPrompt, terminalTool,
   SUMMARY_MARK, type ChatMessage, type CompactOptions, type ImagePart, type InboxMessage, type ModelClient, type Sandbox,
 } from '@setustu/agent'
+import { imageFinisher } from './finish-image.ts'
 import { extractMemory, memoryPrompt, type MemoryStore } from './memory.ts'
 import { authRoutes, requireAuth, type AuthOptions } from './auth.ts'
 import { isProvider, type Accounts } from './accounts.ts'
@@ -265,7 +266,11 @@ export function createApp(d: Deps) {
     return [
       ...skillTools(d.registry),
       ...local,
-      ...(d.settings ? [imageTool(settingsImages(d.settings, d.fetchImpl), dir, (w) => store.emit(id, { type: 'file', ...w }))] : []),
+      ...(d.settings ? [imageTool(settingsImages(d.settings, d.fetchImpl), dir, {
+        onWrite: (w) => store.emit(id, { type: 'file', ...w }),
+        finish: imageFinisher(),
+        download: (u) => downloadFile(u, d.fetchImpl ? { fetchImpl: d.fetchImpl } : {}),
+      })] : []),
       browseTool((v) => store.emit(id, { type: 'browse', ...v }), d.fetchImpl ? { fetchImpl: d.fetchImpl } : {}),
       ...(d.browsers || d.desktop ? browserTools(agentBrowsers, browserSession(id)) : []),
       planTool((items) => store.emit(id, { type: 'plan', items })),

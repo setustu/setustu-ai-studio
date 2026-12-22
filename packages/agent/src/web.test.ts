@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdtemp } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { browseTool, dockerExecArgs, htmlToText, isPrivateAddress, terminalTool, visit, type PageVisit, type TerminalRun } from './index.ts'
+import { browseTool, downloadFile, findLogos, dockerExecArgs, htmlToText, isPrivateAddress, terminalTool, visit, type PageVisit, type TerminalRun } from './index.ts'
 
 const publicDns = async () => ['93.184.216.34']
 
@@ -66,4 +66,18 @@ test('terminal ağı kapalı ve sürüm kayıtları salt okunur', () => {
   assert.ok(a.includes('/j/.studio:/work/.studio:ro'))
   assert.deepEqual(a.slice(a.indexOf('--pull'), a.indexOf('--pull') + 2), ['--pull', 'never'])
   assert.deepEqual(a.slice(-3), ['sh', '-c', 'echo hi'])
+})
+
+test('downloadFile: ikili içeriği bozmaz; özel ağa yönlendirmeyi, hatayı ve büyük dosyayı reddeder', async () => {
+  const resolve = async (h: string) => [h === 'ic.test' ? '10.0.0.5' : '93.184.216.34']
+  const f = (r: Response) => (async () => r) as unknown as typeof fetch
+  assert.deepEqual([...await downloadFile('https://a.test/l.png', { resolve, fetchImpl: f(new Response(new Uint8Array([137, 80, 255, 0]))) })], [137, 80, 255, 0])
+  await assert.rejects(downloadFile('https://a.test/l', { resolve, fetchImpl: f(new Response(null, { status: 302, headers: { location: 'http://ic.test/' } })) }), /özel ağ/)
+  await assert.rejects(downloadFile('https://a.test/l', { resolve, fetchImpl: f(new Response('x', { status: 404 })) }), /404/)
+  await assert.rejects(downloadFile('https://a.test/l', { resolve, maxBytes: 3, fetchImpl: f(new Response('uzun')) }), /çok büyük/)
+})
+
+test('findLogos: göreli logo adresini tamamlar, diğer görselleri ve data: adresini atlar', () => {
+  const html = '<img src="/images/esen-logo.svg" alt="x"><img src="/urun.jpg"><img alt="Logo" src="data:image/png;base64,AA"><img class="logo" src="https://b.test/a.png">'
+  assert.deepEqual(findLogos(html, 'https://a.test/hakkimizda'), ['https://a.test/images/esen-logo.svg', 'https://b.test/a.png'])
 })

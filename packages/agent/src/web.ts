@@ -11,6 +11,8 @@ export interface PageVisit {
   title: string
   text: string
   links: { text: string; href: string }[]
+  /** Sayfadaki olası logo dosyaları (yalnız ajana verilir). */
+  logos?: string[]
   /** Sayfa başka bir sitenin çerçevesinde açılmaya izin veriyor mu (X-Frame-Options / CSP frame-ancestors). */
   frameable: boolean
 }
@@ -111,6 +113,21 @@ export function htmlToText(html: string, base: string): { title: string; text: s
   return { title, text, links }
 }
 
+/** Adresinde, açıklamasında ya da sınıfında "logo" geçen görsellerin adresleri; en çok 5. */
+export function findLogos(html: string, base: string): string[] {
+  const out = new Set<string>()
+  for (const [tag] of html.matchAll(/<img\b[^>]*>/gi)) {
+    if (out.size >= 5) break
+    const src = tag.match(/\ssrc\s*=\s*["']([^"']+)["']/i)?.[1]
+    if (!src || /^data:/i.test(src) || !/logo/i.test(tag)) continue
+    try {
+      const u = new URL(decode(src), base)
+      if (u.protocol === 'http:' || u.protocol === 'https:') out.add(u.toString())
+    } catch { /* geçersiz adres */ }
+  }
+  return [...out]
+}
+
 /** Sayfayı açar; her yönlendirmede adres yeniden denetlenir. */
 export async function visit(raw: string, o: BrowseOptions = {}): Promise<PageVisit> {
   const f = o.fetchImpl ?? fetch
@@ -134,13 +151,39 @@ export async function visit(raw: string, o: BrowseOptions = {}): Promise<PageVis
     }
     const body = await readLimited(res, maxBytes)
     const frameable = frameableFrom(res.headers)
-    if (/html/i.test(type)) return { url: raw, finalUrl: url.toString(), status: res.status, ...htmlToText(body, url.toString()), frameable }
+    if (/html/i.test(type)) return { url: raw, finalUrl: url.toString(), status: res.status, ...htmlToText(body, url.toString()), logos: findLogos(body, url.toString()), frameable }
     return { url: raw, finalUrl: url.toString(), status: res.status, title: '', text: body, links: [], frameable }
   }
 }
 
+/** Herkese açık adresten ikili dosya (logo) indirir; adres kuralı her yönlendirmede uygulanır. */
+export async function downloadFile(raw: string, o: BrowseOptions = {}): Promise<Uint8Array> {
+  const resolve = o.resolve ?? defaultResolve
+  const max = o.maxBytes ?? 5_000_000
+  let url = await guard(raw, resolve)
+  for (let hop = 0; ; hop++) {
+    const res = await (o.fetchImpl ?? fetch)(url, {
+      redirect: 'manual', signal: AbortSignal.timeout(o.timeoutMs ?? 15_000), headers: { 'user-agent': 'SetustuStudio/0.1 (+agent browser)' },
+    })
+    const next = res.status >= 300 && res.status < 400 ? res.headers.get('location') : null
+    if (next) {
+      if (hop >= MAX_REDIRECTS) throw new Error('Çok fazla yönlendirme')
+      url = await guard(new URL(next, url).toString(), resolve)
+      continue
+    }
+    if (!res.ok) throw new Error(`Dosya indirilemedi (HTTP ${res.status}): ${raw}`)
+    const body = await readBytes(res, max + 1)
+    if (body.byteLength > max) throw new Error('Dosya çok büyük')
+    return body
+  }
+}
+
 async function readLimited(res: Response, max: number): Promise<string> {
-  if (!res.body) return ''
+  return new TextDecoder().decode(await readBytes(res, max))
+}
+
+async function readBytes(res: Response, max: number): Promise<Uint8Array> {
+  if (!res.body) return new Uint8Array()
   const reader = res.body.getReader()
   const chunks: Uint8Array[] = []
   let size = 0
@@ -151,7 +194,7 @@ async function readLimited(res: Response, max: number): Promise<string> {
     chunks.push(value)
     if (size >= max) { await reader.cancel(); break }
   }
-  return new TextDecoder().decode(Buffer.concat(chunks).subarray(0, max))
+  return Buffer.concat(chunks).subarray(0, max)
 }
 
 /** Ajanın tarayıcı aracı. onVisit: istemcideki Tarayıcı sekmesine olay gönderir. */
@@ -165,9 +208,10 @@ export function browseTool(onVisit: (v: PageVisit) => void, o: BrowseOptions = {
     run: async (i) => {
       if (typeof i.url !== 'string' || !i.url) throw new Error('url gerekli')
       const v = await visit(i.url, o)
-      onVisit({ ...v, text: v.text.slice(0, 50_000) })
+      const { logos = [], ...page } = v
+      onVisit({ ...page, text: v.text.slice(0, 50_000) })
       const links = v.links.slice(0, 25).map((l) => `- ${l.text}: ${l.href}`).join('\n')
-      return `Adres: ${v.finalUrl}\nDurum: ${v.status}\nBaşlık: ${v.title || '(yok)'}\n--- metin ---\n${v.text.slice(0, 20_000)}${links ? `\n--- bağlantılar ---\n${links}` : ''}`
+      return `Adres: ${v.finalUrl}\nDurum: ${v.status}\nBaşlık: ${v.title || '(yok)'}\n--- metin ---\n${v.text.slice(0, 20_000)}${links ? `\n--- bağlantılar ---\n${links}` : ''}${logos.length ? `\n--- olası logo dosyaları ---\n${logos.join('\n')}` : ''}`
     },
   }
 }

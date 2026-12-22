@@ -173,17 +173,37 @@ test('ağ geçidi istemcisi katmanı verilen model adına çevirir', async () =>
   assert.deepEqual(sent, ['gercek-model', 'tier-g'])
 })
 
-test('generate_image: .jpg arka planlı JPEG, .png saydam PNG; ikili dosya sürümlenir; başka uzantı reddedilir', async () => {
+test('generate_image: zemin varsayılan olarak dolu, saydamlık yalnız istenince; dosya sürümlenir', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'img-'))
   const jobs: unknown[] = []
   const tool = imageTool(async (job) => { jobs.push(job); return { bytes: new Uint8Array([1, 2, 3]) } }, dir)
   assert.match(await tool.run({ prompt: 'kahve', path: 'g/kahve.jpg' }), /g\/kahve.jpg \(sürüm 1, 3 bayt\)/)
   assert.deepEqual(jobs[0], { prompt: 'kahve', background: 'opaque', format: 'jpeg', size: 'auto' })
-  await tool.run({ prompt: 'logo', path: 'logo.PNG', size: '1024x1024' })
-  assert.deepEqual(jobs[1], { prompt: 'logo', background: 'transparent', format: 'png', size: '1024x1024' })
+  await tool.run({ prompt: 'post', path: 'post.png' })
+  assert.deepEqual(jobs[1], { prompt: 'post', background: 'opaque', format: 'png', size: 'auto' })
+  await tool.run({ prompt: 'ikon', path: 'ikon.PNG', size: '1024x1024', transparent: true })
+  assert.deepEqual(jobs[2], { prompt: 'ikon', background: 'transparent', format: 'png', size: '1024x1024' })
   assert.deepEqual([...(await readFile(join(dir, 'g/kahve.jpg')))], [1, 2, 3])
   await assert.rejects(tool.run({ prompt: 'x', path: 'a.gif' }), /\.jpg, \.jpeg ya da \.png/)
-  assert.equal(jobs.length, 2)
+  await assert.rejects(tool.run({ prompt: 'x', path: 'a.jpg', transparent: true }), /Saydam zemin/)
+  assert.equal(jobs.length, 3)
+})
+
+test('generate_image: post ölçüsü ve logo son adıma gider; logo inmezse üretim başlamaz; son adım bozulursa görsel kaybolmaz', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'img-'))
+  let made = 0
+  const gen = async (job: { size: string }) => { made++; assert.equal(job.size, '1024x1536'); return { bytes: new Uint8Array([1]) } }
+  const args = { prompt: 'post', path: 'post.jpg', post_size: '1080x1350', logo: 'https://a.test/logo.svg', logo_position: 'ust-sol' }
+  const seen: unknown[] = []
+  const ok = imageTool(gen, dir, { finish: async (j) => { seen.push(j); return new Uint8Array([9, 9]) }, download: async () => new Uint8Array([7]) })
+  await ok.run(args)
+  assert.deepEqual(seen, [{ bytes: new Uint8Array([1]), format: 'jpeg', postSize: '1080x1350', logo: new Uint8Array([7]), logoPosition: 'ust-sol' }])
+  assert.deepEqual([...(await readFile(join(dir, 'post.jpg')))], [9, 9])
+  const noLogo = imageTool(gen, dir, { finish: async (j) => j.bytes, download: async () => { throw new Error('HTTP 404') } })
+  await assert.rejects(noLogo.run(args), /404/)
+  assert.equal(made, 1)
+  const broken = imageTool(gen, dir, { finish: async () => { throw new Error('araç yok') }, download: async () => new Uint8Array([7]) })
+  assert.match(await broken.run(args), /ham haliyle kaydedildi: araç yok/)
 })
 
 test('model istemcisi: onDelta ile akış ister, metni parça parça verir, araç çağrısını birleştirir', async () => {

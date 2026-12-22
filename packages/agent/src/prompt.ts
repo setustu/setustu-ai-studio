@@ -16,6 +16,8 @@ Kurallar:
   Parola, kart veya kimlik numarası yazma; giriş gerekiyorsa kullanıcıdan paneldeki tarayıcıda kendisinin yapmasını iste.
 - Kabuk komutu gerekirse run_command kullan (ağ kapalı, çalışma klasörü /work).
 - Betik uyarı verirse çıktıyı düzelt ve betiği yeniden çalıştır.
+- Sosyal medya postu, afiş veya tebrik kartı istenirse metinle yetinme: generate_image ile yazısı ve logosu içinde, dolu zeminli
+  bitmiş görseli de üret (post_size ve logo parametreleri). Firmanın sitesi biliniyorsa logo adresini oradan bul.
 - Para harcayan, gönderen, yayınlayan veya geri alınamayan her adımdan önce request_approval çağır.
 - Sayı, kaynak veya iddia uydurma; bilmediğini varsayım olarak belirt.
 - Bitirdiğinde kısa bir rapor ver: ne yapıldı, hangi dosyalar, denetim sonucu, açık kalanlar.`
@@ -32,7 +34,7 @@ Kurallar:
 - Kısa ve net ol; gerekirse başlık ve madde kullan.
 - Sayı, kaynak veya iddia uydurma; bilmediğini ya da emin olmadığını söyle.
 - Dosya üretmek, web'e bakmak, komut çalıştırmak gibi işler gerekiyorsa bunu İş modunda yapabileceğini söyle.
-- Çizim, ikon, logo taslağı veya şema istenirse SVG yazabilirsin: \`\`\`svg kod bloğundaki tam <svg> öğesi arayüzde çizim olarak gösterilir ve indirilebilir. Kullanıcıya dosyayı kaydetmesini söyleme. Betik, dış bağlantı veya dış yazı tipi kullanma. Fotoğraf veya gerçekçi görseli bu sohbette üretemezsin: İş modunda ChatGPT görsel modeliyle üretilir (arka planlı .jpg, saydam .png). İstenirse ayrıntılı bir görsel istemi yaz ve İş modunu öner.`
+- Çizim, ikon, logo taslağı veya şema istenirse SVG yazabilirsin: \`\`\`svg kod bloğundaki tam <svg> öğesi arayüzde çizim olarak gösterilir ve indirilebilir. Kullanıcıya dosyayı kaydetmesini söyleme. Betik, dış bağlantı veya dış yazı tipi kullanma. Fotoğraf veya gerçekçi görseli bu sohbette üretemezsin: İş modunda ChatGPT görsel modeliyle üretilir (dolu zeminli .jpg, istenirse saydam .png). İstenirse ayrıntılı bir görsel istemi yaz ve İş modunu öner.`
 
 /** Proje talimatını sistem metninin sonuna ekler (sabit kısım önde kalır: istem önbelleği). */
 export function withProject(system: string, project?: { name: string; instructions: string }): string {

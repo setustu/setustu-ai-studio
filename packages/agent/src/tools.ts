@@ -51,22 +51,48 @@ export function fileTools(jobDir: string, onWrite?: (f: { path: string; version:
 export interface ImageJob { prompt: string; background: 'opaque' | 'transparent'; format: 'jpeg' | 'png'; size: string }
 export type ImageGenerator = (job: ImageJob, signal?: AbortSignal) => Promise<{ bytes: Uint8Array; warning?: string }>
 
+export const POST_SIZES = { '1080x1350': '1024x1536', '1080x1080': '1024x1024' } as const
+export type PostSize = keyof typeof POST_SIZES
+export const LOGO_POSITIONS = ['ust-orta', 'ust-sol', 'ust-sag', 'alt-orta', 'alt-sol', 'alt-sag'] as const
+export interface FinishJob {
+  bytes: Uint8Array
+  format: 'jpeg' | 'png'
+  postSize?: PostSize
+  logo?: Uint8Array
+  logoPosition?: (typeof LOGO_POSITIONS)[number]
+}
+/** Üretilen görseli ölçüye getirir ve logoyu bindirir. */
+export type ImageFinisher = (job: FinishJob) => Promise<Uint8Array>
+export interface ImageToolOptions {
+  onWrite?: (f: { path: string; version: number; bytes: number }) => void
+  finish?: ImageFinisher
+  /** Logoyu adresinden indirir. */
+  download?: (url: string) => Promise<Uint8Array>
+}
+
 /**
- * Görsel üretir ve iş klasörüne yazar. Dosya uzantısı kuralı belirler:
- * .jpg/.jpeg arka planlı fotoğraf, .png saydam arka planlı görsel.
+ * Görsel üretir ve iş klasörüne yazar. Zemin her zaman doludur; saydamlık yalnız
+ * transparent: true ile ve .png dosyada istenir.
  */
-export function imageTool(generate: ImageGenerator, jobDir: string, onWrite?: (f: { path: string; version: number; bytes: number }) => void): Tool {
+export function imageTool(generate: ImageGenerator, jobDir: string, o: ImageToolOptions = {}): Tool {
   return {
     name: 'generate_image',
-    description: 'Fotoğraf veya görsel üretir (ChatGPT görsel modeli) ve iş klasörüne kaydeder. Arka planlı fotoğraf için path .jpg, '
-      + 'saydam arka planlı görsel (logo, ürün kesimi, ikon) için .png ver. prompt ayrıntılı olsun: konu, kompozisyon, ışık, '
-      + 'lens ve stil. Her çağrı tek görsel üretir ve uzun sürebilir.',
+    description: 'Fotoğraf, sosyal medya postu veya başka görsel üretir (ChatGPT görsel modeli) ve iş klasörüne kaydeder. Zemin dolu gelir; '
+      + 'yalnız logo, ikon veya ürün kesimi için transparent: true ve .png kullan. Post, afiş veya kart istenirse tek çağrıda BİTMİŞ tasarım üret: '
+      + 'prompt kısa bir reklam brief\'i olsun (firma ne yapar, amaç, marka renkleri, sektöre özgü tek fikir), görseldeki yazıları tırnak içinde '
+      + 'harfi harfine ver; yerleşimi, ışığı ve dekoru tek tek dikte etme, tasarımı modele bırak. Logoyu modele çizdirme: logo parametresine '
+      + 'adresini ver, prompt\'ta o köşede sade ve logoyla kontrast bir boşluk iste ve logo ya da firma adı çizmemesini söyle. '
+      + 'Her çağrı tek görsel üretir ve uzun sürebilir.',
     parameters: {
       type: 'object',
       properties: {
         prompt: { type: 'string' },
-        path: { type: 'string', description: 'ör. gorseller/kahve.jpg ya da logo.png' },
+        path: { type: 'string', description: 'ör. gorseller/post.jpg; saydam görsel için ikon.png' },
         size: { type: 'string', enum: ['auto', '1024x1024', '1536x1024', '1024x1536'] },
+        transparent: { type: 'boolean', description: 'Saydam zemin (yalnız .png). Varsayılan: hayır' },
+        post_size: { type: 'string', enum: Object.keys(POST_SIZES), description: 'Sosyal medya postu ölçüsü; verilirse size yok sayılır, kenarlar ortalanıp kırpılır. Instagram ve LinkedIn akışı için 1080x1350' },
+        logo: { type: 'string', description: 'Gerçek logo: http(s) adresi ya da iş klasöründeki dosya (SVG, PNG, JPEG, WebP)' },
+        logo_position: { type: 'string', enum: [...LOGO_POSITIONS], description: 'Varsayılan ust-orta' },
       },
       required: ['prompt', 'path'],
     },
@@ -74,12 +100,37 @@ export function imageTool(generate: ImageGenerator, jobDir: string, onWrite?: (f
       const path = str(i.path, 'path')
       const ext = path.toLowerCase().match(/\.(jpe?g|png)$/)?.[1]
       if (!ext) throw new Error('path .jpg, .jpeg ya da .png ile bitmeli')
-      const transparent = ext === 'png'
-      const size = typeof i.size === 'string' && ['auto', '1024x1024', '1536x1024', '1024x1536'].includes(i.size) ? i.size : 'auto'
-      const out = await generate({ prompt: str(i.prompt, 'prompt'), background: transparent ? 'transparent' : 'opaque', format: transparent ? 'png' : 'jpeg', size })
-      const w = await writeVersioned(jobDir, path, out.bytes)
-      onWrite?.(w)
-      return `Görsel kaydedildi: ${w.path} (sürüm ${w.version}, ${w.bytes} bayt)${out.warning ? `. Uyarı: ${out.warning}` : ''}`
+      const transparent = i.transparent === true || i.transparent === 'true'
+      if (transparent && ext !== 'png') throw new Error('Saydam zemin için path .png ile bitmeli')
+      const format = ext === 'png' ? 'png' : 'jpeg'
+      const postSize = typeof i.post_size === 'string' && i.post_size in POST_SIZES ? i.post_size as PostSize : undefined
+      const size = postSize ? POST_SIZES[postSize]
+        : typeof i.size === 'string' && ['auto', '1024x1024', '1536x1024', '1024x1536'].includes(i.size) ? i.size : 'auto'
+      // Logo önce alınır: adres yanlışsa uzun süren üretim boşa gitmesin.
+      let logo: Uint8Array | undefined
+      if (typeof i.logo === 'string' && i.logo) {
+        if (!o.finish) throw new Error('Bu ortamda logo eklenemiyor')
+        if (/^https?:/i.test(i.logo)) {
+          if (!o.download) throw new Error('Logo adresinden indirilemiyor')
+          logo = await o.download(i.logo)
+        } else logo = await readVersion(jobDir, i.logo)
+      }
+      const safe = postSize === '1080x1350' ? '\n\nKenarlardan biraz kırpılacak: üst ve alt %10\'luk şeritlere yazı ya da önemli öğe koyma.' : ''
+      const out = await generate({ prompt: str(i.prompt, 'prompt') + safe, background: transparent ? 'transparent' : 'opaque', format, size })
+      let bytes = out.bytes
+      const notes = out.warning ? [out.warning] : []
+      if (o.finish && (postSize || logo)) {
+        const position = LOGO_POSITIONS.find((p) => p === i.logo_position)
+        try {
+          bytes = await o.finish({ bytes, format, ...(postSize ? { postSize } : {}), ...(logo ? { logo } : {}), ...(position ? { logoPosition: position } : {}) })
+        } catch (e) {
+          // Üretilen görsel atılmaz; eksik kalan adım açıkça bildirilir.
+          notes.push(`Ölçü/logo adımı yapılamadı, görsel ham haliyle kaydedildi: ${(e as Error).message.slice(0, 200)}`)
+        }
+      } else if (postSize) notes.push('Ölçüye kırpılamadı; görsel ham haliyle kaydedildi')
+      const w = await writeVersioned(jobDir, path, bytes)
+      o.onWrite?.(w)
+      return `Görsel kaydedildi: ${w.path} (sürüm ${w.version}, ${w.bytes} bayt)${notes.length ? `. Uyarı: ${notes.join('. ')}` : ''}`
     },
   }
 }

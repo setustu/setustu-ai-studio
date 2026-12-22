@@ -1,5 +1,14 @@
 # Proje Durumu
 
+## Bitmiş sosyal medya postu (2026-12-22) · deploy edilmedi
+- Belirti: Studio post yerine zeminsiz süsleme/metin üretiyordu; `.png` her zaman saydam isteniyordu, logo eklenemiyordu.
+- `generate_image`: zemin varsayılan dolu, saydamlık yalnız `transparent: true` + `.png`. Yeni `post_size` (1080x1350, 1080x1080), `logo` (adres ya da iş dosyası), `logo_position`. Logo üretimden önce indirilir (`downloadFile`, özel ağ kapalı); son adım bozulursa görsel ham haliyle uyarıyla kaydedilir.
+- `apps/server/src/finish-image.ts`: ImageMagick `convert` + `rsvg-convert` ile kırpma ve logo bindirme. Dockerfile'a `librsvg2-bin` eklendi. Bu araçların olmadığı ortamda (Mac/Windows'ta yerel sunucu) logo adımı uyarı verir.
+- `open_url` sayfadaki olası logo dosyalarını ajana listeler. Sistem istemi: post istenince bitmiş görsel de üretilir; araç açıklaması kısa brief ister.
+- Doğrulama: agent, gateway, server tsc temiz; testler agent 38, gateway 29, server 90 geçti. Uçtan uca: yeni kod Mac'te ayrı kapı ve veriyle açıldı, görsel araçları `node:24-bookworm-slim` konteynerinden çalıştırıldı; tek cümlelik istekle ajan logoyu siteden buldu, 1080x1350 postu ve altyazıyı üretti, yazılar gözle doğrulandı. Canlıda denenmedi.
+- Açık: araç işaretlemesi sohbete sızıyor (`</invoke>`, `</tool_calls>`, `_placeholder`); ajan ürettiği görseli göremiyor, yazı denetimi kullanıcıda; logo-zemin kontrastı denetlenmiyor.
+- Sıradaki adım: kullanıcı onayıyla deploy, canlıda aynı isteği dene.
+
 ## Sunucuda arka planlı görsel (JPEG) düzeltmesi (2026-12-22) · deploy edilmedi
 - Belirti: canlıda `.jpg` görsel isteği "Görsel JPEG'e çevrilemedi" (502) ile bitiyordu. ChatGPT görseli üretiyor, çevirme adımı Linux'ta olmayan `sips` komutunu çağırdığı için görsel atılıyordu. Saydam PNG çalışıyordu.
 - Düzeltme: `packages/gateway/src/command.ts` `toJpegCommand` komutu platforma göre seçer (macOS `sips`, Windows PowerShell, Linux ImageMagick `convert`); `deploy/Dockerfile`'a `imagemagick` eklendi.
