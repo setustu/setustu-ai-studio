@@ -591,3 +591,35 @@ test('görsel doğrulaması: yalnız data: adresi ve izinli türler; splitImages
   assert.equal(s.images.length, 1)
   assert.equal(s.messages[0]!.content, 'Bu ne renk?\n[görsel 1 ekte]')
 })
+
+test('araç yanıtı ayrıştırma: canlıda görülen artıklar sohbete ve çağrılara sızmaz', () => {
+  const inv = (name: string, args = '') => `<invoke name="${name}">\n${args}</invoke>`
+  const cmd = '<parameter name="command">ls</parameter>\n'
+  const calls = (t: string) => parseToolReply(t).toolCalls.map((c) => [c.function.name, c.function.arguments])
+  // Kapanış etiketi ve ardından gelen not atılır.
+  const a = parseToolReply(`\n${inv('run_command', cmd)}\n</tool_calls>\n\nNot valid format; correcting:\n\ní`)
+  assert.equal(a.content, null)
+  assert.equal(a.toolCalls.length, 1)
+  // Aynı çağrının yinelenmesi ve boş ikizi çalışmaz; farklı girdili çağrılar kalır.
+  assert.deepEqual(calls(`${inv('generate_image', '<parameter name="path">a.jpg</parameter>')}\n</tool_calls>\nWait.\n${inv('generate_image')}`), [['generate_image', '{"path":"a.jpg"}']])
+  assert.equal(calls(`${inv('run_command', cmd)}${inv('run_command', cmd)}`).length, 1)
+  assert.equal(calls(`${inv('run_command', cmd)}${inv('run_command', cmd.replace('ls', 'pwd'))}`).length, 2)
+  // Parametresiz tek çağrı geçerlidir.
+  assert.deepEqual(calls(inv('list_files')), [['list_files', '{}']])
+  // Sonda JSON ile düzeltilen çağrı geçerli olandır.
+  assert.deepEqual(calls(`${inv('run_command', '<parameter name="command">{a}</parameter>')}\n</tool_calls>\nNot valid; correcting.\n{"tool_calls":[{"name":"run_command","arguments":{"command":"{b}"}}]}`), [['run_command', '{"command":"{b}"}']])
+  // Çağrıyla gelen tek sözcük artıktır; gerçek ara mesaj kalır.
+  assert.equal(parseToolReply('{"content":"_end","tool_calls":[{"name":"x","arguments":{}}]}').content, null)
+  assert.equal(parseToolReply(`callsplaceholder ${inv('x')}`).content, null)
+  assert.equal(parseToolReply('{"content":"Logoyu arıyorum.","tool_calls":[{"name":"x","arguments":{}}]}').content, 'Logoyu arıyorum.')
+  // Çağrısız yanıtta yalnız uçlardaki etiket silinir; ortadaki örneğe ve kısa yanıta dokunulmaz.
+  assert.equal(parseToolReply('Rapor hazır.\n</invoke>\n</tool_calls>').content, 'Rapor hazır.')
+  assert.equal(parseToolReply('Etiket `</tool_calls>` ile kapanır.').content, 'Etiket `</tool_calls>` ile kapanır.')
+  assert.equal(parseToolReply('{"content":"Tamam"}').content, 'Tamam')
+})
+
+test('jsonContentStream: tek sözcük bekletilir, metin gelince baştan akar', () => {
+  const run = (parts: string[]) => { const out: string[] = []; const f = jsonContentStream((s) => { out.push(s) }); for (const p of parts) f(p); return out }
+  assert.deepEqual(run(['{"content":"_e', 'nd","tool_calls":[]}']), [])
+  assert.deepEqual(run(['{"content":"Mer', 'haba dün', 'ya"}']), ['Merhaba dün', 'ya'])
+})

@@ -120,14 +120,19 @@ export function toolProtocol(tools: ToolDef[]): string {
     + 'To answer without calling a tool: {"content":"<answer>"}\n'
 }
 
+/** Konuşmadan sonra gelen hatırlatma: uzun konuşmada baştaki protokol unutulup başka biçim yazılabiliyor. */
+export const TOOL_REMINDER = '\n\nEnd of conversation. Reply now with exactly one JSON object, as described above. The first character of your reply must be { and the last must be }.'
+
 /**
  * Araç protokolündeki yanıtın {"content":"…"} alanını geldikçe çözer ve parça parça verir.
  * Yanıt araç çağrısıysa ya da JSON değilse hiçbir şey vermez (son yanıt ayrıca gönderilir).
+ * İlk boşluğa kadar bekletir: tek sözcüklük içerik artık olabilir, kararı parseToolReply verir.
  */
 export function jsonContentStream(emit: (text: string) => void): (chunk: string) => void {
   let buf = ''
   let mode: 'wait' | 'str' | 'off' = 'wait'
   let i = 0
+  let held: string | null = ''
   const ESC: Record<string, string> = { '"': '"', '\\': '\\', '/': '/', b: '\b', f: '\f', n: '\n', r: '\r', t: '\t' }
   return (chunk) => {
     if (mode === 'off') return
@@ -155,53 +160,79 @@ export function jsonContentStream(emit: (text: string) => void): (chunk: string)
       }
       out += ESC[next] ?? next; i += 2
     }
+    if (held !== null) {
+      held += out
+      if (!/\S\s/.test(held)) return
+      out = held
+      held = null
+    }
     if (out) emit(out)
   }
+}
+
+const newCallId = () => `call_${randomUUID().replaceAll('-', '').slice(0, 24)}`
+const newCall = (name: string, args: string): ToolCall => ({ id: newCallId(), type: 'function', function: { name, arguments: args } })
+
+/** Claude'un kendi araç biçiminin etiketleri; istenen JSON yerine bazen bunları yazar. */
+const TAG = String.raw`</?(?:antml:)?(?:tool_calls|function_calls|invoke|parameter)\b[^<>]*>`
+const FIRST_TAG = new RegExp(TAG)
+/** Yalnız etiketten oluşan baş ve son kısım; metnin ortasındaki (ör. kod örneği) etikete dokunulmaz. */
+const EDGE_TAGS = new RegExp(String.raw`^(?:\s*${TAG})+|(?:${TAG}\s*)+$`, 'g')
+
+/** Araç çağrısıyla gelen ara metin: "_end", "_placeholder" gibi tek sözcük artıktır. */
+function interim(text: string): string | null {
+  const t = text.replace(EDGE_TAGS, '').trim()
+  return /\s/.test(t) ? t : null
+}
+
+function jsonReply(text: string): { content: string | null; toolCalls: ToolCall[] } | null {
+  let obj: unknown
+  try { obj = JSON.parse(text) } catch { return null }
+  if (!isObj(obj)) return null
+  const calls = (Array.isArray(obj.tool_calls) ? obj.tool_calls : []).filter((c): c is Record<string, unknown> => isObj(c) && typeof c.name === 'string')
+  if (calls.length) {
+    return {
+      content: typeof obj.content === 'string' ? interim(obj.content) : null,
+      toolCalls: calls.map((c) => newCall(c.name as string, typeof c.arguments === 'string' ? c.arguments : JSON.stringify(c.arguments ?? {}))),
+    }
+  }
+  return typeof obj.content === 'string' ? { content: obj.content, toolCalls: [] } : null
 }
 
 /** Model yanıtındaki JSON'u araç çağrısına çevirir; JSON değilse düz metin yanıt sayılır. */
 export function parseToolReply(text: string): { content: string | null; toolCalls: ToolCall[] } {
   const t = text.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '')
-  let obj: unknown
-  try { obj = JSON.parse(t) } catch {
-    const a = t.indexOf('{'), b = t.lastIndexOf('}')
-    if (a >= 0 && b > a) { try { obj = JSON.parse(t.slice(a, b + 1)) } catch { /* düz metin */ } }
-  }
-  if (isObj(obj)) {
-    const calls = (Array.isArray(obj.tool_calls) ? obj.tool_calls : []).filter((c): c is Record<string, unknown> => isObj(c) && typeof c.name === 'string')
-    if (calls.length) {
-      return {
-        content: typeof obj.content === 'string' && obj.content ? obj.content : null,
-        toolCalls: calls.map((c) => ({
-          id: newCallId(), type: 'function' as const,
-          function: { name: c.name as string, arguments: typeof c.arguments === 'string' ? c.arguments : JSON.stringify(c.arguments ?? {}) },
-        })),
-      }
-    }
-    if (typeof obj.content === 'string') return { content: obj.content, toolCalls: [] }
-  }
+  const whole = jsonReply(t)
+  if (whole) return whole
+  // Model yanlış biçimle başlayıp sonda JSON ile düzeltebilir: geçerli olan sondaki çağrıdır.
+  const last = Math.max(...[...t.matchAll(/\{\s*"tool_calls"\s*:/g)].map((m) => m.index), -1)
+  const fixed = last > 0 ? jsonReply(t.slice(last, t.lastIndexOf('}') + 1)) : null
+  if (fixed?.toolCalls.length) return fixed
   const xml = parseXmlCalls(text)
   if (xml.toolCalls.length) return xml
-  return { content: text.trim(), toolCalls: [] }
+  const a = t.indexOf('{'), b = t.lastIndexOf('}')
+  const inner = a >= 0 && b > a ? jsonReply(t.slice(a, b + 1)) : null
+  return inner ?? { content: text.replace(EDGE_TAGS, '').trim(), toolCalls: [] }
 }
 
-const newCallId = () => `call_${randomUUID().replaceAll('-', '').slice(0, 24)}`
-
-/** Claude bazen JSON yerine kendi <invoke name="…"><parameter name="…">…</parameter></invoke> biçimini yazar. */
+/**
+ * <invoke name="…"><parameter name="…">…</parameter></invoke> biçimini okur. Çağrıdan önceki metin ara mesajdır;
+ * sonrası (kapanış etiketi, "düzeltiyorum" notu) atılır. Yinelenen çağrı bir kez çalışır.
+ */
 function parseXmlCalls(text: string): { content: string | null; toolCalls: ToolCall[] } {
-  const toolCalls: ToolCall[] = []
-  for (const m of text.matchAll(/<invoke\s+name="([^"]+)"\s*>([\s\S]*?)<\/invoke>/g)) {
+  const found: { name: string; args: string }[] = []
+  for (const m of text.matchAll(/<(?:antml:)?invoke\s+name="([^"]+)"\s*>([\s\S]*?)<\/(?:antml:)?invoke>/g)) {
     const args: Record<string, unknown> = {}
-    for (const p of m[2]!.matchAll(/<parameter\s+name="([^"]+)"[^>]*>([\s\S]*?)<\/parameter>/g)) {
+    for (const p of m[2]!.matchAll(/<(?:antml:)?parameter\s+name="([^"]+)"[^>]*>([\s\S]*?)<\/(?:antml:)?parameter>/g)) {
       const raw = p[2]!
       let value: unknown = raw
       if (/^\s*([{[]|-?\d|true\b|false\b|null\b)/.test(raw)) { try { value = JSON.parse(raw) } catch { /* metin kalır */ } }
       args[p[1]!] = value
     }
-    toolCalls.push({ id: newCallId(), type: 'function', function: { name: m[1]!, arguments: JSON.stringify(args) } })
+    found.push({ name: m[1]!, args: JSON.stringify(args) })
   }
-  const rest = text.replace(/<(?:antml:)?function_calls>[\s\S]*?<\/(?:antml:)?function_calls>/g, '').replace(/<invoke[\s\S]*?<\/invoke>/g, '').trim()
-  return { content: rest || null, toolCalls }
+  const calls = found.filter((c, i) => !found.some((o, j) => o.name === c.name && (o.args === c.args ? j < i : c.args === '{}')))
+  return { content: interim(text.slice(0, FIRST_TAG.exec(text)?.index ?? 0)), toolCalls: calls.map((c) => newCall(c.name, c.args)) }
 }
 interface ModelEntry { id: string; object: 'model'; owned_by: string }
 
@@ -400,7 +431,7 @@ export function createGateway(d: GatewayDeps) {
         let streamed = ''
         const onText = input.stream ? jsonContentStream((s) => { streamed += s; sse.chunk({ content: s }) }) : undefined
         const { text, usage } = input.route.kind === 'claude'
-          ? await runClaude(input.route.cli, input.messages, onText, controller.signal, prefix)
+          ? await runClaude(input.route.cli, input.messages, onText, controller.signal, prefix, TOOL_REMINDER)
           : await runCodex(input.messages, controller.signal, 'Do not run commands or use your own tools.\n' + prefix)
         const { content, toolCalls } = parseToolReply(text)
         const finish = toolCalls.length ? 'tool_calls' : 'stop'
@@ -600,7 +631,7 @@ export function createGateway(d: GatewayDeps) {
     return { child, closed, stderr: () => stderr }
   }
 
-  async function runClaude(cli: string, all: Message[], onText: ((text: string) => void) | undefined, signal: AbortSignal, prefix = ''): Promise<{ text: string; usage: TokenUsage }> {
+  async function runClaude(cli: string, all: Message[], onText: ((text: string) => void) | undefined, signal: AbortSignal, prefix = '', suffix = ''): Promise<{ text: string; usage: TokenUsage }> {
     const { messages, images } = splitImages(all)
     const p = launch('claude', [
       '-p', '--model', cli, '--tools', '', '--strict-mcp-config', '--disable-slash-commands', '--no-session-persistence',
@@ -608,7 +639,7 @@ export function createGateway(d: GatewayDeps) {
       // Görsel varsa istem tek bir stream-json kullanıcı mesajı olarak gider: metin + görsel blokları.
       ...(images.length ? ['--input-format', 'stream-json'] : []),
     ], cliEnv(d.env, d.claudeDir), signal)
-    const input = prefix + JSON.stringify(messages)
+    const input = prefix + JSON.stringify(messages) + suffix
     p.child.stdin?.end(images.length
       ? JSON.stringify({
         type: 'user',
