@@ -2,7 +2,7 @@
 import { fileURLToPath } from 'node:url'
 import { serve } from '@hono/node-server'
 import { loadRegistry } from '@setustu/skills'
-import { dockerSandbox } from '@setustu/agent'
+import { dockerSandbox, socketSandbox } from '@setustu/agent'
 import postgres from 'postgres'
 import { createApp } from './app.ts'
 import { migrate, pgPersistence, type Persistence } from './persistence.ts'
@@ -105,7 +105,9 @@ const { app } = createApp({
   registry,
   model: settingsModel(settings),
   settings,
-  sandbox: dockerSandbox({ image: env.SANDBOX_IMAGE ?? 'python:3.12-alpine', timeoutMs: 60_000 }),
+  sandbox: env.SANDBOX_SOCKET
+    ? socketSandbox({ path: env.SANDBOX_SOCKET, timeoutMs: 60_000 })
+    : dockerSandbox({ image: env.SANDBOX_IMAGE ?? 'python:3.12-alpine', timeoutMs: 60_000 }),
   jobsDir: env.JOBS_DIR ?? here('../../../.data/jobs'),
   ...(env.BACKUP_STATUS_FILE ? { backupStatusFile: env.BACKUP_STATUS_FILE } : {}),
   allowedOrigins: (env.ALLOWED_ORIGINS ?? publicUrl ?? 'http://localhost:3000').split(','),

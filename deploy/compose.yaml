@@ -8,12 +8,14 @@ services:
     restart: unless-stopped
     environment:
       PUBLIC_URL: https://studio.esensogutma.com
+      SANDBOX_SOCKET: /kum/kum.sock
     env_file:
       - path: ./studio.env
         required: false
     volumes:
       - studio-data:/data
       - ./guncelleme:/data/guncelleme:ro
+      - kum-soket:/kum:ro
     networks:
       - proxy
     security_opt:
@@ -25,9 +27,46 @@ services:
         max-size: 10m
         max-file: "3"
 
+  # Skill betikleri ve ajan komutları burada çalışır: ağ yok, veri birimi yok, sır yok. Studio yalnız soketten
+  # konuşur. SETUID/SETGID, betiği yetkisiz kullanıcıya düşürmek içindir.
+  kum:
+    build: ./kum
+    image: setustu-kum:latest
+    container_name: setustu-kum
+    restart: unless-stopped
+    init: true
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [SETUID, SETGID]
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 768m
+    memswap_limit: 768m
+    cpus: 1
+    pids_limit: 128
+    shm_size: 16m
+    tmpfs:
+      - /work:size=128m,uid=20517,gid=20517,mode=0700
+      - /tmp:size=64m,mode=1777
+      - /skill:size=64m,mode=0755
+    volumes:
+      - kum-soket:/soket
+    healthcheck:
+      test: ["CMD", "python3", "-I", "-c", "import socket,sys;s=socket.socket(socket.AF_UNIX);s.settimeout(150);s.connect('/soket/kum.sock');s.sendall(b'{\"ping\":true}');s.shutdown(1);sys.exit(b'ok' not in s.recv(99))"]
+      interval: 60s
+      timeout: 155s
+      start_period: 5s
+    logging:
+      driver: json-file
+      options:
+        max-size: 5m
+        max-file: "2"
+
 networks:
   proxy:
     external: true
 
 volumes:
+  kum-soket:
   studio-data:

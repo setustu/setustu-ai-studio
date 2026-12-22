@@ -16,7 +16,8 @@ Masaüstü uygulaması bu adresi açan ince bir kabuktur. Yeni sürüm yayımlan
 
 Sunucuda (Ubuntu 24.04) diğer siteler de çalışıyor. 80 ve 443 portlarını `/opt/stacks/core` altındaki Nginx Proxy Manager (NPM) tutuyor. Her uygulama `proxy` Docker ağında bir konteyner olarak duruyor. Studio da bu düzene uyar:
 
-- `/opt/stacks/setustu-studio/compose.yaml`: tek servis, `setustu-studio` konteyneri. Dışarıya port açılmaz.
+- `/opt/stacks/setustu-studio/compose.yaml`: iki servis. `setustu-studio` uygulamanın kendisidir, `setustu-kum` skill betiklerini çalıştırır. Dışarıya port açılmaz.
+- `setustu-kum` (kaynağı `deploy/kum/`): ağı, veri birimi ve sırrı yoktur, kök dosya sistemi salt okunurdur. Studio yalnız işin dosyalarını ve skill klasörünü bir Unix soketinden yollar, değişen dosyaları geri alır. Betikler yetkisiz kullanıcıyla ve süre, bellek, disk sınırıyla sırayla çalışır; her çalıştırmadan sonra alan temizlenir. Kum havuzu durursa Studio çalışmaya devam eder, ajan betiği çalıştıramadığını bildirir.
 - Konteynerin içinde iki süreç çalışır. Studio sunucusu (arayüz ve API) `8787` portunu, model geçidi (Claude ve ChatGPT oturumları) konteyner içinde `127.0.0.1:8317` adresini dinler.
 - Veriler `setustu-studio_studio-data` adlı Docker biriminde (`/data`) tutulur: kullanıcılar, işler, hafıza ve CLI oturumları.
 - Masaüstü paketleri `/opt/stacks/setustu-studio/guncelleme` klasöründe durur ve konteynere salt okunur bağlanır.
