@@ -8,7 +8,7 @@ import { mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promise
 import { join } from 'node:path'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { createInterface } from 'node:readline'
-import { jpegCommand, resolveCommand } from './command.ts'
+import { resolveCommand, toJpegCommand } from './command.ts'
 
 export type Spawn = (command: string, args: string[], options: SpawnOptions) => ChildProcess
 
@@ -532,15 +532,13 @@ export function createGateway(d: GatewayDeps) {
     return input.format === 'jpeg' && !/\.jpe?g$/i.test(pick) ? toJpeg(raw, signal) : raw
   }
 
-  /** JPEG'e çevirir: macOS'ta sips, Windows'ta PowerShell (ek bağımlılık yok). */
+  /** JPEG'e çevirir; komut platforma göre seçilir (toJpegCommand). */
   async function toJpeg(img: Uint8Array, signal: AbortSignal): Promise<Uint8Array> {
     const tmp = await mkdtemp(join(d.cwd, 'img-'))
     try {
       await writeFile(join(tmp, 'in.png'), img)
-      const [cmd, args] = (d.platform ?? process.platform) === 'win32'
-        ? ['powershell.exe', jpegCommand(join(tmp, 'in.png'), join(tmp, 'out.jpg'))] as const
-        : ['sips', ['-s', 'format', 'jpeg', '-s', 'formatOptions', '90', join(tmp, 'in.png'), '--out', join(tmp, 'out.jpg')]] as const
-      const p = launch(cmd, [...args], d.env, signal)
+      const { cmd, args } = toJpegCommand(d.platform ?? process.platform, join(tmp, 'in.png'), join(tmp, 'out.jpg'))
+      const p = launch(cmd, args, d.env, signal)
       p.child.stdin?.end()
       const code = await p.closed
       if (signal.aborted) throw signal.reason

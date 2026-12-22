@@ -3,7 +3,7 @@
 FROM node:24-bookworm-slim
 
 RUN apt-get update \
- && apt-get install -y --no-install-recommends ca-certificates git curl tini poppler-utils \
+ && apt-get install -y --no-install-recommends ca-certificates git curl tini poppler-utils imagemagick \
  && rm -rf /var/lib/apt/lists/*
 
 # Gateway'in kullandığı CLI'lar. Oturumları /data/home altında kalıcıdır.

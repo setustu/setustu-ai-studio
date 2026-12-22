@@ -1,5 +1,12 @@
 # Proje Durumu
 
+## Sunucuda arka planlı görsel (JPEG) düzeltmesi (2026-12-22) · deploy edilmedi
+- Belirti: canlıda `.jpg` görsel isteği "Görsel JPEG'e çevrilemedi" (502) ile bitiyordu. ChatGPT görseli üretiyor, çevirme adımı Linux'ta olmayan `sips` komutunu çağırdığı için görsel atılıyordu. Saydam PNG çalışıyordu.
+- Düzeltme: `packages/gateway/src/command.ts` `toJpegCommand` komutu platforma göre seçer (macOS `sips`, Windows PowerShell, Linux ImageMagick `convert`); `deploy/Dockerfile`'a `imagemagick` eklendi.
+- Doğrulama: gateway tsc temiz, 29 test geçti (1 yeni). `node:24-bookworm-slim` içinde `convert` ile PNG → JPEG denendi, geçerli JPEG çıktı. Sunucu imajının tamamı ve canlı üretim denenmedi.
+- Aynı denemede görülen açık kusurlar: araç çağrısından kalan işaretleme sohbete sızabiliyor (`callsplaceholder </invoke>`, `parseXmlCalls` yalnız düzgün biçimi temizliyor); sunucuda betik/komut çalışma ortamı kurulu değil (`run_command` 127); iş durdurulurken gönderilen mesaj sessizce kaybolabiliyor.
+- Sıradaki adım: kullanıcı onayıyla deploy, sonra Studio'da `.jpg` görsel üretimiyle doğrulama.
+
 ## SETPROJECT ile giriş — dilim 1 (2026-12-20) · canlıda (deploy + push)
 - Yayın: SETPROJECT PR #134 birleşti (`7b4c3ed`), `release:deploy` yedekle yayınlandı; `compose.prod.yml` üç `STUDIO_OAUTH_*` değişkenini geçiriyor. İstemci sırrı sunucuda üretildi, `/etc/projectos/.env` (yedek `.env.bak-20261220T142519Z`) ve yeni `/opt/stacks/setustu-studio/studio.env` (600) dosyalarına yazıldı, basılmadı. Studio deploy edildi. Canlı yoklama: `/api/auth/me` `setproject: true`, başlatma SETPROJECT izin ekranına 302 ve durum çerezi, çerezsiz dönüş `/giris?hata=setproject`. Gerçek bir hesapla tam giriş canlıda henüz denenmedi.
 - Studio sunucusu `auth.ts`: `AuthStore.ssoLogin` (önce `setprojectSub`, ilk girişte aynı e-postalı hesaba bağlar, yoksa parolasız hesap; SETPROJECT yöneticisi Studio yöneticisi olur, geri alınmaz; oturum 12 saat, etiket "SETPROJECT"). Uçlar `GET /api/auth/setproject/start?next=` (durum + PKCE doğrulayıcı bellekte, durum çerezi `studio_sp`) ve `/callback` (çerez = durum, kod değişimi `<SETPROJECT_URL>/api/oauth/token`, hata → `/giris?hata=setproject`). `/api/auth/me` yanıtında `setproject: true`. `main.ts`: `SETPROJECT_URL`, `SETPROJECT_CLIENT_ID`, `SETPROJECT_CLIENT_SECRET` üçü varsa açılır.

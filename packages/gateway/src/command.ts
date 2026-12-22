@@ -26,3 +26,10 @@ export function jpegCommand(input: string, output: string): string[] {
     + `$i.Save(${psQuote(output)}, $c, $p); $i.Dispose()`
   return ['-NoProfile', '-NonInteractive', '-Command', script]
 }
+
+/** PNG'yi JPEG'e çeviren komut: macOS'ta sips, Windows'ta PowerShell, Linux'ta ImageMagick (sunucu imajında kurulu). */
+export function toJpegCommand(platform: NodeJS.Platform, input: string, output: string): { cmd: string; args: string[] } {
+  if (platform === 'win32') return { cmd: 'powershell.exe', args: jpegCommand(input, output) }
+  if (platform === 'darwin') return { cmd: 'sips', args: ['-s', 'format', 'jpeg', '-s', 'formatOptions', '90', input, '--out', output] }
+  return { cmd: 'convert', args: [input, '-quality', '90', output] }
+}
