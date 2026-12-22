@@ -1,12 +1,14 @@
 # Proje Durumu
 
-## Zamanlanmış görevler (2026-12-22) · yerelde hazır, commit ve deploy edilmedi
+## Zamanlanmış görevler (2026-12-22) · canlıda (deploy edildi, push edilmedi)
 - Yeni sayfa `/zamanlanmis`: haftanın günleri (istenirse gün içinde N saatte bir), ayda bir ya da bir kez. Blog, haber ve sosyal medya örnekleri var. Her çalışma sahibinin adına normal bir iş açar (`apps/server/src/schedules.ts`, `/api/schedules`); kayıt `SCHEDULES_FILE` (canlıda `/data/schedules.json`, gecelik yedeğe girer).
 - Kurallar: tam yetki seçilemez, onay kapısı aynıdır. Önceki iş sürüyor ya da onay bekliyorsa yenisi açılmaz. Son 3 iş başarısızsa görev durur. Sunucu kapalıyken kaçan çalışma 12 saat içinde bir kez telafi edilir. Ajan önceki çalışmaların başlıklarını görür.
 - Doğrulama: tsc temiz (server, web), server testleri geçti (5 Postgres testi atlandı), arayüz derlendi. Yerelde gerçek modelle (Claude Sonnet) 18:55'e kurulan görev kendiliğinden başladı ve blog.md yazdı; ikinci çalışma farklı bir başlık seçti.
-- Denenmedi: haber ve sosyal medya örnekleri gerçek kaynaklarla, uzun süreli (günlerce) çalışma, canlı sunucu.
+- Canlı denetim: 19:03'e kurulan tek seferlik haber görevi saatinde başladı, TCMB duyurusundan taslak yazdı, haber denetimi 0 hata verdi ve görev kapandı.
+- Denenmedi: sosyal medya örneği, uzun süreli (günlerce) çalışma.
+- Bulgu (önceden var): canlıda etkileşimli tarayıcı açılmıyor. Konteynerde Chromium kurulu değil, ayrıca pakette `__dirname is not defined` hatası var (`apps/desktop/scripts/bundle.mjs`). Düz sayfa okuma çalışıyor.
 - Açık: çalışma bitince bildirim gitmez. Siteye kendiliğinden yayın yok; içerik taslak olarak kalır. Site bağlantısı (ör. WordPress taslağı) ayrı iş.
-- Sıradaki adım: kullanıcı onayıyla commit ve deploy.
+- Sıradaki adım: canlıda etkileşimli tarayıcıyı çalıştırmak; push için kullanıcı onayı.
 
 ## Skill betikleri canlıda çalışıyor: kum havuzu (2026-12-22) · canlıda (deploy + push)
 - Yeni `setustu-kum` konteyneri (`deploy/kum/`, `deploy/compose.yaml`): ağ, veri birimi ve sır yok; kök salt okunur. Studio `packages/agent/src/socket-sandbox.ts` ile Unix soketinden yalnız işin ve skill'in dosyalarını yollar, değişenleri sürümleyerek geri alır. `SANDBOX_SOCKET` yoksa eski Docker yolu kullanılır (yerel ve masaüstü değişmedi).
