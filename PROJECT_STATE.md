@@ -1,11 +1,11 @@
 # Proje Durumu
 
-## Gece yedeği hatası (2026-12-23) · canlıda (deploy edildi, push edilmedi)
+## Gece yedeği hatası (2026-12-23) · canlıda (deploy + push)
 - Belirti: 23 Aralık 03:40 yedeği "Arşivde auth.json yok" ile durdu. Dosya yerindeydi, denetim yanlıştı: `deploy/backup.sh` içindeki `tar -t | grep -q`, arşiv büyüyünce (9 → 103 girdi) SIGPIPE + pipefail yüzünden hep hata veriyordu.
 - Düzeltme: `tar -tzf arşiv ./auth.json`.
 - Doğrulama: sunucuda bugünkü veriden geçici arşivle eski denetim 30/30 hata, yeni denetim 0/30; dosya gerçekten yokken yeni denetim de hata veriyor. Geri yükleme tatbikatı geçti (10 iş, 195 olay). Deploy sonrası `backup.sh` canlıda baştan sona çalıştı: 104 girdi, 3,5 MB, tatbikat geçti, Drive kopyası md5 ile doğrulandı.
 - Son sağlam yedek 23 Aralık 07:54 UTC; 10 işin tamamı içinde.
-- Sıradaki adım: push için kullanıcı onayı.
+- Sıradaki adım: yok.
 
 ## Ajan tarayıcısı canlıda (2026-12-22) · canlıda (deploy + push)
 - Yeni `setustu-tarayici` konteyneri (`deploy/tarayici/`): başsız Chromium; veri birimi ve sır yok, iç ağda. İnternete tek çıkış Studio'daki denetimli vekil (`apps/server/src/egress-proxy.ts`): yerel ve özel adresler kapalı, denetlenen IP'ye bağlanır (WebSocket dahil). Ortam: `BROWSER_WS`, `BROWSER_EGRESS_HOST`.
