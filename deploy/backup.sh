@@ -120,7 +120,8 @@ tar -C "$VOL" --warning=no-file-changed -czf "$tmp" "${items[@]}" "${extra[@]}"
 rc=$?
 set -e
 [ $rc -le 1 ] || fail "tar $rc koduyla bitti"
-tar -tzf "$tmp" | grep -qx './auth.json' || fail "Arşivde auth.json yok"
+# `tar -t | grep -q` kullanma: grep erken kapanınca tar SIGPIPE alır, pipefail bunu "dosya yok" sayar.
+tar -tzf "$tmp" ./auth.json >/dev/null 2>&1 || fail "Arşivde auth.json yok ya da arşiv okunamadı"
 mv "$tmp" "$out"
 (cd "$DEST" && sha256sum "$(basename "$out")" > "$(basename "$out").sha256")
 archive=$(basename "$out")

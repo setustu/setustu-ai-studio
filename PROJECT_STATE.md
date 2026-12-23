@@ -1,5 +1,12 @@
 # Proje Durumu
 
+## Gece yedeği hatası (2026-12-23) · düzeltildi, commit ve deploy edilmedi
+- Belirti: 23 Aralık 03:40 yedeği "Arşivde auth.json yok" ile durdu. Dosya yerindeydi, denetim yanlıştı: `deploy/backup.sh` içindeki `tar -t | grep -q`, arşiv büyüyünce (9 → 103 girdi) SIGPIPE + pipefail yüzünden hep hata veriyordu.
+- Düzeltme: `tar -tzf arşiv ./auth.json`.
+- Doğrulama: sunucuda bugünkü veriden geçici arşivle eski denetim 30/30 hata, yeni denetim 0/30; dosya gerçekten yokken yeni denetim de hata veriyor. Geri yükleme tatbikatı geçti (10 iş, 195 olay). Betiğin tamamı (şifreleme ve Drive adımları) bu boyutta henüz çalıştırılmadı.
+- Son sağlam yedek 22 Aralık 03:40 UTC; 22 Aralık'ta açılan 9 işin yedeği yok.
+- Sıradaki adım: deploy, ardından sunucuda `backup.sh` elle çalıştırılıp durum denetlenecek.
+
 ## Ajan tarayıcısı canlıda (2026-12-22) · canlıda (deploy + push)
 - Yeni `setustu-tarayici` konteyneri (`deploy/tarayici/`): başsız Chromium; veri birimi ve sır yok, iç ağda. İnternete tek çıkış Studio'daki denetimli vekil (`apps/server/src/egress-proxy.ts`): yerel ve özel adresler kapalı, denetlenen IP'ye bağlanır (WebSocket dahil). Ortam: `BROWSER_WS`, `BROWSER_EGRESS_HOST`.
 - `playwright-core` pakete gömülmüyor, klasörüyle kopyalanıyor (`__dirname` hatası). Sürümü değişirse `deploy/tarayici/Dockerfile` da değişmeli; test denetler.
