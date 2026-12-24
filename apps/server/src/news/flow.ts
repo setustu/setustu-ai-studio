@@ -283,6 +283,7 @@ async function makeArt(d: FlowDeps, c: RunContext, deps: StepDeps, s: StoryInput
   const chartOf = (path: string) => (path.startsWith('grafik-') ? dossier.veri[Number(path[7]) - 1] ?? null : null)
   const base = imageTool(d.image!, join(c.jobDir, folder), { onWrite: (w) => c.emit({ type: 'file', ...w, path: `${folder}/${w.path}` }), ...(d.preview ? { preview: d.preview } : {}) })
   let broken = 0
+  let coverTries = 0
   const generate: Tool = {
     name: 'generate_image', description: 'ChatGPT görsel modeline çizdirir ve sonucu denetçiye gösterir.',
     parameters: { type: 'object', properties: { path: { type: 'string', enum: allowed }, prompt: { type: 'string', description: 'İngilizce: konu, sahne, kompozisyon' } }, required: ['path', 'prompt'] },
@@ -290,6 +291,7 @@ async function makeArt(d: FlowDeps, c: RunContext, deps: StepDeps, s: StoryInput
       const path = String(i.path)
       if (!allowed.includes(path)) throw new Error(`path şunlardan biri olmalı: ${allowed.join(', ')}`)
       if (passed.has(path)) return 'Bu görsel zaten geçti; yeniden üretme.'
+      if (path === 'kapak.jpg') coverTries++
       const chart = chartOf(path)
       let made: Awaited<ReturnType<Tool['run']>>
       try { made = await base.run({ path, size: '1536x1024', prompt: chart ? P.chartPrompt(chart) : P.coverPrompt(String(i.prompt)) }) } catch (e) {
@@ -317,6 +319,8 @@ async function makeArt(d: FlowDeps, c: RunContext, deps: StepDeps, s: StoryInput
       check: (v) => {
         const files = v.gorseller.map((g) => g.dosya)
         return [
+          // Ajan kapağı hiç denemeden teslim edebiliyor; üç denemede geçmezse ya da servis kapalıysa haber kapaksız çıkar.
+          ...(!passed.has('kapak.jpg') && coverTries < 3 && broken < 3 ? ['Kapak eksik: generate_image ile path "kapak.jpg" üret, denetimden geçsin, sonra teslim et.'] : []),
           ...(passed.has('kapak.jpg') && v.kapak_aciklamasi.length < 10 ? ['Kapağın açıklamasını yaz.'] : []),
           ...files.filter((f) => f === 'kapak.jpg' || !passed.has(f)).map((f) => `${f} denetimden geçmedi ya da iç görsel değil; listeden çıkar.`),
           ...(new Set(files).size !== files.length ? ['Aynı görsel iki kez kullanılmış.'] : []),

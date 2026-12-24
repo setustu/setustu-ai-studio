@@ -111,7 +111,7 @@ test('günlük sayı: hedef 8, eksik sonraki tura eklenir, son turlarda en az 4 
 })
 
 /** Uydurma model: her adımın görevini tanır ve teslim aracını çağırır. */
-function fakeModel(o: { review?: () => unknown; draft?: () => unknown } = {}) {
+function fakeModel(o: { review?: () => unknown; draft?: () => unknown; imageFlaw?: string } = {}) {
   const seen: { system: string; user: string }[] = []
   const call = (name: string, args: unknown) => ({ content: null, toolCalls: [{ id: crypto.randomUUID(), name, arguments: JSON.stringify(args) }], promptTokens: 1, completionTokens: 1, costUsd: null })
   const model: ModelClient = {
@@ -124,6 +124,9 @@ function fakeModel(o: { review?: () => unknown; draft?: () => unknown } = {}) {
       if (system.includes('araştırmacısın')) return used ? call('teslim', dossier()) : call('open_url', { url: URL1 })
       if (system.includes('haber yazarısın')) return call('teslim', o.draft?.() ?? draft())
       if (system.includes('denetçisisin') && tools.some((t) => t.name === 'open_url')) return used ? call('teslim', o.review?.() ?? { karar: 'HAZIR', hassas: false }) : call('open_url', { url: URL1 })
+      if (system.includes('görsel denetçisisin')) return call('teslim', { yazilar: [], gercek_kisi: false, logo_ya_da_marka: false, gercek_fotograf_gibi_olay: false, kusur: o.imageFlaw ?? '' })
+      // Kapağı atlamaya çalışan ajan: önce boş teslim eder, geri çevrildikçe bir kez çizer.
+      if (system.includes('görsel yönetmenisin')) return String(messages.at(-1)!.content).includes('Kapak eksik') ? call('generate_image', { path: 'kapak.jpg', prompt: 'a lock' }) : call('teslim', { kapak_aciklamasi: 'Masanın üstünde duran asma kilit' })
       throw new Error('beklenmeyen adım')
     },
   }
@@ -132,7 +135,7 @@ function fakeModel(o: { review?: () => unknown; draft?: () => unknown } = {}) {
 const registry: Registry = { list: () => [], get: (name) => ({ name, group: 'g', description: '', dir: `/skills/${name}` }), body: async (n) => `${n} talimatı` } as Registry
 const okBox: Sandbox = { run: async () => ({ exitCode: 0, stdout: '{"errors":[],"warnings":["Başlık 92 karakter (öneri: en çok 90)"]}', stderr: '' }) }
 
-async function trial(o: { deps?: Partial<FlowDeps>; review?: () => unknown; draft?: () => unknown } = {}) {
+async function trial(o: { deps?: Partial<FlowDeps>; review?: () => unknown; draft?: () => unknown; imageFlaw?: string } = {}) {
   const { model, seen } = fakeModel(o)
   const store = o.deps?.store ?? new NewsStore()
   const events: JobEvent[] = []
@@ -177,6 +180,19 @@ test('tur: yayında site yanıtı işlenir, 409 haberi eler', async () => {
   const r = await b.run()
   assert.deepEqual([r.done.length, r.skipped[0]!.reason], [0, 'Site kabul etmedi: Aynı olay var.'])
   assert.ok(dup.sent.some((s) => s.url.endsWith('/gunluk')))
+})
+
+test('görsel: kapak denenmeden teslim kabul edilmez; üç denemede geçmezse haber kapaksız çıkar', async () => {
+  const jpg = Buffer.from('/9j/4AAQSkZJRgABAQAAAQABAAD/2Q==', 'base64')
+  for (const [flaw, tries, cover] of [['', 1, true], ['Kesilmiş öğe', 3, false]] as const) {
+    let drawn = 0
+    const image = (async () => { drawn++; return { bytes: jpg } }) as unknown as NonNullable<FlowDeps['image']>
+    const t = await trial({ imageFlaw: flaw, deps: { image } })
+    assert.equal((await t.run()).done.length, 1)
+    assert.equal(drawn, tries)
+    const story = JSON.parse(await readFile(join(t.jobDir, '1-ornek-lab-yeni-modeli', 'haber.json'), 'utf8')) as { coverAlt: string }
+    assert.equal(story.coverAlt !== '', cover)
+  }
 })
 
 test('tur: denetçinin reddi, hassas konu ve düzelmeyen metin yayımlanmaz', async () => {
