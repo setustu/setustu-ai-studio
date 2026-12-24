@@ -151,7 +151,7 @@ export function AppSidebar({ jobs, activeId, onSelect, onNew, onDeleted, onUpdat
       </SidebarHeader>
 
       <SidebarContent>
-        <SidebarGroup>
+        <SidebarGroup className="shrink-0">
           <SidebarGroupLabel>Çalışma alanı</SidebarGroupLabel>
           <SidebarMenu>
             {NAV.filter((n) => (n.id !== 'news' && n.id !== 'blog' && n.id !== 'social') || admin).map((n) => (
@@ -163,7 +163,8 @@ export function AppSidebar({ jobs, activeId, onSelect, onNew, onDeleted, onUpdat
             ))}
           </SidebarMenu>
         </SidebarGroup>
-        <SidebarGroup>
+        {/* Yalnız iş listesi kayar; menü, başlık ve arama yerinde kalır. Çok kısa ekranda bütün içerik kayar. */}
+        <SidebarGroup className="min-h-48 flex-1">
           <SidebarGroupLabel>{searching ? 'Arama sonuçları' : 'Son işler'}</SidebarGroupLabel>
           <div role="search" className="relative mb-1 group-data-[collapsible=icon]:hidden">
             <Search className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-muted-foreground" aria-hidden />
@@ -178,7 +179,7 @@ export function AppSidebar({ jobs, activeId, onSelect, onNew, onDeleted, onUpdat
               </button>
             )}
           </div>
-          <SidebarMenu aria-live={searching ? 'polite' : undefined}>
+          <SidebarMenu aria-live={searching ? 'polite' : undefined} className="-mx-2 min-h-0 w-auto flex-1 overflow-y-auto overscroll-contain px-2 py-0.5">
             {list === null && !searchError && ['70%', '55%', '80%', '62%'].map((w) => (
               <SidebarMenuItem key={w}><div className="flex h-8 items-center gap-2 px-2" aria-hidden><Skeleton className="size-4 rounded-md" /><Skeleton className="h-4" style={{ width: w }} /></div></SidebarMenuItem>
             ))}
