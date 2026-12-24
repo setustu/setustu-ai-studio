@@ -1,5 +1,16 @@
 # Proje Durumu
 
+## Haber akışı, setustu.com için (2026-12-24) · commit edildi, push ve deploy edilmedi
+- Yeni sayfa `/haber-akisi` (yalnız yönetici) ve `apps/server/src/news/`: 29 kaynağı tarar, konuyu araştırır, bilgi notundan haber yazar, ayrı ajana denetletir, görselleri ChatGPT'ye çizdirir, istenirse siteye gönderir. Plan ve site tarafı: `../setustu-haberler/plan.md`, `../setustu-haberler/site`.
+- Yazan ajan kaynak metnini ve adresini görmez. Yayın kararını kod verir: açılmamış kaynak, kaynakta olmayan sayı ya da alıntı, `news_check.py`, kopya, tekrar, tarih, hassas konu ve denetçi kapıları. Grafikte yazılar, değerler ve çubuk boyları da denetlenir; geçemeyen görsel habere girmez.
+- Günlük hedef 8, en az 4 (kullanıcı kararı). Eksik kalan sonraki tura eklenir; 4'ün altında kalma riski varsa son iki turda zaman aralığı ve aday sayısı artar, kapılar değişmez. Üst üste iki başarısız tur akışı durdurur.
+- Ayarlar `NEWS_FILE` (canlıda `/data/news.json`, mod 600, gecelik yedeğe girer). Site anahtarı istemciye dönmez; site adresi değişince silinir. Otomatik çalışma ve siteye gönderme varsayılan olarak kapalı.
+- Yan düzeltme: `isPrivateAddress` 192.0.0.0/16'nın tamamını kapatıyordu; WordPress sunucuları (192.0.64.0/18) da açılmıyordu. Artık yalnız ayrılmış iki aralık kapalı.
+- Doğrulama: tsc temiz (agent, shared, server, web), web derlendi, testler geçti (agent 53, shared 4, server 120). Gerçek modellerle yerelde: son tur araştırmadan yayına kadar kendi başına yürüdü ve haberi yerel test sitesine gönderdi (yaklaşık 9 dakika, 5 yazım). İkinci haber önceki turda hazırlandı, grafiğiyle birlikte elle gönderildi; aynı haberin ikinci gönderimi reddedildi. Örnekler: `../setustu-haberler/ornekler/`.
+- Denemenin değiştirdikleri: yazım güçlü modele alındı; atıf paragraf boyunca taşınıyor; denetçinin dil önerisi tek başına haberi düşürmüyor, bilgi hatası düşürüyor; grafik çubukları kodla ölçülüyor.
+- Denenmedi: canlı ortam, zamanlanmış saatte kendiliğinden başlama (yalnız testte), grafiğin son kodla baştan sona üretimi, günde 4-8 habere ulaşılıp ulaşılmadığı. Denetim sıkı: ilk turda beş konu elendi, haber çıkmadı.
+- Sıradaki adım: kullanıcı onayıyla push ve deploy: site (önce migration 015), ardından Studio. Yayın kapalıyken en az 16 gerçek haber okunacak, sonra otomatik yayın açılacak.
+
 ## Gece yedeği hatası (2026-12-23) · canlıda (deploy + push)
 - Belirti: 23 Aralık 03:40 yedeği "Arşivde auth.json yok" ile durdu. Dosya yerindeydi, denetim yanlıştı: `deploy/backup.sh` içindeki `tar -t | grep -q`, arşiv büyüyünce (9 → 103 girdi) SIGPIPE + pipefail yüzünden hep hata veriyordu.
 - Düzeltme: `tar -tzf arşiv ./auth.json`.

@@ -3,6 +3,7 @@ import { z } from 'zod'
 import {
   ApprovalDecision, BilgeFeedback, BilgeFeedbackInput, BilgeStatus, BilgeTranslateRequest, BilgeTranslation, type BilgeTarget, MemoryFact, OpenrouterModel, BrowsePage, type Permission, BrowseRequest, ConnectionTest, CreateJobRequest, CreateProject, ModelList, UpdateJobRequest, FileEntry, Job, Project, SendMessageRequest, SendMessageResult, Schedule, ScheduleInput, type UpdateSchedule, Settings, Upload, SettingsUpdate, SkillDetail, SkillSummary, UpdateProject,
 } from './schemas.ts'
+import { NewsState, type NewsUpdate } from './news.ts'
 
 export interface StudioClient {
   skills(): Promise<SkillSummary[]>
@@ -21,6 +22,11 @@ export interface StudioClient {
   deleteSchedule(id: string): Promise<void>
   /** Takvimi değiştirmeden şimdi bir kez çalıştırır. */
   runSchedule(id: string): Promise<{ jobId: string }>
+  /** Haber akışı (yönetici). Hata durumunda sunucunun mesajını taşıyan Error fırlatılır. */
+  news(): Promise<NewsState>
+  updateNews(u: NewsUpdate): Promise<NewsState>
+  /** Takvimi beklemeden bir tur başlatır. */
+  runNews(count: number): Promise<{ jobId: string }>
   createJob(req: z.input<typeof CreateJobRequest>): Promise<Job>
   job(id: string): Promise<Job>
   /** En yeni işler; project verilirse yalnız o projenin işleri, q verilirse başlık ve konuşmada arama. */
@@ -97,6 +103,9 @@ export function createClient(baseUrl: string, fetchImpl: typeof fetch = fetch): 
     createProject: (p) => call('/api/projects', Project, post(CreateProject.parse(p))),
     updateProject: (id, p) => call(`/api/projects/${encodeURIComponent(id)}`, Project, { method: 'PATCH', body: JSON.stringify(UpdateProject.parse(p)) }),
     deleteProject: async (id) => { await call(`/api/projects/${encodeURIComponent(id)}`, Ok, { method: 'DELETE' }) },
+    news: () => say('/api/news', NewsState),
+    updateNews: (u) => say('/api/news', NewsState, { method: 'PATCH', body: JSON.stringify(u) }),
+    runNews: (count) => say('/api/news/run', z.object({ jobId: z.string() }), post({ count })),
     schedules: () => say('/api/schedules', z.array(Schedule)),
     createSchedule: (s) => say('/api/schedules', Schedule, post(s)),
     updateSchedule: (id, u) => say(`/api/schedules/${encodeURIComponent(id)}`, Schedule, { method: 'PATCH', body: JSON.stringify(u) }),

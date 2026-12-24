@@ -81,3 +81,7 @@ test('findLogos: göreli logo adresini tamamlar, diğer görselleri ve data: adr
   const html = '<img src="/images/esen-logo.svg" alt="x"><img src="/urun.jpg"><img alt="Logo" src="data:image/png;base64,AA"><img class="logo" src="https://b.test/a.png">'
   assert.deepEqual(findLogos(html, 'https://a.test/hakkimizda'), ['https://a.test/images/esen-logo.svg', 'https://b.test/a.png'])
 })
+
+test('192.0.x.x: ayrılmış iki aralık kapalı, herkese açık adresler açık', () => {
+  assert.deepEqual(['192.0.0.1', '192.0.2.5', '192.168.1.1', '192.0.66.2'].map(isPrivateAddress), [true, true, true, false])
+})

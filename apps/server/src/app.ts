@@ -10,13 +10,17 @@ import { extname, join } from 'node:path'
 import { Hono, type Context } from 'hono'
 import { cors } from 'hono/cors'
 import { streamSSE } from 'hono/streaming'
-import { ApprovalDecision, BilgeFeedbackInput, BilgeTranslateRequest, BrowserAction, BrowseRequest, CreateJobRequest, RegisterWorkspaces, SetPermission, CreateProject, SendMessageRequest, SettingsUpdate, UpdateJobRequest, UpdateProject, UpdateSchedule, ScheduleInput, ModelName, type Schedule, type ModelList, type OpenrouterModel, type JobEvent, type JobMode, type Tier } from '@setustu/shared'
+import { NewsRunRequest, NewsUpdate, ApprovalDecision, BilgeFeedbackInput, BilgeTranslateRequest, BrowserAction, BrowseRequest, CreateJobRequest, RegisterWorkspaces, SetPermission, CreateProject, SendMessageRequest, SettingsUpdate, UpdateJobRequest, UpdateProject, UpdateSchedule, ScheduleInput, ModelName, type Schedule, type ModelList, type OpenrouterModel, type JobEvent, type JobMode, type Tier } from '@setustu/shared'
 import type { Registry } from '@setustu/skills'
 import { getConnInfo } from '@hono/node-server/conninfo'
 import type { DesktopBrowsers } from './desktop.ts'
 import { BROWSER_WRITE_TOOLS, browserSession, browserTools } from './browser-tools.ts'
 import type { BrowserEvent, RemoteBrowsers } from './browser.ts'
 import { ProjectStore } from './projects.ts'
+import { runNews } from './news/flow.ts'
+import { NewsRunner } from './news/runner.ts'
+import { NewsSite } from './news/site.ts'
+import { NewsStore } from './news/store.ts'
 import { MAX_PER_USER, nextRun, REOPENED, Scheduler, ScheduleStore } from './schedules.ts'
 import { BILGE_DEFAULT_MODEL, BilgeError, exportMarkdown, FeedbackStore, translate as bilgeTranslate } from './bilge.ts'
 import {
@@ -58,6 +62,8 @@ export interface Deps {
   fetchImpl?: typeof fetch
   projects?: ProjectStore
   schedules?: ScheduleStore
+  /** Haber akışının ayarları ve geçmişi. */
+  news?: NewsStore
   /** Canlı tarayıcı; verilmezse panel yalnız okuma görünümünü kullanır. */
   browsers?: RemoteBrowsers
   /** Masaüstü uygulamasının gömülü tarayıcısı; bağlıyken ajan onu kullanır. */
@@ -152,6 +158,7 @@ export function createApp(d: Deps) {
   const store = new JobStore(d.persistence)
   const projects = d.projects ?? ProjectStore.memory()
   const schedules = d.schedules ?? ScheduleStore.memory()
+  const news = d.news ?? new NewsStore()
   const states = new Map<string, RunState>()
   const state = (id: string): RunState => {
     let s = states.get(id)
@@ -784,6 +791,77 @@ const ASK_TOOLS = new Set(['write_file', 'generate_image', 'run_command', 'run_s
     return 'jobId' in r ? c.json(r, 201) : c.json({ error: r.note }, 409)
   })
 
+  // Haber akışı: turlar kodla yönetilen bir iştir, iş listesinde canlı izlenir. Yalnız yönetici görür ve değiştirir.
+  const newsRunner = new NewsRunner({
+    store: news,
+    ownerExists: (o) => !d.auth || !o || d.auth.store.users().some((u) => u.email === o),
+    start: ({ count, stretch }) => {
+      const now = Date.now()
+      const { publish, siteUrl, key, ownerId } = news.data
+      const task = `Haber turu: ${count} haber hazırla${publish ? ' ve siteye gönder' : ' (taslak)'}.`
+      const job = store.create(task, 'd', 'work', null, 'auto', null, ownerId, null)
+      const id = job.id
+      store.update(id, { title: `Haber turu · ${new Intl.DateTimeFormat('tr-TR', { timeZone: 'Europe/Istanbul', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' }).format(now)}` })
+      store.emit(id, { type: 'user_message', content: task })
+      const s = state(id)
+      s.running = true
+      s.controller = new AbortController()
+      const signal = s.controller.signal
+      const said: string[] = []
+      const result = (async () => {
+        store.setStatus(id, 'running')
+        try {
+          await mkdir(jobDir(id), { recursive: true })
+          const r = await runNews({
+            store: news, registry: d.registry, model: d.model, sandbox: d.sandbox, patterns: prosePatterns, preview: imagePreview(),
+            ...(d.settings ? { image: settingsImages(d.settings, d.fetchImpl) } : {}),
+            ...(publish ? { site: new NewsSite(siteUrl, key, d.fetchImpl) } : {}),
+          }, {
+            jobId: id, jobDir: jobDir(id), signal, now, count, stretch,
+            emit: (e) => { if (e.type === 'message') said.push(e.content); if (!s.deleted) store.emit(id, e) },
+          })
+          if (!s.deleted) store.setStatus(id, 'done')
+          return r
+        } catch (e) {
+          const stopped = signal.aborted
+          if (!s.deleted) {
+            if (!stopped) store.emit(id, { type: 'error', message: e instanceof Error ? e.message : String(e) })
+            store.setStatus(id, stopped ? 'cancelled' : 'failed')
+          }
+          throw stopped ? new DOMException('Durduruldu', 'AbortError') : e
+        } finally {
+          s.running = false
+          s.controller = undefined
+          if (!s.deleted) {
+            // Tur bitince kullanıcı aynı işte konuşmayı sürdürebilsin.
+            s.history = [{ role: 'system', content: systemPrompt(d.registry.list()) }, { role: 'user', content: task }, { role: 'assistant', content: said.join('\n\n') || 'Tur başlamadan durdu.' }]
+            await d.persistence?.saveHistory(id, s.history).catch(() => {})
+            void reindex(id).catch(() => {})
+            const late = s.inbox.splice(0).map((m) => (typeof m === 'string' ? m : m.content))
+            if (late.length) run(id, late.join('\n\n'), 'd')
+          }
+        }
+      })()
+      return { jobId: id, result }
+    },
+  })
+  app.use('/api/news', async (c, next) => (isAdmin(c) ? next() : adminOnly(c)))
+  app.use('/api/news/*', async (c, next) => (isAdmin(c) ? next() : adminOnly(c)))
+  app.get('/api/news', (c) => c.json(news.view(newsRunner.running)))
+  app.patch('/api/news', async (c) => {
+    const parsed = NewsUpdate.safeParse(await c.req.json().catch(() => null))
+    if (!parsed.success) return c.json({ error: parsed.error.issues[0]?.message ?? 'Geçersiz istek' }, 400)
+    const problem = await news.update(parsed.data, me(c).id)
+    return problem ? c.json({ error: problem }, 400) : c.json(news.view(newsRunner.running))
+  })
+  app.post('/api/news/run', async (c) => {
+    const parsed = NewsRunRequest.safeParse(await c.req.json().catch(() => ({})))
+    if (!parsed.success) return c.json({ error: 'Geçersiz istek' }, 400)
+    if (news.data.ownerId === null && d.auth) await news.patch({ ownerId: me(c).id })
+    const r = await newsRunner.run({ count: parsed.data.count, stretch: false })
+    return 'error' in r ? c.json({ error: r.error }, 409) : c.json({ jobId: r.jobId }, 201)
+  })
+
   app.get('/api/jobs/:id', async (c) => {
     const job = await visibleJob(c, c.req.param('id'))
     return job ? c.json(job) : c.json({ error: 'Bulunamadı' }, 404)
@@ -1147,5 +1225,5 @@ const ASK_TOOLS = new Set(['write_file', 'generate_image', 'run_command', 'run_s
     return c.body(md, 200, { 'content-type': 'text/markdown; charset=utf-8', 'content-disposition': 'attachment; filename="bilge-geri-bildirim.md"' })
   })
 
-  return { app, store, scheduler }
+  return { app, store, scheduler, newsRunner }
 }
