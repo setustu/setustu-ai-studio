@@ -7,7 +7,7 @@ import type { ChatMessage, ModelClient } from '@setustu/agent'
 import { BlogDossier, BlogDraft, type BlogItem, type BlogTopic, type JobEvent } from '@setustu/shared'
 import type { Registry } from '@setustu/skills'
 import { blogDossierProblems, blogDraftProblems, englishProblems, pagesOf, topicProblems } from './checks.ts'
-import { planBlog, planMail, usedSources, writeBlog, type BlogDeps } from './flow.ts'
+import { pastOf, planBlog, planMail, usedSources, writeBlog, type BlogDeps } from './flow.ts'
 import { BlogRunner, type BlogRunnerDeps } from './runner.ts'
 import { BlogSite } from './site.ts'
 import { BlogStore, due, newTopic, nextAt } from './store.ts'
@@ -249,4 +249,12 @@ test('kaynak listesinde yalnız metinde dayanılan kaynaklar durur', () => {
   const d = dossier()
   assert.deepEqual(usedSources(draft({ govde: [{ tur: 'paragraf', metin: 'Tek iddia [C1].' }, ...draft().govde.slice(1).map((b) => (b.tur === 'liste' ? b : { ...b, metin: b.metin.replace(/\s*\[C[^\]]*\]/g, '') }))] }), d).map((k) => k.id), ['K1'])
   assert.deepEqual(usedSources(draft(), d).map((k) => k.id), ['K1', 'K2'])
+})
+
+test('yayımlanmamış taslak, siteye yayın açıkken konuyu engellemez', () => {
+  const store = new BlogStore()
+  const item = (title: string, url: string | null): BlogItem => ({ at: 'x', title, query: `${title} arama`, area: 'yazilim', jobId: 'j', url, urlEn: null })
+  store.data.items = [item('Taslak', null), item('Yayında', 'https://site.test/tr/blog/y')]
+  assert.deepEqual(pastOf({ store, site: {} } as unknown as BlogDeps, null), ['Yayında', 'Yayında arama'])
+  assert.equal(pastOf({ store } as unknown as BlogDeps, null).length, 4)
 })

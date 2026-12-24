@@ -51,7 +51,8 @@ async function skills<K extends string>(r: Registry, names: readonly K[]): Promi
 }
 const siteText = (d: BlogDeps) => (d.siteText ?? (async () => Buffer.from(await downloadFile(`${d.siteUrl}/llms.txt`)).toString('utf8')))()
 /** Sitede ve burada bugüne dek yazılanlar: aynı aramaya ikinci yazı çıkmaz. */
-const pastOf = (d: BlogDeps, s: BlogSiteState | null) => [...new Set([...(s?.posts.map((p) => p.title) ?? []), ...d.store.data.items.flatMap((i) => [i.title, i.query])])]
+/** Daha önce yazılanlar. Siteye yayın açıkken yalnız yayımlananlar sayılır; taslak kalan konu yeniden yazılabilir. */
+export const pastOf = (d: BlogDeps, s: BlogSiteState | null) => [...new Set([...(s?.posts.map((p) => p.title) ?? []), ...d.store.data.items.filter((i) => !d.site || i.url).flatMap((i) => [i.title, i.query])])]
 async function ready(d: BlogDeps): Promise<BlogSiteState | null> {
   if (!d.site) return null
   const s = await d.site.state()
