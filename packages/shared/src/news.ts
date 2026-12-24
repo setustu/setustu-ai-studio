@@ -98,8 +98,10 @@ export const NewsReview = z.object({
 })
 export type NewsReview = z.infer<typeof NewsReview>
 
+/** Kapağın sahnesi (İngilizce); stil ve yasaklar koddan eklenir. */
+export const NewsCover = z.object({ sahne: s(20, 1500) })
+
 export const NewsArt = z.object({
-  kapak_aciklamasi: z.string().trim().max(200).default(''),
   /** sonra: kaçıncı gövde bloğundan sonra gelir (1'den başlar). */
   gorseller: z.array(z.object({ dosya: s(5, 40), sonra: z.number().int().min(1), aciklama: s(5, 300), altyazi: z.string().trim().max(300).default('') })).max(4).default([]),
 })
@@ -114,3 +116,8 @@ export const NewsImageCheck = z.object({
   })).max(20).default([]),
 })
 export type NewsImageCheck = z.infer<typeof NewsImageCheck>
+export const NewsCoverCheck = NewsImageCheck.extend({ aciklama: s(10, 200), aciklama_en: s(10, 200) })
+
+/** Bitmiş haberi görselleriyle birlikte gören son ajanın kararı. */
+export const NewsApproval = z.object({ karar: z.enum(['YAYINLA', 'KAPAK', 'REDDET']), gerekce: s(10, 600) })
+export type NewsApproval = z.infer<typeof NewsApproval>

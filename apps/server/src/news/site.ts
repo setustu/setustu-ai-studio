@@ -1,7 +1,8 @@
 // setustu.com yayın ucu (setustu-web src/app/api/haber). Anahtar yalnız kayıtlı siteye gider, yönlendirme izlenmez.
 import type { NewsCategory } from '@setustu/shared'
 
-export interface SiteState { enabled: boolean; remainingToday: number; publishedToday: number; recent: { title: string; category: string; sourceKey: string; publishedAt: string }[] }
+export interface MissingCover { locale: string; slug: string; title: string; excerpt: string }
+export interface SiteState { /** Yayında olup kapağı olmayan haberler. */ missingCovers?: MissingCover[]; enabled: boolean; remainingToday: number; publishedToday: number; recent: { title: string; category: string; sourceKey: string; publishedAt: string }[] }
 export interface SiteStory {
   locale: 'tr'; title: string; excerpt: string; category: NewsCategory; tags: string[]; coverAlt: string
   body: Record<string, unknown>[]
@@ -35,6 +36,16 @@ export class NewsSite {
     const body = await res.json().catch(() => ({})) as { url?: string; error?: string; problems?: string[] }
     if (res.status === 201 && body.url) return { ok: true, url: body.url }
     return { ok: false, status: res.status, error: [body.error ?? `HTTP ${res.status}`, ...(body.problems ?? [])].join(' ') }
+  }
+
+  /** Yalnız kapağı boş haberi doldurur; var olan kapağın üstüne yazmaz. */
+  async setCover(m: MissingCover, bytes: Uint8Array, alt: string): Promise<void> {
+    const form = new FormData()
+    for (const [k, v] of Object.entries({ locale: m.locale, slug: m.slug, alt })) form.set(k, v)
+    form.set('kapak', new File([new Uint8Array(bytes)], 'kapak.jpg', { type: 'image/jpeg' }))
+    const res = await this.call('/api/haber/kapak', { method: 'POST', body: form }, 60_000)
+    // 409: kapak bu arada panelden eklenmiş.
+    if (!res.ok && res.status !== 409) throw new Error(`Kapak siteye gönderilemedi (HTTP ${res.status}).`)
   }
 
   /** Yayımlanmayanların nedeni sitenin panelinde de görünsün; başarısızlığı akışı etkilemez. */

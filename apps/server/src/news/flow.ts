@@ -5,17 +5,18 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
   imageTool, proseCheck, readVersion, visit, writeVersioned,
-  type ImageGenerator, type ModelClient, type PageVisit, type ProsePattern, type Sandbox, type Tool,
+  type ImageGenerator, type ImagePart, type ModelClient, type PageVisit, type ProsePattern, type Sandbox, type Tool,
 } from '@setustu/agent'
 import {
-  NEWS_CATEGORY_LABEL, NewsArt, NewsDossier, NewsDraft, NewsImageCheck, NewsPicks, NewsReview,
+  NEWS_CATEGORY_LABEL, NewsApproval, NewsArt, NewsDossier, NewsDraft, NewsImageCheck, NewsPicks, NewsReview,
   type JobEvent, type NewsItem, type NewsPick, type PlanItem, type Usage,
 } from '@setustu/shared'
 import type { Registry } from '@setustu/skills'
 import { barProblems, carriedAttribution, chartProblems, dossierProblems, draftProblems, haberMd, plainText, styleNotes, trValue, untag } from './checks.ts'
 import { harvest, newsKey, Robots, type Download, type FeedItem } from './feeds.ts'
 import * as P from './prompts.ts'
-import type { NewsSite, SiteStory } from './site.ts'
+import { makeCover, patient, type Wait } from './cover.ts'
+import type { MissingCover, NewsSite, SiteStory } from './site.ts'
 import { NEWS_SOURCES, type NewsSource } from './sources.ts'
 import { Skipped, step, StepFailed, type StepDeps } from './step.ts'
 import { dayOf, type NewsStore } from './store.ts'
@@ -28,6 +29,8 @@ export interface FlowDeps {
   sources?: readonly NewsSource[]
   get?: Download
   open?: (url: string) => Promise<PageVisit>
+  /** Testte beklemeyi atlar. */
+  wait?: Wait
 }
 export interface RunContext { jobId: string; jobDir: string; signal: AbortSignal; emit(e: JobEvent): void; now: number; /** Hedef sayı. */ count: number; /** Bugün en az sayının altında kalma riski var: daha geniş zaman ve daha çok aday. */ stretch: boolean }
 export interface RunOutcome { done: NewsItem[]; skipped: { title: string; reason: string }[] }
@@ -57,6 +60,8 @@ export async function runNews(d: FlowDeps, c: RunContext): Promise<RunOutcome> {
   at(0)
   const site = d.site ? await d.site.state() : null
   if (site && !site.enabled) throw new Error('Sitede otomatik yayın kapalı. Site panelinde Haberler bölümünden açın ya da burada "Siteye gönder"i kapatın.')
+  if (d.site && !d.image) throw new Error('Görsel servisi bağlı değil. Kapaksız haber yayımlanmaz; Ayarlar bölümünden ChatGPT bağlantısını açın.')
+  for (const m of site?.missingCovers?.slice(0, 4) ?? []) await repairCover(d, c, deps, m, illustration, say)
   const count = site ? Math.min(c.count, site.remainingToday) : c.count
   if (!count) { say('Sitenin günlük sınırı dolmuş; bu turda haber yazılmadı.'); return { done: [], skipped: [] } }
   const data = d.store.data
@@ -144,6 +149,19 @@ ${list.map((i, n) => `${n + 1} | ${i.source} | ${i.date?.slice(0, 16) ?? 'yeni'}
   ].join('\n'))
   c.emit({ type: 'plan', items: plan.map((p) => ({ ...p, status: 'completed' })) })
   return out
+}
+
+/** Sitede kapaksız kalmış haberin kapağını tamamlar. Bu haberin kapağı çıkmazsa tur sürer, sonraki tur yeniden dener. */
+async function repairCover(d: FlowDeps, c: RunContext, deps: StepDeps, m: MissingCover, illustration: string, say: (s: string) => void): Promise<void> {
+  say(`Kapağı eksik haber tamamlanıyor: ${m.title}`)
+  try {
+    const cover = await makeCover(deps, { image: d.image!, preview: d.preview, wait: d.wait, jobDir: c.jobDir, folder: `kapak-${slugOf(m.title)}`, signal: c.signal, emit: c.emit, say, illustration, text: `BAŞLIK: ${m.title}\n\nSPOT: ${m.excerpt}` })
+    await d.site!.setCover(m, cover.bytes, cover.alt)
+    say(`Kapak eklendi: ${m.title}`)
+  } catch (e) {
+    if (!(e instanceof Skipped) && !(e instanceof StepFailed)) throw e
+    say(`Kapak eklenemedi: ${m.title}\nNeden: ${e.message}`)
+  }
 }
 
 interface StoryInput {
@@ -239,7 +257,25 @@ async function story(d: FlowDeps, c: RunContext, deps: StepDeps, s: StoryInput):
   const title = untag(draft.baslik)
   await save('haber.md', haberMd(draft, dossier, day))
 
-  const art = d.image ? await makeArt(d, c, deps, s, folder, draft, dossier) : { cover: null, coverAlt: '', inline: [] }
+  const art: Art = { cover: null, coverAlt: '', inline: [] }
+  if (d.image) {
+    s.say(`Görseller hazırlanıyor: ${title}`)
+    const text = P.articleText(draft)
+    const cover = (rejected?: string) => makeCover(deps, { image: d.image!, preview: d.preview, wait: d.wait, jobDir: c.jobDir, folder, signal: c.signal, emit: c.emit, say: s.say, text, illustration: s.skills.illustration, rejected })
+    let front = await cover()
+    const inner = await makeInline(d, c, deps, s, folder, draft, dossier)
+    for (let round = 1; ; round++) {
+      const verdict = await step(deps, {
+        name: 'Yayın onayı', tier: 'g', system: P.approveSystem, schema: NewsApproval, images: [...front.images, ...inner.images], maxSteps: 4,
+        task: `Kapak açıklaması: ${front.alt}\nİç görsel sayısı: ${inner.inline.length}\n\n${text}`,
+      })
+      if (verdict.karar === 'YAYINLA') { s.say(`Onaylandı: ${title}\n${verdict.gerekce}`); break }
+      if (verdict.karar === 'REDDET' || round >= 3) throw new Skipped(`Onay verilmedi: ${verdict.gerekce}`)
+      s.say(`Onay ajanı kapağı geri çevirdi, yeniden çiziliyor: ${verdict.gerekce}`)
+      front = await cover(verdict.gerekce)
+    }
+    art.cover = front.bytes; art.coverAlt = front.alt; art.inline = inner.inline
+  }
   const story = siteStory(draft, dossier, art)
   await save('haber.json', JSON.stringify(story, null, 2))
   const item: NewsItem = { at: new Date().toISOString(), title, category: dossier.kategori, jobId: c.jobId, url: null, keys }
@@ -247,8 +283,10 @@ async function story(d: FlowDeps, c: RunContext, deps: StepDeps, s: StoryInput):
 
   // Yazım sürerken site panelden kapatılmış ya da sınır dolmuş olabilir; son sözü site söyler.
   c.signal.throwIfAborted()
+  // Son kapı: yukarıdaki adımlar ne derse desin kapaksız haber gönderilmez (site de kabul etmez).
+  if (!art.cover || !art.coverAlt) throw new Skipped('Kapak görseli yok; görselsiz haber yayımlanmaz.')
   const images = new Map<string, Uint8Array>()
-  if (art.cover) images.set('kapak', art.cover)
+  images.set('kapak', art.cover)
   art.inline.forEach((g, i) => images.set(`gorsel-${i + 1}`, g.bytes))
   const r = await d.site.publish(story, images)
   if (!r.ok) {
@@ -275,15 +313,13 @@ export async function newsCheck(sandbox: Sandbox, skillDir: string, md: string):
 
 interface Art { cover: Uint8Array | null; coverAlt: string; inline: { bytes: Uint8Array; after: number; alt: string; caption: string; chart: NewsDossier['veri'][number] | null }[] }
 
-/** İstemi ajan yazar, ChatGPT çizer, ayrı bir denetçi bakar. Geçemeyen görsel habere konmaz; haber görselsiz de çıkabilir. */
-async function makeArt(d: FlowDeps, c: RunContext, deps: StepDeps, s: StoryInput, folder: string, draft: NewsDraft, dossier: NewsDossier): Promise<Art> {
-  const none: Art = { cover: null, coverAlt: '', inline: [] }
-  const passed = new Set<string>()
-  const allowed = ['kapak.jpg', 'gorsel-1.jpg', ...dossier.veri.map((_, i) => `grafik-${i + 1}.jpg`)]
+/** İç görseller ve grafikler: istemi ajan yazar, ChatGPT çizer, ayrı bir denetçi bakar. Geçemeyen iç görsel habere konmaz. */
+async function makeInline(d: FlowDeps, c: RunContext, deps: StepDeps, s: StoryInput, folder: string, draft: NewsDraft, dossier: NewsDossier): Promise<{ inline: Art['inline']; images: ImagePart[] }> {
+  const passed = new Map<string, ImagePart[]>()
+  const allowed = ['gorsel-1.jpg', ...dossier.veri.map((_, i) => `grafik-${i + 1}.jpg`)]
   const chartOf = (path: string) => (path.startsWith('grafik-') ? dossier.veri[Number(path[7]) - 1] ?? null : null)
-  const base = imageTool(d.image!, join(c.jobDir, folder), { onWrite: (w) => c.emit({ type: 'file', ...w, path: `${folder}/${w.path}` }), ...(d.preview ? { preview: d.preview } : {}) })
+  const base = imageTool(patient(d.image!, { signal: c.signal, say: s.say, wait: d.wait }), join(c.jobDir, folder), { onWrite: (w) => c.emit({ type: 'file', ...w, path: `${folder}/${w.path}` }), ...(d.preview ? { preview: d.preview } : {}) })
   let broken = 0
-  let coverTries = 0
   const generate: Tool = {
     name: 'generate_image', description: 'ChatGPT görsel modeline çizdirir ve sonucu denetçiye gösterir.',
     parameters: { type: 'object', properties: { path: { type: 'string', enum: allowed }, prompt: { type: 'string', description: 'İngilizce: konu, sahne, kompozisyon' } }, required: ['path', 'prompt'] },
@@ -291,7 +327,6 @@ async function makeArt(d: FlowDeps, c: RunContext, deps: StepDeps, s: StoryInput
       const path = String(i.path)
       if (!allowed.includes(path)) throw new Error(`path şunlardan biri olmalı: ${allowed.join(', ')}`)
       if (passed.has(path)) return 'Bu görsel zaten geçti; yeniden üretme.'
-      if (path === 'kapak.jpg') coverTries++
       const chart = chartOf(path)
       let made: Awaited<ReturnType<Tool['run']>>
       try { made = await base.run({ path, size: '1536x1024', prompt: chart ? P.chartPrompt(chart) : P.coverPrompt(String(i.prompt)) }) } catch (e) {
@@ -300,29 +335,24 @@ async function makeArt(d: FlowDeps, c: RunContext, deps: StepDeps, s: StoryInput
       }
       if (typeof made === 'string' || !made.images) throw new Error('Görsel denetlenemedi.')
       const v = await step(deps, { name: 'Görsel denetimi', tier: 'd', system: P.imageCheckSystem, schema: NewsImageCheck, images: made.images, maxSteps: 4, task: chart ? 'Bu grafiği denetle.' : 'Bu haber görselini denetle.' })
-      const issues = [
-        ...(v.gercek_kisi ? ['gerçek bir kişiye benziyor'] : []), ...(v.logo_ya_da_marka ? ['logo ya da marka işareti var'] : []), ...(v.gercek_fotograf_gibi_olay ? ['gerçek olay fotoğrafı sanılabilir'] : []),
-        ...(v.kusur.trim() ? [v.kusur.trim()] : []), ...(chart ? [...chartProblems(chart.satirlar, v.satirlar), ...barProblems(chart.satirlar, v.satirlar)] : v.yazilar.some((t) => /[\p{L}\p{N}]{2}/u.test(t)) ? [`okunan yazı var: ${v.yazilar.slice(0, 4).join(', ')}`] : []),
-      ]
-      if (issues.length) c.emit({ type: 'tool_call', tool: 'gorsel_denetimi', input: { gorsel: path, sonuc: 'geri çevrildi', nedenler: issues.slice(0, 6) } })
-      if (issues.length) return `Denetçi geçirmedi: ${issues.join('; ')}. İstemi düzeltip aynı path ile yeniden üret.`
-      passed.add(path)
+      const issues = [...P.imageIssues(v, !!chart), ...(chart ? [...chartProblems(chart.satirlar, v.satirlar), ...barProblems(chart.satirlar, v.satirlar)] : [])]
+      if (issues.length) {
+        c.emit({ type: 'tool_call', tool: 'gorsel_denetimi', input: { gorsel: path, sonuc: 'geri çevrildi', nedenler: issues.slice(0, 6) } })
+        return `Denetçi geçirmedi: ${issues.join('; ')}. İstemi düzeltip aynı path ile yeniden üret.`
+      }
+      passed.set(path, made.images)
       return `${path} geçti.`
     },
   }
-  s.say(`Görseller hazırlanıyor: ${untag(draft.baslik)}`)
   let art: NewsArt
   try {
     art = await step(deps, {
-      name: 'Görseller', tier: 'd', system: P.artSystem(s.skills.illustration), schema: NewsArt, tools: [generate], maxSteps: 18,
+      name: 'İç görseller', tier: 'd', system: P.artSystem(s.skills.illustration), schema: NewsArt, tools: [generate], maxSteps: 18,
       task: `${P.articleText(draft)}\n\n${dossier.veri.length ? `Grafik verisi:\n${dossier.veri.map((v, i) => `${i + 1}. ${v.baslik}: ${v.satirlar.map((r) => `${r.etiket} ${r.deger}`).join(', ')}`).join('\n')}` : 'Grafik verisi yok.'}`,
       check: (v) => {
         const files = v.gorseller.map((g) => g.dosya)
         return [
-          // Ajan kapağı hiç denemeden teslim edebiliyor; üç denemede geçmezse ya da servis kapalıysa haber kapaksız çıkar.
-          ...(!passed.has('kapak.jpg') && coverTries < 3 && broken < 3 ? ['Kapak eksik: generate_image ile path "kapak.jpg" üret, denetimden geçsin, sonra teslim et.'] : []),
-          ...(passed.has('kapak.jpg') && v.kapak_aciklamasi.length < 10 ? ['Kapağın açıklamasını yaz.'] : []),
-          ...files.filter((f) => f === 'kapak.jpg' || !passed.has(f)).map((f) => `${f} denetimden geçmedi ya da iç görsel değil; listeden çıkar.`),
+          ...files.filter((f) => !passed.has(f)).map((f) => `${f} denetimden geçmedi; listeden çıkar.`),
           ...(new Set(files).size !== files.length ? ['Aynı görsel iki kez kullanılmış.'] : []),
           ...(v.gorseller.some((g) => g.sonra > draft.govde.length) ? [`sonra en çok ${draft.govde.length} olabilir.`] : []),
         ]
@@ -330,13 +360,12 @@ async function makeArt(d: FlowDeps, c: RunContext, deps: StepDeps, s: StoryInput
     })
   } catch (e) {
     if (!(e instanceof StepFailed)) throw e
-    s.say(`Görsel hazırlanamadı, haber görselsiz sürüyor: ${e.message}`)
-    return none
+    s.say(`İç görsel hazırlanamadı, haber yalnız kapakla sürüyor: ${e.message}`)
+    return { inline: [], images: [] }
   }
-  const bytes = (path: string) => readVersion(join(c.jobDir, folder), path)
   return {
-    cover: passed.has('kapak.jpg') ? await bytes('kapak.jpg') : null, coverAlt: art.kapak_aciklamasi,
-    inline: await Promise.all(art.gorseller.map(async (g) => ({ bytes: await bytes(g.dosya), after: g.sonra, alt: g.aciklama, caption: g.altyazi, chart: chartOf(g.dosya) }))),
+    inline: await Promise.all(art.gorseller.map(async (g) => ({ bytes: await readVersion(join(c.jobDir, folder), g.dosya), after: g.sonra, alt: g.aciklama, caption: g.altyazi, chart: chartOf(g.dosya) }))),
+    images: art.gorseller.flatMap((g) => passed.get(g.dosya) ?? []),
   }
 }
 

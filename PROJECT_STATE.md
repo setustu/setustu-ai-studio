@@ -1,5 +1,13 @@
 # Proje Durumu
 
+## Haberde kapak zorunlu (2026-12-24)
+- Neden: 24 Aralık'ta iki haber görselsiz yayımlandı. Görsel ajanı çizim aracını hiç çağırmadan adımı bıraktı, akış da "görselsiz sürüyor" diyerek yayımladı.
+- `apps/server/src/news/cover.ts`: ajan yalnız sahneyi tarif eder; çizdirmeyi, denetletmeyi ve en çok 5 denemeyi kod yapar. HTTP 429'da 3 ve 10 dakika beklenir. Çizim servisi çalışmıyorsa tur durur, konu elenmiş sayılmaz. Kapak denetimden geçmezse haber yayımlanmaz.
+- Yeni "Yayın onayı" adımı bitmiş haberi görselleriyle birlikte görür: YAYINLA, KAPAK (en çok 2 kez yeniden çizdirir) ya da REDDET.
+- Tur başında sitenin bildirdiği kapaksız haberlerin (`missingCovers`) kapağı tamamlanır (`POST /api/haber/kapak`).
+- Adım hatası artık modelin kendi hatasını da yazar.
+- Doğrulama: tsc temiz (shared, server, web); server 143 test geçti (5 Postgres testi atlandı), shared 4.
+
 ## Sosyal medya hesapları ekranı (2026-12-24, 19.20) · canlıda
 - Yeni sayfa `/sosyal-medya` (yalnız yönetici): hesap ekleme, düzenleme, kaldırma, aç/kapat, tek taslak hazırlatma. Hesap başına marka (Setüstü ya da tanıtım metniyle başka marka), dil (tr/en), günde 1-5 gönderi, saat aralığı, yönlendirme ve yöntem: `otomatik` (platform bağlantısı ister, şimdi yalnız Instagram kodu var), `chrome`, `elle`. Yeni hesap kapalı başlar. YouTube ve TikTok kaydedilir ama açılamaz (video üretimi yok).
 - Veri `SOCIAL_FILE`: `accounts`, `links` (hesap kimliğine göre), `items` (`accountId`). `SocialStore.adopt` eski üç görevi @setustucom hesabına bağlar. Uçlar `/api/social/accounts`, `/:id`, `/:id/run`. Açık hesabın görevi `accountId` taşır, `syncSchedule` kurar; bu görev Zamanlanmış görevler sayfasından düzenlenemez, silinemez.

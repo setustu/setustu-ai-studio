@@ -111,7 +111,7 @@ test('günlük sayı: hedef 8, eksik sonraki tura eklenir, son turlarda en az 4 
 })
 
 /** Uydurma model: her adımın görevini tanır ve teslim aracını çağırır. */
-function fakeModel(o: { review?: () => unknown; draft?: () => unknown; imageFlaw?: string } = {}) {
+function fakeModel(o: { review?: () => unknown; draft?: () => unknown; imageFlaw?: string; approve?: () => unknown } = {}) {
   const seen: { system: string; user: string }[] = []
   const call = (name: string, args: unknown) => ({ content: null, toolCalls: [{ id: crypto.randomUUID(), name, arguments: JSON.stringify(args) }], promptTokens: 1, completionTokens: 1, costUsd: null })
   const model: ModelClient = {
@@ -124,9 +124,11 @@ function fakeModel(o: { review?: () => unknown; draft?: () => unknown; imageFlaw
       if (system.includes('araştırmacısın')) return used ? call('teslim', dossier()) : call('open_url', { url: URL1 })
       if (system.includes('haber yazarısın')) return call('teslim', o.draft?.() ?? draft())
       if (system.includes('denetçisisin') && tools.some((t) => t.name === 'open_url')) return used ? call('teslim', o.review?.() ?? { karar: 'HAZIR', hassas: false }) : call('open_url', { url: URL1 })
-      if (system.includes('görsel denetçisisin')) return call('teslim', { yazilar: [], gercek_kisi: false, logo_ya_da_marka: false, gercek_fotograf_gibi_olay: false, kusur: o.imageFlaw ?? '' })
-      // Kapağı atlamaya çalışan ajan: önce boş teslim eder, geri çevrildikçe bir kez çizer.
-      if (system.includes('görsel yönetmenisin')) return String(messages.at(-1)!.content).includes('Kapak eksik') ? call('generate_image', { path: 'kapak.jpg', prompt: 'a lock' }) : call('teslim', { kapak_aciklamasi: 'Masanın üstünde duran asma kilit' })
+      if (system.includes('görsel denetçisisin')) return call('teslim', { yazilar: [], gercek_kisi: false, logo_ya_da_marka: false, gercek_fotograf_gibi_olay: false, kusur: o.imageFlaw ?? '', aciklama: 'Masanın üstünde duran asma kilit', aciklama_en: 'A padlock on a desk' })
+      if (system.includes('kapak yönetmenisin')) return call('teslim', { sahne: 'A padlock resting on a wooden desk' })
+      // Çizmekten kaçan ajan: iç görsel üretmeden teslim eder; kapak buna bağlı değildir.
+      if (system.includes('görsel yönetmenisin')) return call('teslim', { gorseller: [] })
+      if (system.includes('yayın onayından')) return call('teslim', o.approve?.() ?? { karar: 'YAYINLA', gerekce: 'Kapak ve metin uyumlu.' })
       throw new Error('beklenmeyen adım')
     },
   }
@@ -135,7 +137,12 @@ function fakeModel(o: { review?: () => unknown; draft?: () => unknown; imageFlaw
 const registry: Registry = { list: () => [], get: (name) => ({ name, group: 'g', description: '', dir: `/skills/${name}` }), body: async (n) => `${n} talimatı` } as Registry
 const okBox: Sandbox = { run: async () => ({ exitCode: 0, stdout: '{"errors":[],"warnings":["Başlık 92 karakter (öneri: en çok 90)"]}', stderr: '' }) }
 
-async function trial(o: { deps?: Partial<FlowDeps>; review?: () => unknown; draft?: () => unknown; imageFlaw?: string } = {}) {
+const jpg = Buffer.from('/9j/4AAQSkZJRgABAQAAAQABAAD/2Q==', 'base64')
+const painter = (fail?: (n: number) => string | undefined) => {
+  const p = { drawn: 0, image: (async () => { p.drawn++; const e = fail?.(p.drawn); if (e) throw new Error(e); return { bytes: jpg } }) as unknown as NonNullable<FlowDeps['image']> }
+  return p
+}
+async function trial(o: { deps?: Partial<FlowDeps>; review?: () => unknown; draft?: () => unknown; imageFlaw?: string; approve?: () => unknown } = {}) {
   const { model, seen } = fakeModel(o)
   const store = o.deps?.store ?? new NewsStore()
   const events: JobEvent[] = []
@@ -143,6 +150,7 @@ async function trial(o: { deps?: Partial<FlowDeps>; review?: () => unknown; draf
   const get = async (u: string) => { if (u.endsWith('/robots.txt')) throw new Error('HTTP 404'); return Buffer.from(feed()) }
   const run = () => runNews({
     store, registry, model, sandbox: okBox, patterns: [], sources: [SRC], get,
+    image: painter().image, wait: async () => {},
     open: async (url) => ({ url, finalUrl: url, status: 200, title: 'Ornek 3', text: PAGE, links: [], frameable: true }), ...o.deps,
   }, { jobId: 'is-1', jobDir, signal: new AbortController().signal, emit: (e) => events.push(e), now: NOW, count: 1, stretch: false })
   return { run, store, events, jobDir, seen }
@@ -182,17 +190,58 @@ test('tur: yayında site yanıtı işlenir, 409 haberi eler', async () => {
   assert.ok(dup.sent.some((s) => s.url.endsWith('/gunluk')))
 })
 
-test('görsel: kapak denenmeden teslim kabul edilmez; üç denemede geçmezse haber kapaksız çıkar', async () => {
-  const jpg = Buffer.from('/9j/4AAQSkZJRgABAQAAAQABAAD/2Q==', 'base64')
-  for (const [flaw, tries, cover] of [['', 1, true], ['Kesilmiş öğe', 3, false]] as const) {
-    let drawn = 0
-    const image = (async () => { drawn++; return { bytes: jpg } }) as unknown as NonNullable<FlowDeps['image']>
-    const t = await trial({ imageFlaw: flaw, deps: { image } })
-    assert.equal((await t.run()).done.length, 1)
-    assert.equal(drawn, tries)
-    const story = JSON.parse(await readFile(join(t.jobDir, '1-ornek-lab-yeni-modeli', 'haber.json'), 'utf8')) as { coverAlt: string }
-    assert.equal(story.coverAlt !== '', cover)
+const posts = (sent: { url: string; init: RequestInit }[]) => sent.filter((x) => x.init.method === 'POST' && x.url.endsWith('/api/haber'))
+test('kapak: ajan görsel aracını hiç çağırmasa da kod çizdirir; denetimden geçmezse haber yayımlanmaz', async () => {
+  const ok = fakeSite(() => Response.json({ url: 'https://site.test/a' }, { status: 201 }))
+  const one = painter()
+  assert.equal((await (await trial({ deps: { site: ok.site, image: one.image } })).run()).done.length, 1)
+  assert.equal(one.drawn, 1)
+  const form = posts(ok.sent)[0]!.init.body as FormData
+  assert.ok(form.get('kapak') instanceof File)
+  assert.equal((JSON.parse(String(form.get('haber'))) as { coverAlt: string }).coverAlt, 'Masanın üstünde duran asma kilit')
+  const bad = fakeSite(() => Response.json({ url: 'x' }, { status: 201 }))
+  const five = painter()
+  const r = await (await trial({ imageFlaw: 'Kesilmiş öğe', deps: { site: bad.site, image: five.image } })).run()
+  assert.deepEqual([r.done.length, five.drawn, posts(bad.sent).length], [0, 5, 0])
+  assert.match(r.skipped[0]!.reason, /görselsiz yayımlanmaz/)
+})
+
+test('kapak: sınır dolunca beklenir; servis çalışmıyorsa tur durur ve konu elenmiş sayılmaz', async () => {
+  const site = fakeSite(() => Response.json({ url: 'https://site.test/a' }, { status: 201 }))
+  const busy = painter((n) => (n < 3 ? 'HTTP 429' : undefined))
+  assert.equal((await (await trial({ deps: { site: site.site, image: busy.image } })).run()).done.length, 1)
+  for (const why of ['HTTP 429', 'HTTP 500']) {
+    const t = await trial({ deps: { site: site.site, image: painter(() => why).image } })
+    await assert.rejects(t.run, /Görsel (sınırı dolu|servisi yanıt vermiyor)/)
+    assert.equal(t.store.data.seen['ornek.test/haber-1'], undefined)
   }
+  const none = await trial({ deps: { site: site.site } })
+  await assert.rejects(() => runNews({ store: none.store, registry, model: fakeModel().model, sandbox: okBox, patterns: [], sources: [SRC], site: site.site }, { jobId: 'x', jobDir: none.jobDir, signal: new AbortController().signal, emit: () => {}, now: NOW, count: 1, stretch: false }), /Kapaksız haber yayımlanmaz/)
+})
+
+test('onay ajanı: kapağı geri çevirirse yeniden çizilir, haberi reddederse yayımlanmaz', async () => {
+  const site = fakeSite(() => Response.json({ url: 'https://site.test/a' }, { status: 201 }))
+  let n = 0
+  const p = painter()
+  const t = await trial({ approve: () => (++n === 1 ? { karar: 'KAPAK', gerekce: 'Kapak konuyla ilgisiz.' } : { karar: 'YAYINLA', gerekce: 'Şimdi uygun oldu.' }), deps: { site: site.site, image: p.image } })
+  assert.equal((await t.run()).done.length, 1)
+  assert.equal(p.drawn, 2)
+  assert.ok(t.seen.some((x) => x.system.includes('kapak yönetmenisin') && x.user.includes('Kapak konuyla ilgisiz.')))
+  const before = posts(site.sent).length
+  const no = await (await trial({ approve: () => ({ karar: 'REDDET', gerekce: 'Son bölüm yarım kalmış.' }), deps: { site: site.site } })).run()
+  assert.match(no.skipped[0]!.reason, /yarım kalmış/)
+  assert.equal(posts(site.sent).length, before)
+})
+
+test('kapağı eksik kalan haber, günün sınırı dolu olsa da turun başında tamamlanır', async () => {
+  const sent: { url: string; body: unknown }[] = []
+  const f = (async (url: string, init: RequestInit) => {
+    sent.push({ url, body: init.body })
+    return Response.json({ enabled: true, remainingToday: 0, publishedToday: 8, recent: [], missingCovers: [{ locale: 'tr', slug: 'eski', title: 'Eski haber', excerpt: 'Kapaksız çıkmış.' }] })
+  }) as typeof fetch
+  await (await trial({ deps: { site: new NewsSite('https://site.test', 'anahtar', f) } })).run()
+  const form = sent.find((x) => x.url.endsWith('/api/haber/kapak'))!.body as FormData
+  assert.deepEqual([form.get('slug'), form.get('alt'), form.get('kapak') instanceof File], ['eski', 'Masanın üstünde duran asma kilit', true])
 })
 
 test('tur: denetçinin reddi, hassas konu ve düzelmeyen metin yayımlanmaz', async () => {

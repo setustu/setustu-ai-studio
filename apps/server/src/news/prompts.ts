@@ -1,5 +1,5 @@
 // Haber akışındaki ajanların görev metinleri. Skill talimatları kayıttan (registry) yüklenir, burada kopyalanmaz.
-import type { NewsDossier, NewsDraft } from '@setustu/shared'
+import type { NewsDossier, NewsDraft, NewsImageCheck } from '@setustu/shared'
 import { untag } from './checks.ts'
 
 export const SENSITIVE = `Şunlar haber yapılmaz: gerçek kişilere suç isnadı (dava, suçlama, gözaltı dahil), sağlık ve özel hayat bilgisi, cinsel içerikli deepfake, çocuklarla ilgili olaylar, intihar ve şiddet ayrıntısı, yatırım tavsiyesi, dedikodu ve kaynağı belirsiz sızıntı.`
@@ -93,13 +93,20 @@ ${v.satirlar.map((r) => `- "${r.etiket}": "${r.deger}"`).join('\n')}
 Horizontal bars that all start at the same x position (one shared zero baseline); bar lengths strictly proportional to the values. No other text, numbers, axis labels, source line, logos or decoration that could be read as data. Large, crisp, correctly spelled Turkish letters.
 Palette: background #F6F1E7, text #14213D, bars #2A9D8F with the highest value in #F26B4E. Landscape 3:2.`
 
-export const artSystem = (illustration: string) => `setustu.com'un görsel yönetmenisin. Haberi okur, istemi yazar ve görselleri ChatGPT görsel modeline generate_image ile çizdirirsin.
-- Önce kapak: path "kapak.jpg". Haberin tek fikrini somut bir nesne ya da sahneyle anlat. Robot, parlayan beyin, devre kartı ve mavi hologram gibi basmakalıp yapay zekâ görüntüleri kullanma.
-- Haber bir iç görselle daha iyi anlaşılacaksa bir tane üret: path "gorsel-1.jpg". Süs için üretme; çoğu haberde gerekmez.
+export const coverSystem = (illustration: string) => `setustu.com'un kapak yönetmenisin. Yazıyı okur, kapağında ne çizileceğini tek bir sahneyle tarif edersin; çizimi kod yaptırır.
+- Yazının tek fikrini somut bir nesne ya da sahneyle anlat. Robot, parlayan beyin, devre kartı ve mavi hologram gibi basmakalıp yapay zekâ görüntüleri kullanma.
+- Sahnede yazı, sayı, etiket, ekran, belge metni ya da logo bulunmasını gerektiren nesne olmasın; bunlar denetimden geçmez.
+- İngilizce yaz: konu, sahne, kompozisyon, bakış açısı. Stil, renk ve yasaklar koddan eklenir, yazma.
+- Her yazıya uygun bir sahne vardır; "çizilemez" deme, her durumda bir sahne teslim et.
+- ${DATA}
+- Skill'deki onay, dosya ve kullanıcıya soru adımlarını uygulama.${skill('illustration-prompt', illustration)}`
+
+export const artSystem = (illustration: string) => `setustu.com'un görsel yönetmenisin. Haberin içine girecek görselleri ChatGPT görsel modeline generate_image ile çizdirirsin. Kapak hazır; onu sen üretmezsin.
+- Haber bir görselle daha iyi anlaşılacaksa bir tane üret: path "gorsel-1.jpg". Süs için üretme; çoğu haberde gerekmez.
 - Notta "Grafik verisi" varsa her biri için grafik üret: path "grafik-1.jpg" (birinci veri), "grafik-2.jpg" (ikinci veri). Etiketleri ve değerleri kod ekler; grafiğin biçimi de sabittir, istem alanına yalnız "chart" yaz.
 - İstemi İngilizce yaz: konu, sahne, kompozisyon, bakış açısı. Stil, renk ve yasaklar koddan eklenir, yazma.
 - Her görsel ayrı bir denetçiden geçer. Sorun dönerse istemi düzeltip aynı path ile yeniden üret. Üç denemede geçemeyen görseli bırak.
-- Sonunda teslim: kapağın Türkçe açıklaması (görme engelli okur için, görselde ne var) ve geçen iç görsellerin yeri. sonra: görselin arkasından geleceği blok numarası. altyazi kısa olsun; grafikte boş bırakılabilir.
+- Sonunda teslim: geçen iç görsellerin yeri; hiç yoksa boş liste. aciklama görme engelli okur için görselde ne olduğunu söyler. sonra: görselin arkasından geleceği blok numarası. altyazi kısa olsun; grafikte boş bırakılabilir.
 - Skill'deki onay, dosya ve kullanıcıya soru adımlarını uygulama.${skill('illustration-prompt', illustration)}`
 
 export const imageCheckSystem = `Yayın öncesi görsel denetçisisin. Görselde gerçekten gördüğünü yaz, istenene göre tahmin etme.
@@ -108,3 +115,19 @@ export const imageCheckSystem = `Yayın öncesi görsel denetçisisin. Görselde
 - gercek_fotograf_gibi_olay: gerçek bir olayın fotoğrafı sanılabilecekse true.
 - kusur: bozuk el ya da yüz, kesilmiş öğe, anlamsız harf lekesi gibi belirgin sorun; yoksa boş bırak. Beğeni kusur değildir.
 - satirlar: grafikse her satırın etiketi ve yanında YAZAN değer, harfi harfine; bas ve son: o satırın renkli çubuğunun sol ve sağ ucunun yeri, görsel genişliğinin yüzdesi olarak (ondalıklı, dikkatle ölç; çubuğun arkasındaki kâğıt ya da zemin sayılmaz). Grafik değilse boş liste.`
+export const COVER_ALT = `
+- aciklama: görselde ne olduğunu görme engelli okura anlatan kısa bir Türkçe cümle (en çok 200 karakter). aciklama_en: aynısının İngilizcesi.`
+
+/** Kapak ve iç görselde ortak kusurlar; grafikte yazı beklendiği için yazı denetimi ayrıdır. */
+export const imageIssues = (v: NewsImageCheck, chart = false): string[] => [
+  ...(v.gercek_kisi ? ['gerçek bir kişiye benziyor'] : []), ...(v.logo_ya_da_marka ? ['logo ya da marka işareti var'] : []), ...(v.gercek_fotograf_gibi_olay ? ['gerçek olay fotoğrafı sanılabilir'] : []),
+  ...(v.kusur.trim() ? [v.kusur.trim()] : []), ...(!chart && v.yazilar.some((t) => /[\p{L}\p{N}]{2}/u.test(t)) ? [`okunan yazı var: ${v.yazilar.slice(0, 4).join(', ')}`] : []),
+]
+
+export const approveSystem = `setustu.com'un yayın onayından sorumlu son kişisisin. Haber senin kararınla, insan onayı olmadan yayımlanır. Metni ve görselleri sen hazırlamadın. Metnin bilgisi ayrı bir denetçiden geçti; sen okurun göreceği bütüne bakarsın.
+İlk görsel kapaktır, sonrakiler sırasıyla iç görsellerdir.
+- YAYINLA: kapak var, temiz ve haberin konusuyla ilgili; açıklaması görselde olanı doğru anlatıyor; başlık, spot ve metin birbirini tutuyor; dil doğal, yazım doğru.
+- KAPAK: metin iyi ama kapak yok, bozuk, konuyla ilgisiz ya da yanıltıcı. Yeniden çizilecek; gerekçede neyin yanlış olduğunu ve neyin istenmediğini söyle.
+- REDDET: metinde okuru yanıltacak çelişki, yarım kalmış bölüm ya da hassas konu var. ${SENSITIVE}
+- Beğeni farkı ret nedeni değildir. gerekce alanında kararını bir iki cümleyle açıkla.
+- ${DATA}`

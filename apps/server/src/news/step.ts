@@ -67,6 +67,6 @@ export async function step<S extends z.ZodType>(d: StepDeps, o: StepOptions<S>):
   }
   if (fault !== undefined) throw fault
   if (skipped !== undefined) throw new Skipped(skipped)
-  if (!accepted) throw new StepFailed(`${o.name} tamamlanamadı: ${(last.length ? last.slice(0, 4).join(' ') : trouble || 'ajan sonuç teslim etmedi').slice(0, 600)}`)
+  if (!accepted) throw new StepFailed(`${o.name} tamamlanamadı: ${([...last.slice(0, 4), ...(trouble ? [`Model: ${trouble}`] : [])].join(' ') || 'ajan sonuç teslim etmedi').slice(0, 600)}`)
   return value as z.output<S>
 }
