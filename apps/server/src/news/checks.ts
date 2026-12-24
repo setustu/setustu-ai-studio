@@ -5,8 +5,8 @@ const TAG = /\[\s*(?:C\d+(?:\s*,\s*C\d+)*|BİLİNMİYOR)\s*\]/g
 export const untag = (s: string) => s.replace(new RegExp(`[ \\t]*${TAG.source}`, 'g'), '').replace(/\s+([.,!?…])/g, '$1').trim()
 
 /** 1.500.000, 1,500,000 ve 1500000 aynı sayılır. 12 ve altı denetlenmez (kaynakta yazıyla geçebilir). */
-const numbers = (s: string) => (s.match(/\d+(?:[.,:]\d+)*/g) ?? []).map((n) => n.replace(/[.,:]/g, '').replace(/^0+(?=\d)/, ''))
-const small = (n: string) => Number(n) <= 12
+export const numbers = (s: string) => (s.match(/\d+(?:[.,:]\d+)*/g) ?? []).map((n) => n.replace(/[.,:]/g, '').replace(/^0+(?=\d)/, ''))
+export const small = (n: string) => Number(n) <= 12
 const flat = (s: string) => s.toLowerCase().replace(/[“”«»"]/g, '').replace(/[’‘]/g, "'").replace(/[–—]/g, '-').replace(/\s+/g, ' ').replace(/^[\s.,…]+|[\s.,…]+$/g, '')
 const siteOf = (url: string) => new URL(url).hostname.replace(/^www\./, '').toLowerCase()
 

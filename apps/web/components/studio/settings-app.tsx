@@ -23,6 +23,7 @@ import { MemoryPanel } from './memory-panel'
 import { AppUpdatePanel } from './app-update'
 import { AccountsPanel } from './accounts-panel'
 import { LocalModelsPanel } from './local-models'
+import { MailPanel } from './mail-panel'
 import { OpenrouterPanel } from './openrouter-panel'
 import { forgetModels } from './composer'
 import { BackupPanel } from './backup-status'
@@ -31,7 +32,7 @@ import { ResizableSidebarProvider } from './resize'
 import { AppSidebar } from './sidebar'
 
 /** Tüm kullanıcıları etkileyen bölümler: yalnız yönetici görür. */
-const ADMIN_SECTIONS = new Set(['hesaplar', 'baglanti', 'openrouter', 'katmanlar', 'sinirlar', 'kullanicilar', 'yedekler'])
+const ADMIN_SECTIONS = new Set(['hesaplar', 'baglanti', 'openrouter', 'eposta', 'katmanlar', 'sinirlar', 'kullanicilar', 'yedekler'])
 
 const SECTIONS = [
   { id: 'hesabim', label: 'Hesabım' },
@@ -40,6 +41,7 @@ const SECTIONS = [
   { id: 'hesaplar', label: 'Model hesapları' },
   { id: 'baglanti', label: 'Model bağlantısı' },
   { id: 'openrouter', label: 'OpenRouter' },
+  { id: 'eposta', label: 'E-posta' },
   { id: 'katmanlar', label: 'Model katmanları' },
   { id: 'sinirlar', label: 'Çalışma sınırları' },
   { id: 'yerel-modeller', label: 'Yerel modeller' },
@@ -359,6 +361,10 @@ export function SettingsApp() {
 
                 <Section id="openrouter" title="OpenRouter" description="Ekonomik ve açık modellere tek anahtarla ulaşmak için. Seçtiğin modeller iş başlatırken ve katmanlarda görünür.">
                   <OpenrouterPanel saved={saved} onSaved={(s) => { setSaved(s); forgetModels() }} />
+                </Section>
+
+                <Section id="eposta" title="E-posta" description="Studio’nun e-postaları bu SMTP hesabından gönderilir. Haftalık blog konuları da buradan gider.">
+                  <MailPanel />
                 </Section>
 
                 <Section id="katmanlar" title="Model katmanları" description="İş başlatırken seçilen katmanın ağ geçidinde hangi modele gideceği.">

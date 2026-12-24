@@ -10,6 +10,7 @@ import { filePersistence } from './file-persistence.ts'
 import { SettingsStore, settingsModel } from './settings.ts'
 import { ProjectStore } from './projects.ts'
 import { ScheduleStore } from './schedules.ts'
+import { BlogStore } from './blog/store.ts'
 import { NewsStore } from './news/store.ts'
 import { SocialStore } from './social/store.ts'
 import { FeedbackStore } from './bilge.ts'
@@ -66,6 +67,7 @@ const projects = await ProjectStore.load(env.PROJECTS_FILE ?? here('../../../.da
 const schedules = await ScheduleStore.load(env.SCHEDULES_FILE ?? here('../../../.data/schedules.json'))
 
 const news = await NewsStore.load(env.NEWS_FILE ?? here('../../../.data/news.json'))
+const blog = await BlogStore.load(env.BLOG_FILE ?? here('../../../.data/blog.json'))
 const social = await SocialStore.load(env.SOCIAL_FILE ?? here('../../../.data/social.json'))
 await social.adopt(schedules)
 
@@ -108,7 +110,7 @@ if (authOn) {
 const loopback = ['127.0.0.1', 'localhost', '::1'].includes(env.HOST ?? '127.0.0.1')
 const accounts = env.ACCOUNTS !== 'off' && (auth || loopback) ? new Accounts() : undefined
 
-const { app, scheduler, newsRunner } = createApp({
+const { app, scheduler, newsRunner, blogRunner } = createApp({
   ...(accounts ? { accounts } : {}),
   workspaces: new LocalWorkspaces(),
   ...(auth ? { auth } : {}),
@@ -116,6 +118,8 @@ const { app, scheduler, newsRunner } = createApp({
   projects,
   schedules,
   news,
+  blog,
+  ...(publicUrl ? { publicUrl } : {}),
   social,
   memory,
   search,
@@ -159,6 +163,7 @@ serve({ fetch: app.fetch, hostname: host, port }, () => {
 const tick = () => {
   void scheduler.tick().catch((e) => console.error('Zamanlayıcı:', e))
   void newsRunner.tick().catch((e) => console.error('Haber akışı:', e))
+  void blogRunner.tick().catch((e) => console.error('Blog akışı:', e))
 }
 tick()
 setInterval(tick, 20_000).unref()

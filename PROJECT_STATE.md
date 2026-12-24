@@ -1,5 +1,15 @@
 # Proje Durumu
 
+## Blog akışı ve Studio'nun e-postası (2026-12-24, dal `feat/blog`) · canlıda değil
+- Kullanıcı kararı: setustu.com'da haftada 4 makale, Türkçe ve İngilizce, SEO odaklı; yayını onay ajanı verir. Pazartesi konu listesi e-postayla gider, kullanıcı isterse Studio'da konuyu siler ya da değiştirir. Liste gönderilemezse o hafta yazı çıkmaz.
+- Blog: `apps/server/src/blog/`, ekran `/blog-akisi` (yalnız yönetici), veri `BLOG_FILE` (canlıda `/data/blog.json`). Site anahtarı haber akışıyla ortak. Kapaksız makaleyi site 422 ile çevirir.
+- E-posta: `apps/server/src/mail/mailer.ts` (nodemailer). Şablonlar `mail/templates/*.hbs` (Handlebars): `layout.hbs` logolu ortak düzen, `dugme.hbs` düğme, `blog-konulari` ve `deneme` (HTML + düz metin). Logo iletiye gömülü gider. `bundle.mjs` klasörü `main.mjs`nin yanına kopyalar. Yeni e-posta: iki şablon dosyası + `mailer.ts` içinde `Templates` ve `META` satırı.
+- Ayarlar > E-posta (yalnız yönetici): SMTP hesabı `SETTINGS_FILE` içinde (mod 600). Şifre istemciye dönmez; sunucu ya da kullanıcı adı değişince yeniden istenir. 465 dışında STARTTLS zorunlu. Uçlar `/api/settings/mail` ve `/api/settings/mail/test`.
+- Yayın, SMTP hesabı ve alıcı adresi girilmeden açılamaz.
+- Doğrulama: tsc temiz (shared, server, web); server 156 test geçti (5 Postgres testi atlandı), web 16, shared 4. Paketlenmiş Studio yerelde uydurma verilerle açıldı: ayar kaydı, deneme e-postası (yerel sahte SMTP) ve telefon görünümü denendi. `BlogSite` yerel siteye iki dilde makale yayımladı.
+- Denenmedi: gerçek SMTP hesabı, canlı sunucudan dışarı SMTP bağlantısı, gerçek modellerle makale, iletinin Gmail/Apple Mail/Outlook ve koyu temadaki görünümü.
+- Sıradaki adım: kullanıcı onayıyla site ve Studio'yu yükle (akış kapalı). Kullanıcı SMTP bilgilerini girip deneme e-postası gönderir. "Siteye gönder" kapalıyken bir taslak makale yazdır, oku, sonra akışı aç.
+
 ## Haberde kapak zorunlu (2026-12-24)
 - Neden: 24 Aralık'ta iki haber görselsiz yayımlandı. Görsel ajanı çizim aracını hiç çağırmadan adımı bıraktı, akış da "görselsiz sürüyor" diyerek yayımladı.
 - `apps/server/src/news/cover.ts`: ajan yalnız sahneyi tarif eder; çizdirmeyi, denetletmeyi ve en çok 5 denemeyi kod yapar. HTTP 429'da 3 ve 10 dakika beklenir. Çizim servisi çalışmıyorsa tur durur, konu elenmiş sayılmaz. Kapak denetimden geçmezse haber yayımlanmaz.

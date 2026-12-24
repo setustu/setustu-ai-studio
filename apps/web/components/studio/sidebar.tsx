@@ -1,7 +1,7 @@
 'use client'
 import { useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
-import { CalendarClock, Newspaper, MessageCircle, FolderKanban, Inbox, Languages, LayoutGrid, MoreHorizontal, Pencil, Plus, Search, Settings, Share2, Trash2, Wallet, X } from 'lucide-react'
+import { BookOpenText, CalendarClock, Newspaper, MessageCircle, FolderKanban, Inbox, Languages, LayoutGrid, MoreHorizontal, Pencil, Plus, Search, Settings, Share2, Trash2, Wallet, X } from 'lucide-react'
 import { api, me } from '@/lib/api'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { jobTitle, type Job } from '@setustu/shared'
@@ -29,13 +29,14 @@ interface Props {
   current?: NavPage
 }
 
-export type NavPage = 'settings' | 'projects' | 'schedules' | 'social' | 'news' | 'catalog' | 'usage' | 'bilge'
+export type NavPage = 'settings' | 'projects' | 'schedules' | 'social' | 'news' | 'blog' | 'catalog' | 'usage' | 'bilge'
 
 const NAV: { id: NavPage; href: string; label: string; icon: typeof Settings }[] = [
   { id: 'projects', href: '/projeler', label: 'Projeler', icon: FolderKanban },
   { id: 'schedules', href: '/zamanlanmis', label: 'Zamanlanmış görevler', icon: CalendarClock },
   { id: 'social', href: '/sosyal-medya', label: 'Sosyal medya', icon: Share2 },
   { id: 'news', href: '/haber-akisi', label: 'Haber akışı', icon: Newspaper },
+  { id: 'blog', href: '/blog-akisi', label: 'Blog akışı', icon: BookOpenText },
   { id: 'catalog', href: '/katalog', label: 'Skill kataloğu', icon: LayoutGrid },
   { id: 'usage', href: '/kullanim', label: 'Kullanım', icon: Wallet },
   { id: 'bilge', href: '/bilge', label: 'Bilge çeviri', icon: Languages },
@@ -43,7 +44,7 @@ const NAV: { id: NavPage; href: string; label: string; icon: typeof Settings }[]
 
 export function AppSidebar({ jobs, activeId, onSelect, onNew, onDeleted, onUpdated, current }: Props) {
   const { state } = useSidebar()
-  // Haber akışını ve sosyal medyayı yalnız yönetici görür; giriş kapalıysa (yerel) tek kullanıcı yöneticidir.
+  // Haber ve blog akışını, sosyal medyayı yalnız yönetici görür; giriş kapalıysa (yerel) tek kullanıcı yöneticidir.
   const [admin, setAdmin] = useState(false)
   useEffect(() => { void me().then((m) => setAdmin(!!m && (!m.auth || m.admin === true))) }, [])
   // Arama: başlıkta ve konuşma içeriğinde; yazmayı bırakınca sorgulanır.
@@ -153,7 +154,7 @@ export function AppSidebar({ jobs, activeId, onSelect, onNew, onDeleted, onUpdat
         <SidebarGroup>
           <SidebarGroupLabel>Çalışma alanı</SidebarGroupLabel>
           <SidebarMenu>
-            {NAV.filter((n) => (n.id !== 'news' && n.id !== 'social') || admin).map((n) => (
+            {NAV.filter((n) => (n.id !== 'news' && n.id !== 'blog' && n.id !== 'social') || admin).map((n) => (
               <SidebarMenuItem key={n.id}>
                 <SidebarMenuButton asChild tooltip={n.label} isActive={current === n.id} {...(current === n.id ? { 'aria-current': 'page' as const } : {})}>
                   <Link href={n.href}><n.icon /><span>{n.label}</span></Link>

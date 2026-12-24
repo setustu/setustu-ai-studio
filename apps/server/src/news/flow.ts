@@ -15,6 +15,7 @@ import type { Registry } from '@setustu/skills'
 import { barProblems, carriedAttribution, chartProblems, dossierProblems, draftProblems, haberMd, plainText, styleNotes, trValue, untag } from './checks.ts'
 import { harvest, newsKey, Robots, type Download, type FeedItem } from './feeds.ts'
 import * as P from './prompts.ts'
+import { pageOpener } from './opener.ts'
 import { makeCover, patient, type Wait } from './cover.ts'
 import type { MissingCover, NewsSite, SiteStory } from './site.ts'
 import { NEWS_SOURCES, type NewsSource } from './sources.ts'
@@ -177,24 +178,7 @@ async function story(d: FlowDeps, c: RunContext, deps: StepDeps, s: StoryInput):
 
   // Açılan sayfalar bu haber boyunca saklanır: kapılar iddiayı bu metinle karşılaştırır, denetçi aynı metni okur.
   const pages = new Map<string, string>()
-  const opener = (opened: Set<string>, limit: number): Tool => ({
-    name: 'open_url', description: 'Herkese açık bir sayfayı açar; başlığını, metnini ve bağlantılarını döndürür. Yalnız okur.',
-    parameters: { type: 'object', properties: { url: { type: 'string' } }, required: ['url'] },
-    run: async (i) => {
-      const url = String(i.url)
-      if (pages.has(url)) { opened.add(url); return pages.get(url)!.slice(0, 30_000) }
-      if (opened.size >= limit) throw new Error(`En çok ${limit} sayfa açılabilir.`)
-      if (!await s.robots.allowed(url)) throw new Error('Bu site yapay zekâ botlarına kapalı; başka bir kaynak bul.')
-      const v = await (d.open ?? visit)(url)
-      c.emit({ type: 'browse', url: v.url, finalUrl: v.finalUrl, status: v.status, title: v.title, text: v.text.slice(0, 2000), links: [], frameable: v.frameable })
-      if (v.status >= 400) throw new Error(`Sayfa açılmadı (HTTP ${v.status}).`)
-      if (v.finalUrl !== url && !await s.robots.allowed(v.finalUrl)) throw new Error('Yönlendirilen site yapay zekâ botlarına kapalı; başka bir kaynak bul.')
-      const text = `Adres: ${v.finalUrl}\nBaşlık: ${v.title}\n--- metin ---\n${v.text}`
-      // Adres yönlense de ajan hangi adresi yazarsa yazsın aynı metin bulunur.
-      for (const u of new Set([url, v.finalUrl])) { pages.set(u, text); opened.add(u) }
-      return `${text.slice(0, 30_000)}\n--- bağlantılar ---\n${v.links.map((l) => `- ${l.text}: ${l.href}`).join('\n')}`
-    },
-  })
+  const opener = pageOpener({ pages, robots: s.robots, open: d.open ?? visit, emit: c.emit })
   const search: Tool = {
     name: 'kayit_ara', description: 'Taranan haber akışlarında başlık ve özet arar.', parameters: { type: 'object', properties: { sorgu: { type: 'string' } }, required: ['sorgu'] },
     run: async (i) => {
