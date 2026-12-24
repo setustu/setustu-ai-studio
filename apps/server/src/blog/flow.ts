@@ -100,6 +100,12 @@ const version = (v: BlogDraft, alt: string): SiteVersion => ({
   title: untag(v.baslik), slug: v.adres, excerpt: untag(v.ozet), tags: v.etiketler.map(untag), coverAlt: alt,
   body: v.govde.map((b) => (b.tur === 'liste' ? { type: 'list', items: b.maddeler.map(untag) } : { type: b.tur === 'arabaslik' ? 'heading' : 'paragraph', text: untag(b.metin) })),
 })
+/** Yazıda gerçekten dayanılan kaynaklar: metindeki [C1] işaretlerinin defterdeki kaynakları. */
+export function usedSources(v: BlogDraft, d: BlogDossier): BlogDossier['kaynaklar'] {
+  const claims = new Set([v.baslik, v.ozet, ...v.govde.flatMap(blockTexts)].join('\n').match(/\bC\d+\b/g) ?? [])
+  const ids = new Set(d.iddialar.filter((c) => claims.has(c.id)).flatMap((c) => c.kaynaklar))
+  return d.kaynaklar.filter((k) => ids.has(k.id))
+}
 const clean = (v: BlogDraft): BlogDraft => ({ ...v, baslik: untag(v.baslik), ozet: untag(v.ozet), govde: v.govde.map((b) => (b.tur === 'liste' ? { ...b, maddeler: b.maddeler.map(untag) } : { ...b, metin: untag(b.metin) })) })
 const findings = (r: NewsReview) => r.bulgular.map((b) => `- ${b.yer}: ${b.sorun}${b.oneri ? ` Öneri: ${b.oneri}` : ''}`).join('\n')
 const verdictRules = (v: NewsReview) => [
@@ -213,7 +219,7 @@ export async function writeBlog(d: BlogDeps, c: BlogContext, topic: BlogTopic): 
   }
   const article = {
     area: topic.area, tr: version(tr, front.alt), en: version(en, front.altEn),
-    sources: own ? [] : dossier.kaynaklar.map((k) => ({ title: k.baslik, publisher: k.yayinci, url: k.url, primary: k.tur === 'birincil' })),
+    sources: own ? [] : usedSources(tr, dossier).map((k) => ({ title: k.baslik, publisher: k.yayinci, url: k.url, primary: k.tur === 'birincil' })),
   }
   await save('makale.json', JSON.stringify(article, null, 2))
   if (!d.site) { say(`Taslak hazır, yayımlanmadı: ${item.title}\n${wordsOf(tr)} sözcük, ${new Set(tr.govde.flatMap(blockTexts).join(' ').match(/\]\(/g) ?? []).size ? 'iç bağlantılı' : 'bağlantısız'}.`); at(5); return item }

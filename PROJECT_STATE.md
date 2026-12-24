@@ -1,14 +1,16 @@
 # Proje Durumu
 
-## Blog akışı ve Studio'nun e-postası (2026-12-24, dal `feat/blog`) · canlıda değil
+## Blog akışı ve Studio'nun e-postası (2026-12-24) · canlıda, akış kapalı
 - Kullanıcı kararı: setustu.com'da haftada 4 makale, Türkçe ve İngilizce, SEO odaklı; yayını onay ajanı verir. Pazartesi konu listesi e-postayla gider, kullanıcı isterse Studio'da konuyu siler ya da değiştirir. Liste gönderilemezse o hafta yazı çıkmaz.
 - Blog: `apps/server/src/blog/`, ekran `/blog-akisi` (yalnız yönetici), veri `BLOG_FILE` (canlıda `/data/blog.json`). Site anahtarı haber akışıyla ortak. Kapaksız makaleyi site 422 ile çevirir.
 - E-posta: `apps/server/src/mail/mailer.ts` (nodemailer). Şablonlar `mail/templates/*.hbs` (Handlebars): `layout.hbs` logolu ortak düzen, `dugme.hbs` düğme, `blog-konulari` ve `deneme` (HTML + düz metin). Logo iletiye gömülü gider. `bundle.mjs` klasörü `main.mjs`nin yanına kopyalar. Yeni e-posta: iki şablon dosyası + `mailer.ts` içinde `Templates` ve `META` satırı.
 - Ayarlar > E-posta (yalnız yönetici): SMTP hesabı `SETTINGS_FILE` içinde (mod 600). Şifre istemciye dönmez; sunucu ya da kullanıcı adı değişince yeniden istenir. 465 dışında STARTTLS zorunlu. Uçlar `/api/settings/mail` ve `/api/settings/mail/test`.
 - Yayın, SMTP hesabı ve alıcı adresi girilmeden açılamaz.
-- Doğrulama: tsc temiz (shared, server, web); server 156 test geçti (5 Postgres testi atlandı), web 16, shared 4. Paketlenmiş Studio yerelde uydurma verilerle açıldı: ayar kaydı, deneme e-postası (yerel sahte SMTP) ve telefon görünümü denendi. `BlogSite` yerel siteye iki dilde makale yayımladı.
-- Denenmedi: gerçek SMTP hesabı, canlı sunucudan dışarı SMTP bağlantısı, gerçek modellerle makale, iletinin Gmail/Apple Mail/Outlook ve koyu temadaki görünümü.
-- Sıradaki adım: kullanıcı onayıyla site ve Studio'yu yükle (akış kapalı). Kullanıcı SMTP bilgilerini girip deneme e-postası gönderir. "Siteye gönder" kapalıyken bir taslak makale yazdır, oku, sonra akışı aç.
+- Doğrulama: tsc temiz (shared, server, web); server 157 test geçti (5 Postgres testi atlandı), web 16, shared 4. Paketlenmiş Studio yerelde uydurma verilerle açıldı: ayar kaydı, deneme e-postası (yerel sahte SMTP) ve telefon görünümü denendi. `BlogSite` yerel siteye iki dilde makale yayımladı.
+- Canlı deneme (24 Aralık): SMTP hesabını kullanıcı girdi, deneme e-postasını posta sunucusu kabul etti. Gerçek modellerle konu listesi hazırlandı; bir makale Türkçe ve İngilizce taslak olarak yazıldı (siteye gönderilmedi). Metin okundu, birkaç iddia asıl kaynakla karşılaştırıldı, sitenin yayın kurallarından geçti, kapak uygun.
+- Denemeden sonra düzeltildi, aynı gece canlıya yüklendi: kaynak listesine yalnız metinde dayanılan kaynaklar girer (`usedSources`), kurum adı kendi dilinde yazılır, denetçi setustu.com bağlantılarını "açılmadı" diye bulgu saymaz.
+- Denenmedi: canlı siteye gerçek makale yayını, gerçek konu e-postası, düzeltmelerden sonra yeni bir makale, iletinin Outlook ve koyu temadaki görünümü.
+- Sıradaki adım: kullanıcı Blog akışı sayfasına alıcı adresini yazar; onayıyla "Siteye gönder", "Otomatik çalışsın" ve site panelindeki Otomatik blog açılır. Geri dönüş: imaj `setustu-studio:onceki-blog`.
 
 ## Haberde kapak zorunlu (2026-12-24)
 - Neden: 24 Aralık'ta iki haber görselsiz yayımlandı. Görsel ajanı çizim aracını hiç çağırmadan adımı bıraktı, akış da "görselsiz sürüyor" diyerek yayımladı.

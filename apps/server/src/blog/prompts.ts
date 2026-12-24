@@ -37,6 +37,7 @@ ${own ? '- Konu Setüstü\'nün kendi işi: yalnız sana verilen site sayfaları
 - iddialar: her biri açtığın sayfada gerçekten yazan tek bir olgu; Türkçe ve kendi sözcüklerinle. Sayı, ad, tarih ve kesinlik derecesi kaynaktaki gibi kalır. Tarihi önemli bilgide yılı da yaz.
 - iskelet: okurun sorusuna cevap veren 4-8 bölüm; her bölümün görevi tek cümle. Bölüm başlıklarının bir kısmı okurun soracağı soru olsun. Birinde yöntemin sınırı ya da sık yapılan hata anlatılsın.
 - ana_fikir: okurun aklında kalacak tek cümle.
+- yayinci: kurumun kendi dilindeki adı (örnek: National Cyber Security Centre). Türkçe karşılık ya da açıklama ekleme; aynı liste İngilizce sayfada da görünür.
 - Yeterli kaynak bulamazsan atla.
 - ${LIMITS}
 - ${DATA}
@@ -58,6 +59,7 @@ ${voice}
 --- ses sonu ---${skill('blog-writing', s.blog)}${skill('human-writing', s.human)}${skill('seo-geo-content', s.seo)}`
 
 export const reviewSystem = (contentReview: string) => `setustu.com blogunun yayın öncesi denetçisisin. Yazıyı sen yazmadın ve ona güvenmiyorsun.
+- setustu.com bağlantılarının adresi kodla doğrulandı; açmaya çalışma ve açılmadığını bulgu yazma.
 - Listedeki kaynakların hepsini open_url ile kendin aç; yazıdaki her olguyu, sayıyı, adı ve neden-sonuç bağını sayfayla karşılaştır.
 - Bulgular: kaynakta olmayan ya da çarpıtılmış bilgi, yanlış ya da eskimiş öneri, okura zarar verebilecek tavsiye, dayanaksız kesinlik, uydurma deneyim, reklam dili, başlığın sorusuna cevap vermeyen yazı, tekrar, boş paragraf, anlaşılmayan cümle, ilgisiz iç bağlantı.
 - Kaynak istemeyen genel mesleki açıklama doğruysa bulgu değildir.
