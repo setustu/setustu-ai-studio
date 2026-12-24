@@ -11,6 +11,7 @@ import { SettingsStore, settingsModel } from './settings.ts'
 import { ProjectStore } from './projects.ts'
 import { ScheduleStore } from './schedules.ts'
 import { NewsStore } from './news/store.ts'
+import { SocialStore } from './social/store.ts'
 import { FeedbackStore } from './bilge.ts'
 import { MemoryStore } from './memory.ts'
 import { backfill, SearchIndex } from './recall.ts'
@@ -65,6 +66,8 @@ const projects = await ProjectStore.load(env.PROJECTS_FILE ?? here('../../../.da
 const schedules = await ScheduleStore.load(env.SCHEDULES_FILE ?? here('../../../.data/schedules.json'))
 
 const news = await NewsStore.load(env.NEWS_FILE ?? here('../../../.data/news.json'))
+const social = await SocialStore.load(env.SOCIAL_FILE ?? here('../../../.data/social.json'))
+await social.adopt(schedules)
 
 // Canlı tarayıcı: Chromium ilk kullanımda başlar (Playwright önbelleğindeki sürüm). BROWSER=off kapatır.
 // BROWSER_WS verilirse ayrı konteynerdeki Chromium'a bağlanır; onun internete tek çıkışı BROWSER_EGRESS_HOST'ta dinleyen vekildir.
@@ -113,6 +116,7 @@ const { app, scheduler, newsRunner } = createApp({
   projects,
   schedules,
   news,
+  social,
   memory,
   search,
   bilge: { feedback: bilgeFeedback, ...(env.BILGE_MODEL ? { model: env.BILGE_MODEL } : {}) },

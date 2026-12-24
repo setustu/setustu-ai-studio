@@ -4,6 +4,7 @@ import {
   ApprovalDecision, BilgeFeedback, BilgeFeedbackInput, BilgeStatus, BilgeTranslateRequest, BilgeTranslation, type BilgeTarget, MemoryFact, OpenrouterModel, BrowsePage, type Permission, BrowseRequest, ConnectionTest, CreateJobRequest, CreateProject, ModelList, UpdateJobRequest, FileEntry, Job, Project, SendMessageRequest, SendMessageResult, Schedule, ScheduleInput, type UpdateSchedule, Settings, Upload, SettingsUpdate, SkillDetail, SkillSummary, UpdateProject,
 } from './schemas.ts'
 import { NewsState, type NewsUpdate } from './news.ts'
+import { SocialState, type SocialAccountInput, type SocialAccountUpdate } from './social.ts'
 
 export interface StudioClient {
   skills(): Promise<SkillSummary[]>
@@ -24,6 +25,11 @@ export interface StudioClient {
   runSchedule(id: string): Promise<{ jobId: string }>
   /** Haber akışı (yönetici). Hata durumunda sunucunun mesajını taşıyan Error fırlatılır. */
   news(): Promise<NewsState>
+  social(): Promise<SocialState>
+  createSocialAccount(a: SocialAccountInput): Promise<SocialState>
+  updateSocialAccount(id: string, u: SocialAccountUpdate): Promise<SocialState>
+  deleteSocialAccount(id: string): Promise<SocialState>
+  runSocialAccount(id: string): Promise<{ jobId: string }>
   updateNews(u: NewsUpdate): Promise<NewsState>
   /** Takvimi beklemeden bir tur başlatır. */
   runNews(count: number): Promise<{ jobId: string }>
@@ -104,6 +110,11 @@ export function createClient(baseUrl: string, fetchImpl: typeof fetch = fetch): 
     updateProject: (id, p) => call(`/api/projects/${encodeURIComponent(id)}`, Project, { method: 'PATCH', body: JSON.stringify(UpdateProject.parse(p)) }),
     deleteProject: async (id) => { await call(`/api/projects/${encodeURIComponent(id)}`, Ok, { method: 'DELETE' }) },
     news: () => say('/api/news', NewsState),
+    social: () => say('/api/social', SocialState),
+    createSocialAccount: (a) => say('/api/social/accounts', SocialState, post(a)),
+    updateSocialAccount: (id, u) => say(`/api/social/accounts/${encodeURIComponent(id)}`, SocialState, { method: 'PATCH', body: JSON.stringify(u) }),
+    deleteSocialAccount: (id) => say(`/api/social/accounts/${encodeURIComponent(id)}`, SocialState, { method: 'DELETE' }),
+    runSocialAccount: (id) => say(`/api/social/accounts/${encodeURIComponent(id)}/run`, z.object({ jobId: z.string() }), post({})),
     updateNews: (u) => say('/api/news', NewsState, { method: 'PATCH', body: JSON.stringify(u) }),
     runNews: (count) => say('/api/news/run', z.object({ jobId: z.string() }), post({ count })),
     schedules: () => say('/api/schedules', z.array(Schedule)),

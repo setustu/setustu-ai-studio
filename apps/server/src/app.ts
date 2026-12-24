@@ -10,7 +10,7 @@ import { extname, join } from 'node:path'
 import { Hono, type Context } from 'hono'
 import { cors } from 'hono/cors'
 import { streamSSE } from 'hono/streaming'
-import { NewsRunRequest, NewsUpdate, ApprovalDecision, BilgeFeedbackInput, BilgeTranslateRequest, BrowserAction, BrowseRequest, CreateJobRequest, RegisterWorkspaces, SetPermission, CreateProject, SendMessageRequest, SettingsUpdate, UpdateJobRequest, UpdateProject, UpdateSchedule, ScheduleInput, ModelName, type Schedule, type ModelList, type OpenrouterModel, type JobEvent, type JobMode, type Tier } from '@setustu/shared'
+import { NewsRunRequest, NewsUpdate, SocialAccountInput, SocialAccountUpdate, SOCIAL_PLATFORM_LABEL, VIDEO_PLATFORMS, type SocialAccountRecord, ApprovalDecision, BilgeFeedbackInput, BilgeTranslateRequest, BrowserAction, BrowseRequest, CreateJobRequest, RegisterWorkspaces, SetPermission, CreateProject, SendMessageRequest, SettingsUpdate, UpdateJobRequest, UpdateProject, UpdateSchedule, ScheduleInput, ModelName, type Schedule, type ModelList, type OpenrouterModel, type JobEvent, type JobMode, type Tier } from '@setustu/shared'
 import type { Registry } from '@setustu/skills'
 import { getConnInfo } from '@hono/node-server/conninfo'
 import type { DesktopBrowsers } from './desktop.ts'
@@ -21,6 +21,8 @@ import { runNews } from './news/flow.ts'
 import { NewsRunner } from './news/runner.ts'
 import { NewsSite } from './news/site.ts'
 import { NewsStore } from './news/store.ts'
+import { runSocial } from './social/flow.ts'
+import { SocialStore, syncSchedule } from './social/store.ts'
 import { MAX_PER_USER, nextRun, REOPENED, Scheduler, ScheduleStore } from './schedules.ts'
 import { BILGE_DEFAULT_MODEL, BilgeError, exportMarkdown, FeedbackStore, translate as bilgeTranslate } from './bilge.ts'
 import {
@@ -64,6 +66,8 @@ export interface Deps {
   schedules?: ScheduleStore
   /** Haber akışının ayarları ve geçmişi. */
   news?: NewsStore
+  /** Sosyal medya hesapları ve gönderi geçmişi. */
+  social?: SocialStore
   /** Canlı tarayıcı; verilmezse panel yalnız okuma görünümünü kullanır. */
   browsers?: RemoteBrowsers
   /** Masaüstü uygulamasının gömülü tarayıcısı; bağlıyken ajan onu kullanır. */
@@ -159,6 +163,7 @@ export function createApp(d: Deps) {
   const projects = d.projects ?? ProjectStore.memory()
   const schedules = d.schedules ?? ScheduleStore.memory()
   const news = d.news ?? new NewsStore()
+  const social = d.social ?? new SocialStore()
   const states = new Map<string, RunState>()
   const state = (id: string): RunState => {
     let s = states.get(id)
@@ -725,6 +730,11 @@ const ASK_TOOLS = new Set(['write_file', 'generate_image', 'run_command', 'run_s
     status: async (id) => (await store.get(id))?.status,
     ownerExists: (o) => !d.auth || !o || d.auth.store.users().some((u) => u.email === o),
     start: async (s) => {
+      if (s.flow === 'social') {
+        const account = s.accountId ? social.account(s.accountId) : undefined
+        if (!account) throw new Error('Görevin sosyal medya hesabı yok. Hesabı Sosyal medya sayfasından ekleyin.')
+        return startSocial(account, s.ownerId, true)
+      }
       if (s.skill && !d.registry.get(s.skill)) throw new Error(`"${s.skill}" skill'i artık yok.`)
       const project = s.projectId ? projects.get(s.projectId, ownerOf(s.ownerId)) : undefined
       if (s.projectId && !project) throw new Error('Görevin projesi silinmiş.')
@@ -753,6 +763,7 @@ const ASK_TOOLS = new Set(['write_file', 'generate_image', 'run_command', 'run_s
   app.post('/api/schedules', async (c) => {
     const parsed = ScheduleInput.safeParse(await c.req.json().catch(() => null))
     if (!parsed.success) return c.json({ error: parsed.error.issues[0]?.message ?? 'Geçersiz istek' }, 400)
+    if (parsed.data.flow) return c.json({ error: 'Sosyal medya görevleri Sosyal medya sayfasındaki hesaptan açılır.' }, 400)
     const problem = checkSchedule(parsed.data, me(c))
     if (problem) return c.json({ error: problem }, 400)
     if (schedules.list(me(c)).length >= MAX_PER_USER) return c.json({ error: `En çok ${MAX_PER_USER} zamanlanmış görev olabilir.` }, 400)
@@ -768,6 +779,8 @@ const ASK_TOOLS = new Set(['write_file', 'generate_image', 'run_command', 'run_s
     if (!parsed.success) return c.json({ error: toggle ? 'Geçersiz istek' : parsed.error.issues[0]?.message ?? 'Geçersiz istek' }, 400)
     const off = 'enabled' in parsed.data && !parsed.data.enabled
     const next: ScheduleInput = 'enabled' in parsed.data ? cur : parsed.data
+    if (cur.flow && !isAdmin(c)) return adminOnly(c)
+    if (!('enabled' in parsed.data) && (cur.flow || parsed.data.flow)) return c.json({ error: 'Bu görev Sosyal medya sayfasındaki hesaptan düzenlenir.' }, 400)
     const problem = off ? null : checkSchedule(next, ownerOf(cur.ownerId))
     if (problem) return c.json({ error: problem }, 400)
     const enabled = 'enabled' in parsed.data ? parsed.data.enabled : cur.enabled || !!cur.pausedReason || cur.repeat.kind === 'once'
@@ -780,6 +793,7 @@ const ASK_TOOLS = new Set(['write_file', 'generate_image', 'run_command', 'run_s
   app.delete('/api/schedules/:id', async (c) => {
     const s = schedules.get(c.req.param('id'), me(c))
     if (!s) return c.json({ error: 'Bulunamadı' }, 404)
+    if (s.accountId && social.account(s.accountId)) return c.json({ error: 'Bu görev bir sosyal medya hesabına bağlı. Durdurmak için hesabı Sosyal medya sayfasından kapatın.' }, 400)
     await schedules.remove(s.id)
     return c.json({ ok: true as const })
   })
@@ -791,58 +805,150 @@ const ASK_TOOLS = new Set(['write_file', 'generate_image', 'run_command', 'run_s
     return 'jobId' in r ? c.json(r, 201) : c.json({ error: r.note }, 409)
   })
 
+  /** Kodla yönetilen akışı normal bir iş olarak açar: iş listesinde canlı izlenir, durdurulabilir, bitince konuşma sürer. */
+  function flowJob<T>(o: { task: string; title: string; ownerId: string | null; work(c: { jobId: string; jobDir: string; signal: AbortSignal; now: number; emit(e: JobEvent): void }): Promise<T> }): { jobId: string; result: Promise<T> } {
+    const now = Date.now()
+    const id = store.create(o.task, 'd', 'work', null, 'auto', null, o.ownerId, null).id
+    store.update(id, { title: `${o.title} · ${new Intl.DateTimeFormat('tr-TR', { timeZone: 'Europe/Istanbul', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' }).format(now)}`.slice(0, 200) })
+    store.emit(id, { type: 'user_message', content: o.task })
+    const s = state(id)
+    s.running = true
+    s.controller = new AbortController()
+    const signal = s.controller.signal
+    const said: string[] = []
+    const result = (async () => {
+      store.setStatus(id, 'running')
+      try {
+        await mkdir(jobDir(id), { recursive: true })
+        const r = await o.work({ jobId: id, jobDir: jobDir(id), signal, now, emit: (e) => { if (e.type === 'message') said.push(e.content); if (!s.deleted) store.emit(id, e) } })
+        if (!s.deleted) store.setStatus(id, 'done')
+        return r
+      } catch (e) {
+        const stopped = signal.aborted
+        if (!s.deleted) {
+          if (!stopped) store.emit(id, { type: 'error', message: e instanceof Error ? e.message : String(e) })
+          store.setStatus(id, stopped ? 'cancelled' : 'failed')
+        }
+        throw stopped ? new DOMException('Durduruldu', 'AbortError') : e
+      } finally {
+        s.running = false
+        s.controller = undefined
+        if (!s.deleted) {
+          // Tur bitince kullanıcı aynı işte konuşmayı sürdürebilsin.
+          s.history = [{ role: 'system', content: systemPrompt(d.registry.list()) }, { role: 'user', content: o.task }, { role: 'assistant', content: said.join('\n\n') || 'Tur başlamadan durdu.' }]
+          await d.persistence?.saveHistory(id, s.history).catch(() => {})
+          void reindex(id).catch(() => {})
+          const late = s.inbox.splice(0).map((m) => (typeof m === 'string' ? m : m.content))
+          if (late.length) run(id, late.join('\n\n'), 'd')
+        }
+      }
+    })()
+    return { jobId: id, result }
+  }
+
+  // Sosyal medya akışı: zamanı hesaba bağlı görev verir, her çalışma bir gönderi çıkarır.
+  const socialBusy = new Set<string>()
+  /** Aynı saatteki hesaplar sırayla hazırlanır; görsel ve model sınırları birlikte zorlanmasın. */
+  let socialLine: Promise<unknown> = Promise.resolve()
+  /** Platform görseli kendisi indirir: yayın süresince tahmin edilemez bir adreste, girişsiz durur ve sonra kalkar. */
+  const hosted = new Map<string, Uint8Array>()
+  app.get('/sosyal-gorsel/:file', (c) => {
+    const b = hosted.get(c.req.param('file'))
+    return b ? c.body(new Uint8Array(b), 200, { 'content-type': 'image/jpeg', 'cache-control': 'no-store', 'x-robots-tag': 'noindex' }) : c.json({ error: 'Bulunamadı' }, 404)
+  })
+  async function startSocial(a: SocialAccountRecord, ownerId: string | null, mayPublish: boolean): Promise<string> {
+    if (d.auth && !d.auth.store.users().some((u) => u.email === ownerId && u.admin)) throw new Error('Sosyal medya görevini yalnız yönetici çalıştırabilir.')
+    if (VIDEO_PLATFORMS.includes(a.platform)) throw new Error('Bu platform için gönderi hazırlanamıyor: Studio henüz video üretmiyor.')
+    if (socialBusy.has(a.id)) throw new Error('Bu hesap için bir gönderi zaten hazırlanıyor.')
+    if (!d.settings) throw new Error('Görsel servisi bu sunucuda kapalı.')
+    const settings = d.settings
+    const name = `${a.brand?.name ?? 'Setüstü'} · ${SOCIAL_PLATFORM_LABEL[a.platform]} @${a.handle}`
+    const base = d.auth?.publicUrl?.replace(/\/$/, '')
+    const before = socialLine
+    socialBusy.add(a.id)
+    const { jobId, result } = flowJob({
+      task: `${name} için gönderi hazırla${mayPublish && a.method === 'otomatik' ? ' ve yayımla' : ' (taslak)'}.${a.guidance ? `\n\n${a.guidance}` : ''}`, title: name, ownerId,
+      work: async (c) => {
+        await Promise.race([before, new Promise((r) => { c.signal.addEventListener('abort', r, { once: true }) })])
+        c.signal.throwIfAborted()
+        // Sırada beklerken hesap değişmiş ya da kapatılmış olabilir.
+        const account = social.account(a.id)
+        if (!account) throw new Error('Hesap silinmiş.')
+        const target = mayPublish && schedules.list().some((s) => s.accountId === account.id && s.enabled) ? await social.target(account, d.fetchImpl) : null
+        if (target && !base) throw new Error('Yayın için sunucunun herkese açık adresi (PUBLIC_URL) gerekli.')
+        return runSocial({
+          store: social, account, registry: d.registry, model: d.model, patterns: prosePatterns, news: news.data.items, siteUrl: news.data.siteUrl,
+          image: settingsImages(settings, d.fetchImpl), finish: imageFinisher(), preview: imagePreview(),
+          ...(target ? { publish: { target, host: (b: Uint8Array) => {
+            const file = `${randomUUID().replaceAll('-', '')}.jpg`
+            hosted.set(file, b)
+            return { url: `${base}/sosyal-gorsel/${file}`, close: () => { hosted.delete(file) } }
+          } } } : {}),
+        }, c)
+      },
+    })
+    const done = result.catch(() => {}).finally(() => { socialBusy.delete(a.id) })
+    // Sıradayken durdurulan iş, önündekini beklemeden biter; sonraki yine de öndekini beklemeli.
+    socialLine = Promise.all([before, done])
+    return jobId
+  }
+  app.use('/api/social/*', async (c, next) => (isAdmin(c) ? next() : adminOnly(c)))
+  const socialView = () => social.view(schedules.list())
+  app.get('/api/social', (c) => c.json(socialView()))
+  app.post('/api/social/accounts', async (c) => {
+    const parsed = SocialAccountInput.safeParse(await c.req.json().catch(() => null))
+    if (!parsed.success) return c.json({ error: parsed.error.issues[0]?.message ?? 'Geçersiz istek' }, 400)
+    try { await social.save(parsed.data) } catch (e) { return c.json({ error: (e as Error).message }, 400) }
+    return c.json(socialView(), 201)
+  })
+  app.patch('/api/social/accounts/:id', async (c) => {
+    const cur = social.account(c.req.param('id'))
+    if (!cur) return c.json({ error: 'Bulunamadı' }, 404)
+    const body: unknown = await c.req.json().catch(() => null)
+    // Aç/kapat, anahtar ve tam düzenleme ayrı doğrulanır ki hata metni anlaşılır olsun.
+    const small = body !== null && typeof body === 'object' && ('active' in body || 'token' in body)
+    const parsed = (small ? SocialAccountUpdate : SocialAccountInput).safeParse(body)
+    if (!parsed.success) return c.json({ error: small ? 'Geçersiz istek' : parsed.error.issues[0]?.message ?? 'Geçersiz istek' }, 400)
+    const u = parsed.data
+    const active = schedules.list().some((s) => s.accountId === cur.id && s.enabled)
+    try {
+      if ('active' in u) await syncSchedule(schedules, cur, u.active, me(c).id)
+      else if ('token' in u) await social.connect(cur, u.token, d.fetchImpl)
+      else {
+        const a = await social.save(u, cur.id)
+        await syncSchedule(schedules, a, active && !VIDEO_PLATFORMS.includes(a.platform), me(c).id)
+      }
+    } catch (e) { return c.json({ error: (e as Error).message }, 400) }
+    return c.json(socialView())
+  })
+  app.delete('/api/social/accounts/:id', async (c) => {
+    const cur = social.account(c.req.param('id'))
+    if (!cur) return c.json({ error: 'Bulunamadı' }, 404)
+    for (const s of schedules.list().filter((x) => x.accountId === cur.id)) await schedules.remove(s.id)
+    await social.remove(cur.id)
+    return c.json(socialView())
+  })
+  /** Takvimi beklemeden bir taslak hazırlar; hesap otomatik olsa da yayımlamaz. */
+  app.post('/api/social/accounts/:id/run', async (c) => {
+    const cur = social.account(c.req.param('id'))
+    if (!cur) return c.json({ error: 'Bulunamadı' }, 404)
+    try { return c.json({ jobId: await startSocial(cur, me(c).id, false) }, 201) } catch (e) { return c.json({ error: (e as Error).message }, 409) }
+  })
+
   // Haber akışı: turlar kodla yönetilen bir iştir, iş listesinde canlı izlenir. Yalnız yönetici görür ve değiştirir.
   const newsRunner = new NewsRunner({
     store: news,
     ownerExists: (o) => !d.auth || !o || d.auth.store.users().some((u) => u.email === o),
     start: ({ count, stretch }) => {
-      const now = Date.now()
       const { publish, siteUrl, key, ownerId } = news.data
-      const task = `Haber turu: ${count} haber hazırla${publish ? ' ve siteye gönder' : ' (taslak)'}.`
-      const job = store.create(task, 'd', 'work', null, 'auto', null, ownerId, null)
-      const id = job.id
-      store.update(id, { title: `Haber turu · ${new Intl.DateTimeFormat('tr-TR', { timeZone: 'Europe/Istanbul', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' }).format(now)}` })
-      store.emit(id, { type: 'user_message', content: task })
-      const s = state(id)
-      s.running = true
-      s.controller = new AbortController()
-      const signal = s.controller.signal
-      const said: string[] = []
-      const result = (async () => {
-        store.setStatus(id, 'running')
-        try {
-          await mkdir(jobDir(id), { recursive: true })
-          const r = await runNews({
-            store: news, registry: d.registry, model: d.model, sandbox: d.sandbox, patterns: prosePatterns, preview: imagePreview(),
-            ...(d.settings ? { image: settingsImages(d.settings, d.fetchImpl) } : {}),
-            ...(publish ? { site: new NewsSite(siteUrl, key, d.fetchImpl) } : {}),
-          }, {
-            jobId: id, jobDir: jobDir(id), signal, now, count, stretch,
-            emit: (e) => { if (e.type === 'message') said.push(e.content); if (!s.deleted) store.emit(id, e) },
-          })
-          if (!s.deleted) store.setStatus(id, 'done')
-          return r
-        } catch (e) {
-          const stopped = signal.aborted
-          if (!s.deleted) {
-            if (!stopped) store.emit(id, { type: 'error', message: e instanceof Error ? e.message : String(e) })
-            store.setStatus(id, stopped ? 'cancelled' : 'failed')
-          }
-          throw stopped ? new DOMException('Durduruldu', 'AbortError') : e
-        } finally {
-          s.running = false
-          s.controller = undefined
-          if (!s.deleted) {
-            // Tur bitince kullanıcı aynı işte konuşmayı sürdürebilsin.
-            s.history = [{ role: 'system', content: systemPrompt(d.registry.list()) }, { role: 'user', content: task }, { role: 'assistant', content: said.join('\n\n') || 'Tur başlamadan durdu.' }]
-            await d.persistence?.saveHistory(id, s.history).catch(() => {})
-            void reindex(id).catch(() => {})
-            const late = s.inbox.splice(0).map((m) => (typeof m === 'string' ? m : m.content))
-            if (late.length) run(id, late.join('\n\n'), 'd')
-          }
-        }
-      })()
-      return { jobId: id, result }
+      return flowJob({
+        task: `Haber turu: ${count} haber hazırla${publish ? ' ve siteye gönder' : ' (taslak)'}.`, title: 'Haber turu', ownerId,
+        work: (c) => runNews({
+          store: news, registry: d.registry, model: d.model, sandbox: d.sandbox, patterns: prosePatterns, preview: imagePreview(),
+          ...(d.settings ? { image: settingsImages(d.settings, d.fetchImpl) } : {}),
+          ...(publish ? { site: new NewsSite(siteUrl, key, d.fetchImpl) } : {}),
+        }, { ...c, count, stretch }),
+      })
     },
   })
   app.use('/api/news', async (c, next) => (isAdmin(c) ? next() : adminOnly(c)))

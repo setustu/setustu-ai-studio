@@ -361,6 +361,8 @@ export type MemoryFact = z.infer<typeof MemoryFact>
 const isTimeZone = (tz: string): boolean => { try { new Intl.DateTimeFormat('en', { timeZone: tz }); return true } catch { return false } }
 const isDate = (s: string): boolean => { const d = new Date(`${s}T00:00:00Z`); return !Number.isNaN(d.getTime()) && d.toISOString().startsWith(s) }
 
+const CLOCK = /^([01]\d|2[0-3]):[0-5]\d$/
+
 /**
  * Tekrar. days: seçili haftanın günleri (1 pazartesi … 7 pazar); everyHours verilirse o gün, başlangıç saatinden
  * gece yarısına kadar aralıkla sürer. monthly: ay o kadar uzun değilse ayın son günü.
@@ -371,6 +373,8 @@ export const Repeat = z.discriminatedUnion('kind', [
     kind: z.literal('days'),
     days: z.array(z.number().int().min(1).max(7)).min(1, 'En az bir gün seçin').max(7).transform((d) => [...new Set(d)].sort()),
     everyHours: z.number().int().min(1).max(12).nullable(),
+    /** Başlangıç saatinden başka, aynı gün çalışılacak saatler (sosyal medya hesapları kullanır). */
+    times: z.array(z.string().regex(CLOCK, 'Geçersiz saat')).max(8).optional(),
   }),
   z.object({ kind: z.literal('monthly'), day: z.number().int().min(1).max(31) }),
 ])
@@ -382,11 +386,13 @@ export const ScheduleInput = z.object({
   skill: z.string().max(200).nullable(),
   projectId: z.string().max(100).nullable(),
   tier: Tier,
-  /** Tam yetki yok: kimse başında değilken harcama, gönderme ve yayın her zaman onay bekler. */
+  /** Verilirse görev genel ajanla değil, kodla yönetilen akışla çalışır (yalnız yönetici kurar). Skill, proje, model ve yetki yok sayılır; task ek yönlendirmedir. */
+  flow: z.enum(['social']).nullable().default(null),
+  /** Tam yetki yok: kimse başında değilken harcama, gönderme ve yayın onay bekler. Tek istisna, kendi denetçi ve onay ajanları olan sosyal medya akışıdır. */
   permission: z.enum(['ask', 'auto']),
   repeat: Repeat,
   /** Yerel saat, SS:DD. */
-  time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Geçersiz saat'),
+  time: z.string().regex(CLOCK, 'Geçersiz saat'),
   timeZone: z.string().max(64).refine(isTimeZone, 'Geçersiz saat dilimi'),
 })
 export type ScheduleInput = z.infer<typeof ScheduleInput>
@@ -404,6 +410,8 @@ export type ScheduleRun = z.infer<typeof ScheduleRun>
 
 export const Schedule = ScheduleInput.extend({
   id: z.string(),
+  /** Sosyal medya hesabına bağlı görev: saatleri hesap ayarlarından gelir, elle düzenlenmez. */
+  accountId: z.string().nullable().default(null),
   ownerId: z.string().nullable(),
   enabled: z.boolean(),
   /** Studio'nun kendisi durdurduysa nedeni. */

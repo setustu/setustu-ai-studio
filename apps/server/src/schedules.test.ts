@@ -14,7 +14,7 @@ const TR = 'Europe/Istanbul'
 const at = (r: Schedule['repeat'], time: string, after: string, tz = TR) => { const n = nextRun(r, time, tz, Date.parse(after)); return n === null ? null : new Date(n).toISOString() }
 const every = [1, 2, 3, 4, 5, 6, 7]
 const input = (p: Partial<ScheduleInput> = {}): ScheduleInput => ({
-  name: 'Blog', task: 'Blog yazısı yaz', skill: null, projectId: null, tier: 'd', permission: 'auto',
+  name: 'Blog', task: 'Blog yazısı yaz', skill: null, projectId: null, tier: 'd', permission: 'auto', flow: null,
   repeat: { kind: 'days', days: every, everyHours: null }, time: '09:00', timeZone: TR, ...p,
 })
 

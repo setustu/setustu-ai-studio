@@ -33,6 +33,7 @@ export function rhythm(r: Repeat, time: string): string {
   if (r.kind === 'monthly') return `Her ayın ${r.day}. günü ${time}`
   const d = r.days.join('')
   const days = d === '1234567' ? 'Her gün' : d === '12345' ? 'Hafta içi' : d === '67' ? 'Hafta sonu' : r.days.map((x) => DAYS[x - 1]).join(', ')
+  if (r.times?.length) return `${days} ${[time, ...r.times].join(', ')}`
   return r.everyHours ? `${days}, ${time} itibarıyla ${r.everyHours} saatte bir` : `${days} ${time}`
 }
 
@@ -41,12 +42,12 @@ type Draft = Omit<ScheduleInput, 'repeat'> & { kind: Repeat['kind']; date: strin
 function blank(p: Partial<Draft> = {}): Draft {
   const tomorrow = new Date(); tomorrow.setDate(tomorrow.getDate() + 1)
   return {
-    name: '', task: '', skill: null, projectId: null, tier: 'd', permission: 'auto', time: '09:00', timeZone: browserZone(),
+    name: '', task: '', skill: null, projectId: null, tier: 'd', permission: 'auto', flow: null, time: '09:00', timeZone: browserZone(),
     kind: 'days', date: localDate(tomorrow), days: [1, 2, 3, 4, 5], everyHours: null, day: 1, ...p,
   }
 }
-function toDraft({ name, task, skill, projectId, tier, permission, time, timeZone, repeat: r }: Schedule): Draft {
-  return blank({ name, task, skill, projectId, tier, permission, time, timeZone, kind: r.kind,
+function toDraft({ name, task, skill, projectId, tier, permission, flow, time, timeZone, repeat: r }: Schedule): Draft {
+  return blank({ name, task, skill, projectId, tier, permission, flow, time, timeZone, kind: r.kind,
     ...(r.kind === 'once' ? { date: r.date } : r.kind === 'monthly' ? { day: r.day } : { days: r.days, everyHours: r.everyHours }) })
 }
 function toInput({ kind, date, days, everyHours, day, ...rest }: Draft): ScheduleInput {
@@ -162,13 +163,13 @@ function Row({ s, project, reload, onEdit }: { s: Schedule; project: Project | u
         <DropdownMenu>
           <DropdownMenuTrigger asChild><Button size="icon" variant="ghost" className="size-8" aria-label={`${s.name}: işlemler`}><MoreHorizontal /></Button></DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="w-44">
-            <DropdownMenuItem onSelect={onEdit}><Pencil />Düzenle</DropdownMenuItem>
+            {s.accountId ? <DropdownMenuItem asChild><Link href="/sosyal-medya"><Pencil />Hesabı aç</Link></DropdownMenuItem> : <DropdownMenuItem onSelect={onEdit}><Pencil />Düzenle</DropdownMenuItem>}
             {!finished && (
               <DropdownMenuItem onSelect={() => void act(() => api.updateSchedule(s.id, { enabled: !s.enabled }))}>
                 {s.enabled ? <><Pause />Duraklat</> : <><Play />Sürdür</>}
               </DropdownMenuItem>
             )}
-            <DropdownMenuItem variant="destructive" onSelect={() => setConfirming(true)}><Trash2 />Sil</DropdownMenuItem>
+            {!s.accountId && <DropdownMenuItem variant="destructive" onSelect={() => setConfirming(true)}><Trash2 />Sil</DropdownMenuItem>}
           </DropdownMenuContent>
         </DropdownMenu>
       </div>
@@ -203,7 +204,7 @@ function Row({ s, project, reload, onEdit }: { s: Schedule; project: Project | u
   )
 }
 
-function Field({ id, label, hint, children }: { id: string; label: string; hint?: string; children: ReactNode }) {
+export function Field({ id, label, hint, children }: { id: string; label: string; hint?: string; children: ReactNode }) {
   return (
     <div className="grid content-start gap-1.5">
       <label htmlFor={id} className="text-sm font-medium">{label}</label>
@@ -213,7 +214,7 @@ function Field({ id, label, hint, children }: { id: string; label: string; hint?
   )
 }
 
-function Pick({ id, value, onChange, options }: { id: string; value: string; onChange(v: string): void; options: [string, string][] }) {
+export function Pick({ id, value, onChange, options }: { id: string; value: string; onChange(v: string): void; options: [string, string][] }) {
   return (
     <Select value={value} onValueChange={onChange}>
       <SelectTrigger id={id} className="w-full"><SelectValue /></SelectTrigger>
@@ -271,7 +272,7 @@ function ScheduleForm({ id, initial, projects, skills, onClose, onSaved }: {
           {d.kind === 'days' && (
             <Field id="s-every" label="Gün içinde" {...(d.everyHours ? { hint: 'İlk saatten gece yarısına kadar.' } : {})}>
               <Pick id="s-every" value={String(d.everyHours ?? 0)} onChange={(v) => set({ everyHours: Number(v) || null })}
-                options={[['0', 'Bir kez'], ...[1, 2, 3, 4, 6, 8, 12].map((n): [string, string] => [String(n), `${n} saatte bir`])]} />
+                options={[['0', 'Bir kez'], ...[1, 2, 3, 4, 5, 6, 8, 12].map((n): [string, string] => [String(n), `${n} saatte bir`])]} />
             </Field>
           )}
         </div>

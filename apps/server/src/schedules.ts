@@ -11,6 +11,8 @@ const DAY = 24 * 60 * MIN
 export const CATCH_UP_MS = 12 * 60 * MIN
 /** Üst üste bu kadar başarısız işten sonra görev durur. */
 export const MAX_FAILURES = 3
+/** Sosyal medya günde üç kez çalışır; görsel sınırının dolduğu bir gün görevi durdurmasın. */
+const maxFailures = (s: Schedule) => (s.flow ? 9 : MAX_FAILURES)
 export const MAX_PER_USER = 50
 const KEEP_RUNS = 20
 /** Durdurulmuş görev yeniden açılınca yazılır; başarısızlık sayımı buradan başlar. */
@@ -50,7 +52,10 @@ export function nextRun(repeat: Repeat, time: string, timeZone: string, after: n
       if (d.getUTCDate() !== Math.min(repeat.day, last)) continue
     } else {
       if (!repeat.days.includes(d.getUTCDay() || 7)) continue
-      if (repeat.everyHours) for (let t = start + repeat.everyHours * 60 * MIN; t < DAY; t += repeat.everyHours * 60 * MIN) times.push(t)
+      if (repeat.times?.length) {
+        for (const t of repeat.times) { const [a, b] = t.split(':').map(Number) as [number, number]; times.push((a * 60 + b) * MIN) }
+        times.sort((a, b) => a - b)
+      } else if (repeat.everyHours) for (let t = start + repeat.everyHours * 60 * MIN; t < DAY; t += repeat.everyHours * 60 * MIN) times.push(t)
     }
     for (const t of times) {
       const at = toInstant(day + t, timeZone)
@@ -90,9 +95,9 @@ export class ScheduleStore {
     return s && (!viewer || canSee(s.ownerId, viewer)) ? s : undefined
   }
 
-  async create(input: ScheduleInput, ownerId: string | null, now = Date.now()): Promise<Schedule> {
+  async create(input: ScheduleInput, ownerId: string | null, now = Date.now(), accountId: string | null = null): Promise<Schedule> {
     const s: Schedule = {
-      ...input, id: randomUUID(), ownerId, enabled: true, pausedReason: null,
+      ...input, id: randomUUID(), ownerId, accountId, enabled: true, pausedReason: null,
       nextRunAt: iso(nextRun(input.repeat, input.time, input.timeZone, now)), createdAt: new Date(now).toISOString(), runs: [],
     }
     this.items.push(s)
@@ -168,8 +173,8 @@ export class Scheduler {
     const next = nextRun(s.repeat, s.time, s.timeZone, now)
     await this.d.store.patch(s.id, { nextRunAt: iso(next), ...(next === null ? { enabled: false } : {}) })
     if (now - Date.parse(s.nextRunAt!) > CATCH_UP_MS) return this.log(s.id, now, null, 'Sunucu kapalıydı; çalışma atlandı.')
-    if ((await this.failures(s)) >= MAX_FAILURES) {
-      await this.d.store.patch(s.id, { enabled: false, nextRunAt: null, pausedReason: `Son ${MAX_FAILURES} çalışma başarısız oldu. Nedenini düzeltip yeniden açın.` })
+    if ((await this.failures(s)) >= maxFailures(s)) {
+      await this.d.store.patch(s.id, { enabled: false, nextRunAt: null, pausedReason: `Son ${maxFailures(s)} çalışma başarısız oldu. Nedenini düzeltip yeniden açın.` })
       return
     }
     await this.run(s, now)
@@ -201,7 +206,7 @@ export class Scheduler {
     for (const r of s.runs) {
       if (r.note === REOPENED) break
       if (!r.jobId) continue
-      if (n >= MAX_FAILURES || (await this.d.status(r.jobId)) !== 'failed') break
+      if (n >= maxFailures(s) || (await this.d.status(r.jobId)) !== 'failed') break
       n++
     }
     return n

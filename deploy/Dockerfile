@@ -33,6 +33,7 @@ ENV NODE_ENV=production \
     PROJECTS_FILE=/data/projects.json \
     SCHEDULES_FILE=/data/schedules.json \
     NEWS_FILE=/data/news.json \
+    SOCIAL_FILE=/data/social.json \
     BILGE_FEEDBACK_FILE=/data/bilge-feedback.jsonl \
     BACKUP_STATUS_FILE=/data/backup-status.json \
     GATEWAY_URL=http://127.0.0.1:8317/v1
