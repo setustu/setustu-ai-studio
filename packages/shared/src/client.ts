@@ -1,8 +1,9 @@
 // Üç istemcinin de kullandığı API istemcisi. Yalnız fetch kullanır (tarayıcı, React Native, Node).
 import { z } from 'zod'
 import {
-  ApprovalDecision, BilgeFeedback, BilgeFeedbackInput, BilgeStatus, BilgeTranslateRequest, BilgeTranslation, type BilgeTarget, MemoryFact, OpenrouterModel, BrowsePage, type Permission, BrowseRequest, ConnectionTest, CreateJobRequest, CreateProject, ModelList, UpdateJobRequest, FileEntry, Job, Project, SendMessageRequest, SendMessageResult, Schedule, ScheduleInput, type UpdateSchedule, Settings, Upload, SettingsUpdate, SkillDetail, SkillSummary, UpdateProject,
+  ApprovalDecision, BilgeFeedback, BilgeFeedbackInput, BilgeStatus, BilgeTranslateRequest, BilgeTranslation, type BilgeTarget, MemoryFact, OpenrouterModel, BrowsePage, type Permission, BrowseRequest, ConnectionTest, CreateJobRequest, CreateProject, ModelList, UpdateJobRequest, FileEntry, Job, Project, SendMessageRequest, SendMessageResult, Schedule, ScheduleInput, type UpdateSchedule, Settings, Upload, SettingsUpdate, SkillDetail, SkillSummary, UpdateProject, MailSettings, type MailUpdate,
 } from './schemas.ts'
+import { BlogState, type BlogTopicInput, type BlogUpdate } from './blog.ts'
 import { NewsState, type NewsUpdate } from './news.ts'
 import { SocialState, type SocialAccountInput, type SocialAccountUpdate } from './social.ts'
 
@@ -33,6 +34,16 @@ export interface StudioClient {
   updateNews(u: NewsUpdate): Promise<NewsState>
   /** Takvimi beklemeden bir tur başlatır. */
   runNews(count: number): Promise<{ jobId: string }>
+  /** Blog akışı (yönetici). */
+  blog(): Promise<BlogState>
+  updateBlog(u: BlogUpdate): Promise<BlogState>
+  /** Haftanın konularını hemen belirler. */
+  planBlog(): Promise<{ jobId: string }>
+  addBlogTopic(t: BlogTopicInput): Promise<BlogState>
+  updateBlogTopic(id: string, t: BlogTopicInput): Promise<BlogState>
+  removeBlogTopic(id: string): Promise<BlogState>
+  /** Gününü beklemeden bu konuyu yazdırır. */
+  writeBlogTopic(id: string): Promise<{ jobId: string }>
   createJob(req: z.input<typeof CreateJobRequest>): Promise<Job>
   job(id: string): Promise<Job>
   /** En yeni işler; project verilirse yalnız o projenin işleri, q verilirse başlık ve konuşmada arama. */
@@ -56,6 +67,11 @@ export interface StudioClient {
   eventsUrl(jobId: string): string
   settings(): Promise<Settings>
   updateSettings(u: SettingsUpdate): Promise<Settings>
+  /** E-posta (SMTP) hesabı; yönetici. */
+  mail(): Promise<MailSettings>
+  updateMail(u: MailUpdate): Promise<MailSettings>
+  /** Kayıtlı ayarlarla deneme e-postası gönderir. */
+  testMail(to: string): Promise<void>
   /** OpenRouter kataloğu (yönetici); ücretsizler önce, ucuzdan pahalıya. */
   openrouterModels(): Promise<OpenrouterModel[]>
   /** Kaydedilmiş ayarları, verilen değişikliklerle birlikte (kaydetmeden) dener. */
@@ -117,6 +133,13 @@ export function createClient(baseUrl: string, fetchImpl: typeof fetch = fetch): 
     runSocialAccount: (id) => say(`/api/social/accounts/${encodeURIComponent(id)}/run`, z.object({ jobId: z.string() }), post({})),
     updateNews: (u) => say('/api/news', NewsState, { method: 'PATCH', body: JSON.stringify(u) }),
     runNews: (count) => say('/api/news/run', z.object({ jobId: z.string() }), post({ count })),
+    blog: () => say('/api/blog', BlogState),
+    updateBlog: (u) => say('/api/blog', BlogState, { method: 'PATCH', body: JSON.stringify(u) }),
+    planBlog: () => say('/api/blog/plan', z.object({ jobId: z.string() }), post({})),
+    addBlogTopic: (t) => say('/api/blog/topics', BlogState, post(t)),
+    updateBlogTopic: (id, t) => say(`/api/blog/topics/${encodeURIComponent(id)}`, BlogState, { method: 'PUT', body: JSON.stringify(t) }),
+    removeBlogTopic: (id) => say(`/api/blog/topics/${encodeURIComponent(id)}`, BlogState, { method: 'DELETE' }),
+    writeBlogTopic: (id) => say(`/api/blog/topics/${encodeURIComponent(id)}/run`, z.object({ jobId: z.string() }), post({})),
     schedules: () => say('/api/schedules', z.array(Schedule)),
     createSchedule: (s) => say('/api/schedules', Schedule, post(s)),
     updateSchedule: (id, u) => say(`/api/schedules/${encodeURIComponent(id)}`, Schedule, { method: 'PATCH', body: JSON.stringify(u) }),
@@ -154,6 +177,9 @@ export function createClient(baseUrl: string, fetchImpl: typeof fetch = fetch): 
     },
     eventsUrl: (id) => `${base}${job(id)}/events`,
     settings: () => call('/api/settings', Settings),
+    mail: () => say('/api/settings/mail', MailSettings),
+    updateMail: (u) => say('/api/settings/mail', MailSettings, { method: 'PUT', body: JSON.stringify(u) }),
+    testMail: async (to) => { await say('/api/settings/mail/test', z.object({ ok: z.boolean() }), post({ to })) },
     updateSettings: (u) => call('/api/settings', Settings, { method: 'PUT', body: JSON.stringify(SettingsUpdate.parse(u)) }),
     openrouterModels: async () => (await call('/api/settings/openrouter/models', z.object({ models: z.array(OpenrouterModel) }))).models,
     testConnection: (u) => call('/api/settings/test', ConnectionTest, post(SettingsUpdate.parse(u ?? {}))),

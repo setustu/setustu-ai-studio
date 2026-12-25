@@ -10,13 +10,18 @@ import { extname, join } from 'node:path'
 import { Hono, type Context } from 'hono'
 import { cors } from 'hono/cors'
 import { streamSSE } from 'hono/streaming'
-import { NewsRunRequest, NewsUpdate, SocialAccountInput, SocialAccountUpdate, SOCIAL_PLATFORM_LABEL, VIDEO_PLATFORMS, type SocialAccountRecord, ApprovalDecision, BilgeFeedbackInput, BilgeTranslateRequest, BrowserAction, BrowseRequest, CreateJobRequest, RegisterWorkspaces, SetPermission, CreateProject, SendMessageRequest, SettingsUpdate, UpdateJobRequest, UpdateProject, UpdateSchedule, ScheduleInput, ModelName, type Schedule, type ModelList, type OpenrouterModel, type JobEvent, type JobMode, type Tier } from '@setustu/shared'
+import { BlogTopicInput, BlogUpdate, MailTest, MailUpdate, NewsRunRequest, NewsUpdate, SocialAccountInput, SocialAccountUpdate, SOCIAL_PLATFORM_LABEL, VIDEO_PLATFORMS, type SocialAccountRecord, ApprovalDecision, BilgeFeedbackInput, BilgeTranslateRequest, BrowserAction, BrowseRequest, CreateJobRequest, RegisterWorkspaces, SetPermission, CreateProject, SendMessageRequest, SettingsUpdate, UpdateJobRequest, UpdateProject, UpdateSchedule, ScheduleInput, ModelName, type Schedule, type ModelList, type OpenrouterModel, type JobEvent, type JobMode, type Tier } from '@setustu/shared'
 import type { Registry } from '@setustu/skills'
 import { getConnInfo } from '@hono/node-server/conninfo'
 import type { DesktopBrowsers } from './desktop.ts'
 import { browserSession, browserTools } from './browser-tools.ts'
 import type { BrowserEvent, RemoteBrowsers } from './browser.ts'
 import { ProjectStore } from './projects.ts'
+import { sendMail } from './mail/mailer.ts'
+import { planBlog, planMail, writeBlog, type BlogDeps } from './blog/flow.ts'
+import { BlogRunner } from './blog/runner.ts'
+import { BlogSite } from './blog/site.ts'
+import { BlogStore } from './blog/store.ts'
 import { runNews } from './news/flow.ts'
 import { NewsRunner } from './news/runner.ts'
 import { NewsSite } from './news/site.ts'
@@ -69,6 +74,10 @@ export interface Deps {
   schedules?: ScheduleStore
   /** Haber akışının ayarları ve geçmişi. */
   news?: NewsStore
+  /** Blog akışının ayarları, haftalık planı ve geçmişi. */
+  blog?: BlogStore
+  /** Stüdyonun dış adresi; konu e-postasındaki bağlantı için. */
+  publicUrl?: string
   /** Sosyal medya hesapları ve gönderi geçmişi. */
   social?: SocialStore
   /** Canlı tarayıcı; verilmezse panel yalnız okuma görünümünü kullanır. */
@@ -170,6 +179,7 @@ export function createApp(d: Deps) {
   const projects = d.projects ?? ProjectStore.memory()
   const schedules = d.schedules ?? ScheduleStore.memory()
   const news = d.news ?? new NewsStore()
+  const blog = d.blog ?? new BlogStore()
   const social = d.social ?? new SocialStore()
   const states = new Map<string, RunState>()
   const state = (id: string): RunState => {
@@ -1050,6 +1060,59 @@ const ASK_TOOLS = new Set(['write_file', 'generate_image', 'upscale_image', 'run
     return 'error' in r ? c.json({ error: r.error }, 409) : c.json({ jobId: r.jobId }, 201)
   })
 
+  // Blog akışı: haftanın konuları e-postayla bildirilir, makaleler ajan onayıyla yayımlanır. Site adresi ve anahtarı haber akışınınkidir.
+  const studioUrl = (d.publicUrl ?? 'http://localhost:3000').replace(/\/+$/, '')
+  const mailReady = () => !!d.settings?.get().smtp
+  const blogDeps = (): BlogDeps => ({
+    store: blog, registry: d.registry, model: d.model, patterns: prosePatterns, siteUrl: news.data.siteUrl, preview: imagePreview(),
+    ...(d.settings ? { image: settingsImages(d.settings, d.fetchImpl) } : {}),
+    ...(blog.data.publish ? { site: new BlogSite(news.data.siteUrl, news.data.key, d.fetchImpl) } : {}),
+  })
+  const blogRunner = new BlogRunner(() => ({
+    store: blog,
+    ownerExists: (o) => !d.auth || !o || d.auth.store.users().some((u) => u.email === o),
+    plan: (o) => flowJob({ task: 'Haftanın blog konularını belirle.', title: 'Blog konuları', ownerId: blog.data.ownerId, work: (c) => planBlog(blogDeps(), c, o) }),
+    write: (t) => flowJob({ task: `Blog makalesi: ${t.title}${blog.data.publish ? '' : ' (taslak)'}`, title: `Blog: ${t.title}`.slice(0, 120), ownerId: blog.data.ownerId, work: (c) => writeBlog(blogDeps(), c, t) }),
+    mail: blog.data.publish ? () => sendMail(d.settings?.get().smtp, blog.data.mailTo, 'blog-konulari', planMail(blog, `${studioUrl}/blog-akisi`)) : null,
+  }))
+  const blogView = () => blog.view({ running: blogRunner.running, siteUrl: news.data.siteUrl, hasKey: !!news.data.key, mailReady: mailReady() })
+  const claimBlog = async (c: Parameters<typeof me>[0]) => { if (blog.data.ownerId === null && d.auth) await blog.patch({ ownerId: me(c).id }) }
+  app.use('/api/blog', async (c, next) => (isAdmin(c) ? next() : adminOnly(c)))
+  app.use('/api/blog/*', async (c, next) => (isAdmin(c) ? next() : adminOnly(c)))
+  app.get('/api/blog', (c) => c.json(blogView()))
+  app.patch('/api/blog', async (c) => {
+    const parsed = BlogUpdate.safeParse(await c.req.json().catch(() => null))
+    if (!parsed.success) return c.json({ error: parsed.error.issues[0]?.message ?? 'Geçersiz istek' }, 400)
+    const problem = await blog.update(parsed.data, me(c).id, { key: !!news.data.key, mail: mailReady() })
+    return problem ? c.json({ error: problem }, 400) : c.json(blogView())
+  })
+  app.post('/api/blog/plan', async (c) => {
+    await claimBlog(c)
+    const r = blogRunner.planNow()
+    return 'error' in r ? c.json({ error: r.error }, 409) : c.json({ jobId: r.jobId }, 201)
+  })
+  app.post('/api/blog/topics', async (c) => {
+    const parsed = BlogTopicInput.safeParse(await c.req.json().catch(() => null))
+    if (!parsed.success) return c.json({ error: parsed.error.issues[0]?.message ?? 'Geçersiz istek' }, 400)
+    const problem = await blog.add(parsed.data)
+    return problem ? c.json({ error: problem }, 400) : c.json(blogView(), 201)
+  })
+  app.put('/api/blog/topics/:id', async (c) => {
+    const parsed = BlogTopicInput.safeParse(await c.req.json().catch(() => null))
+    if (!parsed.success) return c.json({ error: parsed.error.issues[0]?.message ?? 'Geçersiz istek' }, 400)
+    const problem = await blog.edit(c.req.param('id'), parsed.data)
+    return problem ? c.json({ error: problem }, 409) : c.json(blogView())
+  })
+  app.delete('/api/blog/topics/:id', async (c) => {
+    const problem = await blog.edit(c.req.param('id'), null)
+    return problem ? c.json({ error: problem }, 409) : c.json(blogView())
+  })
+  app.post('/api/blog/topics/:id/run', async (c) => {
+    await claimBlog(c)
+    const r = await blogRunner.writeNow(c.req.param('id'))
+    return 'error' in r ? c.json({ error: r.error }, 409) : c.json({ jobId: r.jobId }, 201)
+  })
+
   app.get('/api/jobs/:id', async (c) => {
     const job = await visibleJob(c, c.req.param('id'))
     return job ? c.json(job) : c.json({ error: 'Bulunamadı' }, 404)
@@ -1345,6 +1408,22 @@ const ASK_TOOLS = new Set(['write_file', 'generate_image', 'upscale_image', 'run
     if (!parsed.success) return c.json({ error: parsed.error.issues[0]?.message ?? 'Geçersiz ayar' }, 400)
     return c.json(await d.settings.update(parsed.data))
   })
+  // E-posta hesabı: yalnız yönetici; şifre hiçbir yanıtta dönmez.
+  app.use('/api/settings/mail', async (c, next) => (!isAdmin(c) ? adminOnly(c) : d.settings ? next() : c.json({ error: 'Ayarlar bu sunucuda kapalı' }, 404)))
+  app.use('/api/settings/mail/*', async (c, next) => (!isAdmin(c) ? adminOnly(c) : d.settings ? next() : c.json({ error: 'Ayarlar bu sunucuda kapalı' }, 404)))
+  app.get('/api/settings/mail', (c) => c.json(d.settings!.mail()))
+  app.put('/api/settings/mail', async (c) => {
+    const parsed = MailUpdate.safeParse(await c.req.json().catch(() => null))
+    if (!parsed.success) return c.json({ error: parsed.error.issues[0]?.message ?? 'Geçersiz ayar' }, 400)
+    const problem = await d.settings!.updateMail(parsed.data)
+    return problem ? c.json({ error: problem }, 400) : c.json(d.settings!.mail())
+  })
+  app.post('/api/settings/mail/test', async (c) => {
+    const parsed = MailTest.safeParse(await c.req.json().catch(() => null))
+    if (!parsed.success) return c.json({ error: parsed.error.issues[0]?.message ?? 'Geçersiz istek' }, 400)
+    try { await sendMail(d.settings!.get().smtp, parsed.data.to, 'deneme', { manageUrl: `${studioUrl}/ayarlar` }) } catch (e) { return c.json({ error: (e as Error).message }, 502) }
+    return c.json({ ok: true })
+  })
   app.post('/api/settings/test', async (c) => {
     if (!isAdmin(c)) return adminOnly(c)
     if (!d.settings) return c.json({ error: 'Ayarlar bu sunucuda kapalı' }, 404)
@@ -1413,5 +1492,5 @@ const ASK_TOOLS = new Set(['write_file', 'generate_image', 'upscale_image', 'run
     return c.body(md, 200, { 'content-type': 'text/markdown; charset=utf-8', 'content-disposition': 'attachment; filename="bilge-geri-bildirim.md"' })
   })
 
-  return { app, store, scheduler, newsRunner }
+  return { app, store, scheduler, newsRunner, blogRunner }
 }

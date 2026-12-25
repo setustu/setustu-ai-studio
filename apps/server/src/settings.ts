@@ -2,8 +2,9 @@
 // Anahtar yalnız sunucuda kalır; istemciye yalnız "kayıtlı mı" bilgisi gider.
 import { chmod, mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
-import type { ConnectionTest, OpenrouterModel, Settings, SettingsUpdate, Tier, TierModels } from '@setustu/shared'
+import type { ConnectionTest, MailSettings, MailUpdate, OpenrouterModel, Settings, SettingsUpdate, Tier, TierModels } from '@setustu/shared'
 import { gatewayClient, type ImageGenerator, type ModelClient } from '@setustu/agent'
+import type { SmtpSettings } from './mail/mailer.ts'
 
 export const DEFAULT_IMAGE_MODEL = 'chatgpt'
 /** Çalıştırma başına varsayılan token tavanı: uzun bir ajan işine yeter, kontrolden çıkan döngüyü durdurur. */
@@ -22,6 +23,8 @@ export interface ServerSettings {
   /** OpenRouter anahtarı; yalnız sunucuda kalır. */
   openrouterKey?: string
   openrouterModels?: string[]
+  /** E-posta hesabı; yalnız yöneticiye ve şifresiz gösterilir. */
+  smtp?: SmtpSettings
 }
 
 export const OPENROUTER_PREFIX = 'openrouter/'
@@ -54,7 +57,7 @@ export class SettingsStore {
 
   /** İstemciye giden hali: anahtar yok. */
   public(): Settings {
-    const { gatewayKey, openrouterKey, openrouterModels, ...rest } = this.current
+    const { gatewayKey, openrouterKey, openrouterModels, smtp: _smtp, ...rest } = this.current
     return {
       ...rest, models: { ...rest.models }, imageModel: rest.imageModel || DEFAULT_IMAGE_MODEL, hasKey: gatewayKey.length > 0,
       tokenBudget: rest.tokenBudget ?? DEFAULT_TOKEN_BUDGET,
@@ -65,6 +68,26 @@ export class SettingsStore {
   /** Değişikliği uygular ve dosyaya yazar (yalnız sahibi okuyabilir). */
   async update(u: SettingsUpdate): Promise<Settings> {
     this.current = merge(this.current, u)
+    await this.persist()
+    return this.public()
+  }
+
+  mail(): MailSettings {
+    const { pass, ...rest } = this.current.smtp ?? { host: '', port: 465, user: '', pass: '', fromName: 'Setüstü AI Studio', fromAddress: '' }
+    return { ...rest, hasPass: !!pass }
+  }
+  /** Sorun varsa metnini döner. Kayıtlı şifre yalnız kaydedildiği sunucuya ve kullanıcıya gider. */
+  async updateMail(u: MailUpdate): Promise<string | null> {
+    const old = this.current.smtp
+    const same = !!old && old.host === u.host && old.user === u.user
+    const pass = u.pass || (same ? old.pass : '')
+    if (u.user && !pass) return old && !same ? 'Sunucu ya da kullanıcı adı değişti; şifreyi yeniden yazın.' : 'Şifreyi yazın.'
+    this.current = merge(this.current, { smtp: { ...u, pass } })
+    await this.persist()
+    return null
+  }
+
+  private async persist(): Promise<void> {
     const file = this.file
     if (file) {
       const data = JSON.stringify(this.current, null, 2)
@@ -77,7 +100,6 @@ export class SettingsStore {
       })
       await this.writes
     }
-    return this.public()
   }
 }
 
@@ -96,6 +118,7 @@ export function merge(base: ServerSettings, u: Patch): ServerSettings {
     ...((u.imageModel ?? base.imageModel) ? { imageModel: (u.imageModel ?? base.imageModel)! } : {}),
     ...((u.openrouterKey ?? base.openrouterKey) ? { openrouterKey: (u.openrouterKey ?? base.openrouterKey)! } : {}),
     ...((u.openrouterModels ?? base.openrouterModels)?.length ? { openrouterModels: [...new Set(u.openrouterModels ?? base.openrouterModels)] } : {}),
+    ...((u.smtp ?? base.smtp) ? { smtp: (u.smtp ?? base.smtp)! } : {}),
   }
 }
 

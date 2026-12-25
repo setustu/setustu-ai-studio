@@ -1,7 +1,7 @@
 'use client'
 import { useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
-import { CalendarClock, Newspaper, MessageCircle, FolderKanban, Inbox, Languages, LayoutGrid, MoreHorizontal, Pencil, Plus, Search, Settings, Share2, Trash2, Wallet, X } from 'lucide-react'
+import { BookOpenText, CalendarClock, Newspaper, MessageCircle, FolderKanban, Inbox, Languages, LayoutGrid, MoreHorizontal, Pencil, Plus, Search, Settings, Share2, Trash2, Wallet, X } from 'lucide-react'
 import { api, me } from '@/lib/api'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { jobTitle, type Job } from '@setustu/shared'
@@ -29,13 +29,14 @@ interface Props {
   current?: NavPage
 }
 
-export type NavPage = 'settings' | 'projects' | 'schedules' | 'social' | 'news' | 'catalog' | 'usage' | 'bilge'
+export type NavPage = 'settings' | 'projects' | 'schedules' | 'social' | 'news' | 'blog' | 'catalog' | 'usage' | 'bilge'
 
 const NAV: { id: NavPage; href: string; label: string; icon: typeof Settings }[] = [
   { id: 'projects', href: '/projeler', label: 'Projeler', icon: FolderKanban },
   { id: 'schedules', href: '/zamanlanmis', label: 'Zamanlanmış görevler', icon: CalendarClock },
   { id: 'social', href: '/sosyal-medya', label: 'Sosyal medya', icon: Share2 },
   { id: 'news', href: '/haber-akisi', label: 'Haber akışı', icon: Newspaper },
+  { id: 'blog', href: '/blog-akisi', label: 'Blog akışı', icon: BookOpenText },
   { id: 'catalog', href: '/katalog', label: 'Skill kataloğu', icon: LayoutGrid },
   { id: 'usage', href: '/kullanim', label: 'Kullanım', icon: Wallet },
   { id: 'bilge', href: '/bilge', label: 'Bilge çeviri', icon: Languages },
@@ -43,7 +44,7 @@ const NAV: { id: NavPage; href: string; label: string; icon: typeof Settings }[]
 
 export function AppSidebar({ jobs, activeId, onSelect, onNew, onDeleted, onUpdated, current }: Props) {
   const { state } = useSidebar()
-  // Haber akışını ve sosyal medyayı yalnız yönetici görür; giriş kapalıysa (yerel) tek kullanıcı yöneticidir.
+  // Haber ve blog akışını, sosyal medyayı yalnız yönetici görür; giriş kapalıysa (yerel) tek kullanıcı yöneticidir.
   const [admin, setAdmin] = useState(false)
   useEffect(() => { void me().then((m) => setAdmin(!!m && (!m.auth || m.admin === true))) }, [])
   // Arama: başlıkta ve konuşma içeriğinde; yazmayı bırakınca sorgulanır.
@@ -150,10 +151,10 @@ export function AppSidebar({ jobs, activeId, onSelect, onNew, onDeleted, onUpdat
       </SidebarHeader>
 
       <SidebarContent>
-        <SidebarGroup>
+        <SidebarGroup className="shrink-0">
           <SidebarGroupLabel>Çalışma alanı</SidebarGroupLabel>
           <SidebarMenu>
-            {NAV.filter((n) => (n.id !== 'news' && n.id !== 'social') || admin).map((n) => (
+            {NAV.filter((n) => (n.id !== 'news' && n.id !== 'blog' && n.id !== 'social') || admin).map((n) => (
               <SidebarMenuItem key={n.id}>
                 <SidebarMenuButton asChild tooltip={n.label} isActive={current === n.id} {...(current === n.id ? { 'aria-current': 'page' as const } : {})}>
                   <Link href={n.href}><n.icon /><span>{n.label}</span></Link>
@@ -162,7 +163,8 @@ export function AppSidebar({ jobs, activeId, onSelect, onNew, onDeleted, onUpdat
             ))}
           </SidebarMenu>
         </SidebarGroup>
-        <SidebarGroup>
+        {/* Yalnız iş listesi kayar; menü, başlık ve arama yerinde kalır. Çok kısa ekranda bütün içerik kayar. */}
+        <SidebarGroup className="min-h-48 flex-1">
           <SidebarGroupLabel>{searching ? 'Arama sonuçları' : 'Son işler'}</SidebarGroupLabel>
           <div role="search" className="relative mb-1 group-data-[collapsible=icon]:hidden">
             <Search className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-muted-foreground" aria-hidden />
@@ -177,7 +179,7 @@ export function AppSidebar({ jobs, activeId, onSelect, onNew, onDeleted, onUpdat
               </button>
             )}
           </div>
-          <SidebarMenu aria-live={searching ? 'polite' : undefined}>
+          <SidebarMenu aria-live={searching ? 'polite' : undefined} className="-mx-2 min-h-0 w-auto flex-1 overflow-y-auto overscroll-contain px-2 py-0.5">
             {list === null && !searchError && ['70%', '55%', '80%', '62%'].map((w) => (
               <SidebarMenuItem key={w}><div className="flex h-8 items-center gap-2 px-2" aria-hidden><Skeleton className="size-4 rounded-md" /><Skeleton className="h-4" style={{ width: w }} /></div></SidebarMenuItem>
             ))}

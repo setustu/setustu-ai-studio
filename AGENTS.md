@@ -30,3 +30,7 @@ pnpm typecheck
 ```bash
 pnpm test
 ```
+
+## E-posta
+- Studio'nun bütün e-postaları tek hesaptan gider: Ayarlar > E-posta. Göndermek için yalnız `sendMail` (`apps/server/src/mail/mailer.ts`) kullanılır; ayrı SMTP ayarı, ortam değişkeni ya da ikinci gönderim yolu eklenmez.
+- Yeni e-posta: `mail/templates/<ad>.hbs` ve `<ad>.txt.hbs`, `mailer.ts` içinde `Templates` ile `META` satırı. Logolu ortak düzen kendiliğinden eklenir.

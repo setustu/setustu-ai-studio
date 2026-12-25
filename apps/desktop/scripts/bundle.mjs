@@ -43,6 +43,8 @@ await build({ ...common, entryPoints: [join(repo, 'apps', 'server', 'src', 'main
 // playwright-core kendi klasöründeki dosyaları okur; tek dosyaya gömülünce çalışmaz, paket olarak kopyalanır.
 cpSync(realpathSync(join(repo, 'apps', 'server', 'node_modules', 'playwright-core')), join(out, 'server', 'node_modules', 'playwright-core'), { recursive: true })
 
+// E-posta şablonları ve logo, main.mjs'nin yanından okunur (server/src/mail/mailer.ts).
+cpSync(join(repo, 'apps', 'server', 'src', 'mail', 'templates'), join(out, 'server', 'templates'), { recursive: true })
 await build({ ...common, entryPoints: [join(repo, 'apps', 'server', 'src', 'create-user.ts')], outfile: join(out, 'server', 'create-user.mjs') })
 
 step('Gateway: tek dosya')
