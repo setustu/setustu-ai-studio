@@ -5,15 +5,15 @@ import { randomUUID } from 'node:crypto'
 import type { Tool } from '@setustu/agent'
 import type { RegisterWorkspaces, Workspace, WorkspaceInfo } from '@setustu/shared'
 
-export type WorkOp = 'list' | 'read' | 'write' | 'exec' | 'model'
+export type WorkOp = 'list' | 'read' | 'write' | 'exec' | 'model' | 'upscale'
 /** Yerel model adlarının öneki: `yerel/qwen3:8b` → kullanıcının bilgisayarındaki Ollama'da `qwen3:8b`. */
 export const LOCAL_PREFIX = 'yerel/'
 const MODEL_TIMEOUT_MS = 10 * 60_000
 export interface WorkCall { type: 'call'; id: string; workspace: string; op: WorkOp; input: Record<string, unknown> }
 export type WorkEvent = WorkCall | { type: 'cancel'; id: string }
 
-interface Device { owner: string; name: string; platform: string; workspaces: WorkspaceInfo[]; models: string[]; listeners: Set<(e: WorkEvent) => void> }
-interface Pending { device: string; resolve: (v: unknown) => void; reject: (e: Error) => void; timer: NodeJS.Timeout; onChunk?: (data: string) => void; restart?: () => void }
+interface Device { owner: string; name: string; platform: string; workspaces: WorkspaceInfo[]; models: string[]; upscale: boolean; listeners: Set<(e: WorkEvent) => void> }
+interface Pending { device: string; resolve: (v: unknown) => void; reject: (e: Error) => void; timer: NodeJS.Timeout; onChunk?: (data: string) => void; restart?: () => void; file?: Uint8Array; output?: Uint8Array }
 
 export class LocalWorkspaces {
   private readonly devices = new Map<string, Device>()
@@ -22,17 +22,18 @@ export class LocalWorkspaces {
   /** Cihaz ilk kaydedenin (giriş yapmış kullanıcının) olur; başkası aynı kimlikle kaydolamaz, dinleyemez, yanıtlayamaz. */
   private device(id: string, owner: string): Device | null {
     let d = this.devices.get(id)
-    if (!d) { d = { owner, name: '', platform: '', workspaces: [], models: [], listeners: new Set() }; this.devices.set(id, d) }
+    if (!d) { d = { owner, name: '', platform: '', workspaces: [], models: [], upscale: false, listeners: new Set() }; this.devices.set(id, d) }
     return d.owner === owner ? d : null
   }
 
-  register(r: Omit<RegisterWorkspaces, 'models'> & { models?: string[] }, owner: string): boolean {
+  register(r: Omit<RegisterWorkspaces, 'models' | 'upscale'> & { models?: string[]; upscale?: boolean }, owner: string): boolean {
     const d = this.device(r.device, owner)
     if (!d) return false
     d.name = r.deviceName
     d.platform = r.platform
     d.workspaces = r.workspaces
     d.models = r.models ?? []
+    d.upscale = r.upscale ?? false
     return true
   }
 
@@ -71,6 +72,49 @@ export class LocalWorkspaces {
       }, { once: true })
       for (const l of d.listeners) l({ type: 'call', id, workspace: '', op: 'model', input: { model, body } })
     })
+  }
+
+  /**
+   * Görsel büyütme (Upscayl). file verilirse görsel cihaza yollanır ve sonuç bayt olarak döner; workspace verilirse
+   * dosya o bilgisayarda kalır, yalnız sonuç notu döner.
+   */
+  async upscale(owner: string, input: Record<string, unknown>, o: { file?: Uint8Array; workspace?: string; signal?: AbortSignal }): Promise<{ note: string; bytes?: Uint8Array }> {
+    const own = [...this.devices.entries()].filter(([, d]) => d.owner === owner && d.listeners.size && (!o.workspace || d.workspaces.some((w) => w.id === o.workspace)))
+    const entry = own.find(([, d]) => d.upscale)
+    if (!entry) {
+      throw new Error(own.length
+        ? 'Açık masaüstü uygulaması görsel büyütemiyor: o bilgisayarda Upscayl kurulu olmalı (upscayl.org) ve Studio uygulaması güncel olmalı'
+        : 'Görsel büyütmek için Upscayl kurulu bilgisayarda Studio masaüstü uygulaması açık olmalı')
+    }
+    if (o.signal?.aborted) throw new Error('İş durduruldu')
+    const [device, d] = entry
+    const id = randomUUID()
+    const cancel = (why: string) => { for (const l of d.listeners) l({ type: 'cancel', id }); this.settle(id, new Error(why)) }
+    const abort = () => cancel('İş durduruldu')
+    const p: Partial<Pending> = {}
+    try {
+      const note = await new Promise<unknown>((resolve, reject) => {
+        Object.assign(p, { device, resolve, reject, timer: setTimeout(() => cancel('Görsel büyütme zamanında bitmedi'), MODEL_TIMEOUT_MS), ...(o.file ? { file: o.file } : {}) })
+        this.pending.set(id, p as Pending)
+        o.signal?.addEventListener('abort', abort, { once: true })
+        for (const l of d.listeners) l({ type: 'call', id, workspace: o.workspace ?? '', op: 'upscale', input })
+      })
+      return { note: String(note ?? ''), ...(p.output ? { bytes: p.output } : {}) }
+    } finally { o.signal?.removeEventListener('abort', abort) }
+  }
+
+  private fileCall(id: string, device: string, owner: string): Pending | null {
+    const p = this.pending.get(id)
+    return p?.file && p.device === device && this.devices.get(device)?.owner === owner ? p : null
+  }
+  /** Bekleyen büyütme çağrısının girdisi. Yalnız çağrının gönderildiği cihaz alabilir. */
+  fileFor(id: string, device: string, owner: string): Uint8Array | null { return this.fileCall(id, device, owner)?.file ?? null }
+  /** Büyütülen görsel; çağrının yanıtından önce yollanır. */
+  putFile(id: string, device: string, owner: string, bytes: Uint8Array): boolean {
+    const p = this.fileCall(id, device, owner)
+    if (!p) return false
+    p.output = bytes
+    return true
   }
 
   /** Yerel model yanıtının bir parçası. Yalnız çağrının gönderildiği cihaz yollayabilir. */

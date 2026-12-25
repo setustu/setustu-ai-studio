@@ -1,8 +1,12 @@
 // Sunucu ↔ uygulama köprüsü: uygulama çalışma alanlarını sunucuya bildirir, sunucudan gelen ajan
 // çağrılarını (listele, oku, yaz, komut) bu bilgisayarda yürütür ve sonucu geri yollar.
 // Oturum çereziyle bağlanır; giriş yapılmamışsa (401) bir süre sonra yeniden dener.
-import { execIn, listTree, readText, writeText, type WorkspaceStore } from './workspaces.ts'
+import { existsSync } from 'node:fs'
+import { mkdir, readFile, stat, writeFile } from 'node:fs/promises'
+import { dirname } from 'node:path'
+import { execIn, listTree, readText, within, writeText, type WorkspaceStore } from './workspaces.ts'
 import type { Ollama } from './ollama.ts'
+import type { Upscayl } from './upscayl.ts'
 
 export interface AgentOutput { id: string; workspace: string; command: string; chunk?: string; done?: { exitCode: number; ms: number } }
 
@@ -16,6 +20,8 @@ export interface BridgeDeps {
   backupDir: (workspaceId: string) => string
   /** Yerel modeller (Ollama); yoksa model çağrıları reddedilir. */
   ollama?: Ollama
+  /** Görsel büyütme (Upscayl); yoksa çağrılar reddedilir. */
+  upscayl?: Pick<Upscayl, 'available' | 'run'>
   onAgentOutput?: (o: AgentOutput) => void
   onStatus?: (s: BridgeStatus) => void
   log?: (msg: string) => void
@@ -23,7 +29,7 @@ export interface BridgeDeps {
 
 export type BridgeStatus = 'connecting' | 'online' | 'signed-out' | 'offline'
 
-type Call = { type: 'call'; id: string; workspace: string; op: 'list' | 'read' | 'write' | 'exec' | 'model'; input: Record<string, unknown> }
+type Call = { type: 'call'; id: string; workspace: string; op: 'list' | 'read' | 'write' | 'exec' | 'model' | 'upscale'; input: Record<string, unknown> }
 type Incoming = Call | { type: 'cancel'; id: string } | { type: 'ready' } | { type: 'ping' }
 
 export class WorkBridge {
@@ -41,7 +47,7 @@ export class WorkBridge {
   async announce(): Promise<boolean> {
     const r = await this.d.fetch(`${this.d.api}/api/desktop/workspaces`, {
       method: 'PUT', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ device: this.d.device, deviceName: this.d.deviceName, platform: this.d.platform, workspaces: this.d.store.list(), models: this.d.ollama?.names() ?? [] }),
+      body: JSON.stringify({ device: this.d.device, deviceName: this.d.deviceName, platform: this.d.platform, workspaces: this.d.store.list(), models: this.d.ollama?.names() ?? [], upscale: this.d.upscayl?.available() ?? false }),
     }).catch(() => null)
     if (r?.status === 401) this.set('signed-out')
     return !!r?.ok
@@ -135,8 +141,21 @@ export class WorkBridge {
     return null
   }
 
+  /** İş klasöründeki görsel: sunucudan alınır, burada büyütülür, sonuç geri yollanır. */
+  private async upscaleRemote(c: Call, signal: AbortSignal): Promise<string> {
+    if (!this.d.upscayl) throw new Error('Bu uygulamada görsel büyütme desteği yok')
+    const url = `${this.d.api}/api/desktop/work/${encodeURIComponent(c.id)}/file?device=${encodeURIComponent(this.d.device)}`
+    const r = await this.d.fetch(url, { signal })
+    if (!r.ok) throw new Error(`Görsel sunucudan alınamadı (${r.status})`)
+    const bytes = await this.d.upscayl.run(new Uint8Array(await r.arrayBuffer()), { scale: c.input.scale, style: c.input.style, signal })
+    const up = await this.d.fetch(url, { method: 'POST', headers: { 'content-type': 'application/octet-stream' }, body: new Uint8Array(bytes), signal })
+    if (!up.ok) throw new Error(up.status === 413 ? 'Büyütülen görsel çok büyük; daha küçük oran dene' : `Sunucu görseli almadı (${up.status})`)
+    return 'tamam'
+  }
+
   private async exec(c: Call, signal: AbortSignal): Promise<unknown> {
     if (c.op === 'model') return this.model(c, signal)
+    if (c.op === 'upscale' && !c.workspace) return this.upscaleRemote(c, signal)
     const w = this.d.store.get(c.workspace)
     if (!w) throw new Error('Bu çalışma alanı uygulamada artık yok')
     const s = (k: string) => (typeof c.input[k] === 'string' ? (c.input[k] as string) : '')
@@ -153,6 +172,17 @@ export class WorkBridge {
         const r = await execIn(w.path, command, { timeoutMs: ms, signal, ...(out ? { onData: (chunk: string) => out({ id: c.id, workspace: w.id, command, chunk }) } : {}) })
         out?.({ id: c.id, workspace: w.id, command, done: { exitCode: r.exitCode, ms: r.ms } })
         return r
+      }
+      case 'upscale': {
+        if (!this.d.upscayl) throw new Error('Bu uygulamada görsel büyütme desteği yok')
+        const src = await within(w.path, s('path'))
+        const out = await within(w.path, s('output'))
+        if (!(await stat(src).catch(() => null))?.isFile()) throw new Error(`Dosya bulunamadı: ${s('path')}`)
+        if (existsSync(out)) throw new Error(`Bu dosya zaten var, başka ad ver: ${s('output')}`)
+        const bytes = await this.d.upscayl.run(await readFile(src), { scale: c.input.scale, style: c.input.style, signal })
+        await mkdir(dirname(out), { recursive: true })
+        await writeFile(out, bytes, { flag: 'wx' })
+        return `Görsel ${String(c.input.scale)} kat büyütüldü: ${s('output')} (${bytes.byteLength} bayt). Görsel sana gösterilmedi; raporda kullanıcıdan gözle kontrol etmesini iste.`
       }
       default: throw new Error('Bilinmeyen işlem')
     }

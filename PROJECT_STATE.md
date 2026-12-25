@@ -1,5 +1,13 @@
 # Proje Durumu
 
+## Upscayl ile görsel büyütme (2026-12-25) · commit edildi, gönderilmedi, canlıda değil
+- Yeni araç `upscale_image` (`apps/server/src/upscale-tool.ts`): ajan görseli 2, 3 ya da 4 kat büyütür, yeni dosyaya yazar. İşi kullanıcının bilgisayarındaki Upscayl yapar (`apps/desktop/src/upscayl.ts`); Upscayl pakete katılmaz, kurulu uygulamanın motoru ayrı süreç olarak çalışır. Türler: `fotograf`, `cizim`, `hizli`. Upscayl'ın ultrasharp ve remacri modelleri lisans kuşkusu yüzünden açılmadı.
+- İş klasöründeki görsel `/api/desktop/work/:id/file` ile uygulamaya iner, sonuç aynı yoldan döner (girdi en çok 30 MB, çıktı 100 MB). Yalnız çağrının gönderildiği cihaz ve kullanıcı erişir. Yerel çalışma alanındaki görsel bilgisayardan çıkmaz, var olan dosyanın üzerine yazılmaz.
+- Uygulama Upscayl'ın kurulu olduğunu kayıtta `upscale: true` ile bildirir. Eski uygulama (0.2.2 ve öncesi) bildirmez: **yeni masaüstü sürümü yayımlanmadan araç çalışmaz**, ajan nedenini söyler.
+- Doğrulama: tsc temiz (shared, server, desktop, cli, web); testler geçti (server 155, 5 Postgres testi atlandı; desktop 33, agent 53, web 16, cli 5, shared 4). Gerçek Upscayl 2.15.0 ile yerel sunucu ve köprü üzerinden üç görsel büyütüldü (4 kat 7 saniye), saydamlık korundu. Electron'un ağ katmanı 40 MB indirip yükledi.
+- Denenmedi: paketlenmiş uygulama ve canlı sunucu, Windows ve Linux kurulum yolları, arka plandaki sunucu ayarının 100 MB'lık yüklemeyi geçirmesi.
+- Sıradaki adım: sunucu deploy ve masaüstü 0.2.3 yayını.
+
 ## Mağaza gönderim kapısı ve iki güvenlik düzeltmesi (2026-12-25) · commit edildi, gönderilmedi, canlıda değil
 - **Mağaza:** yerel çalışma alanındaki işlere `run_script` geldi (`apps/server/src/workspace-scripts.ts`). Betik `.setustu/betikler/` altına kopyalanır, kullanıcı onayıyla `python3 -I` ile çalışır; yeni masaüstü sürümü gerekmez. Mağazaya yükleyen komuttan (fastlane, altool, eas submit, gradle publish) önce sunucu `store-compliance` taramasını kendisi çalıştırır: test kanalı için engel olmaması, üretim için elle kontrollerin de tamam olması gerekir. Skill `setustu-ai-engineering` 1.9.0'da.
 - Kapının görmediği: kendi betiğinin (`./yayinla.sh`) içinden, Xcode'dan ya da mağaza panelinden yapılan yükleme. Elle kontrol kaydını ajan da yazabilir; onay metni bunu kullanıcıya söyler.

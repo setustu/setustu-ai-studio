@@ -16,6 +16,7 @@ import { UpdateController } from './updater.ts'
 import { LocalBackups } from './local-backups.ts'
 import { DOWNLOAD_URL, Ollama } from './ollama.ts'
 import { Terminals, type SpawnPty } from './terminals.ts'
+import { Upscayl } from './upscayl.ts'
 import { WorkBridge, type AgentOutput } from './work-bridge.ts'
 import { WorkspaceStore } from './workspaces.ts'
 import { allowedScheme, device as parseDevice, normalize, privateHost, rect as parseRect, SID, type Device, type Rect } from './policy.ts'
@@ -273,6 +274,10 @@ function setupOllama() {
 async function setupWorkspaces() {
   setupOllama()
   store = await new WorkspaceStore(join(app.getPath('userData'), 'workspaces.json')).load()
+  // Upscayl uygulama açıkken kurulur ya da kaldırılırsa sunucuya yeniden bildirilir.
+  const upscayl = new Upscayl()
+  let hadUpscayl = upscayl.available()
+  setInterval(() => { if (upscayl.available() !== hadUpscayl) { hadUpscayl = !hadUpscayl; void bridge?.announce() } }, 60_000)
   bridge = new WorkBridge({
     api: STUDIO_API,
     // Arayüzün oturum çereziyle (giriş yapılmış kullanıcı) sunucuya bağlanır.
@@ -283,6 +288,7 @@ async function setupWorkspaces() {
     platform: process.platform,
     backupDir: (id) => join(app.getPath('userData'), 'yedekler', id),
     ...(ollama ? { ollama } : {}),
+    upscayl,
     onAgentOutput: (o: AgentOutput) => sendWin('term:agent', o),
     onStatus: (st) => sendWin('ws:status', st),
     log: (m) => console.log(m),

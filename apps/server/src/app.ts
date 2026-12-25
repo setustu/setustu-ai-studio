@@ -29,12 +29,13 @@ import {
   approvalTool, browseTool, chatPrompt, fileTools, parseProsePatterns, withImageTextCheck, withProseCheck, gatewayClient, downloadFile, imageTool, visit, withProject, listFiles, planTool, readVersion, runAgent, writeVersioned, scriptTool, skillTools, systemPrompt, terminalTool,
   SUMMARY_MARK, type ChatMessage, type CompactOptions, type ImagePart, type InboxMessage, type ModelClient, type ProsePattern, type Sandbox,
 } from '@setustu/agent'
-import { imageFinisher, imagePreview } from './finish-image.ts'
+import { imageFinisher, imagePreview, logoKind } from './finish-image.ts'
 import { extractMemory, memoryPrompt, type MemoryStore } from './memory.ts'
 import { memoryFromWords } from './memory-check.ts'
 import { authRoutes, requireAuth, type AuthOptions } from './auth.ts'
 import { isProvider, type Accounts } from './accounts.ts'
 import { localScriptTool, submissionNote, withStoreGate, type ScriptHost } from './workspace-scripts.ts'
+import { upscaleTool } from './upscale-tool.ts'
 import { LOCAL_PREFIX, localModelFetch, workspacePrompt, workspaceTools, type LocalWorkspaces } from './workspaces.ts'
 import { indexJob, recallBlock, type SearchIndex } from './recall.ts'
 import { JobStore, TERMINAL } from './jobs.ts'
@@ -311,6 +312,13 @@ export function createApp(d: Deps) {
         preview: imagePreview(),
         download: (u) => downloadFile(u, d.fetchImpl ? { fetchImpl: d.fetchImpl } : {}),
       }), prosePatterns)] : []),
+      ...(d.workspaces ? [upscaleTool({
+        ws: d.workspaces, owner: jobOwner(id).id, jobDir: dir,
+        ...(ws ? { workspace: ws } : {}),
+        ...(state(id).controller ? { signal: state(id).controller!.signal } : {}),
+        onWrite: (w) => store.emit(id, { type: 'file', ...w }),
+        preview: imagePreview(),
+      })] : []),
       browseTool((v) => store.emit(id, { type: 'browse', ...v }), d.fetchImpl ? { fetchImpl: d.fetchImpl } : {}),
       ...(d.browsers || d.desktop ? browserTools(agentBrowsers, browserSession(id), {
         level: () => store.peek(id)?.permission ?? 'auto',
@@ -323,9 +331,11 @@ export function createApp(d: Deps) {
 
   // "Bana sor" düzeyinde ayrıca onay bekleyen araçlar (yazan ve çalıştıranlar; okuyanlar serbest).
   /** Bağlam sıkıştırma eşikleri (tahmini token). Uzun konuşma her adımda baştan gönderilmez. */
+/** Büyütülen görselin en büyük boyutu. */
+const MAX_UPSCALED = 100_000_000
 const COMPACT = { maxTokens: 48_000, keepTokens: 12_000, keepToolOutputs: 6, clipChars: 2_000 }
 
-const ASK_TOOLS = new Set(['write_file', 'generate_image', 'run_command', 'run_script'])
+const ASK_TOOLS = new Set(['write_file', 'generate_image', 'upscale_image', 'run_command', 'run_script'])
   function needsAsk(id: string, t: { name: string; needsApproval?: boolean }): boolean {
     const p = store.peek(id)?.permission ?? 'auto'
     if (p === 'full') return false
@@ -335,6 +345,7 @@ const ASK_TOOLS = new Set(['write_file', 'generate_image', 'run_command', 'run_s
     const s = (v: unknown) => (typeof v === 'string' ? v : JSON.stringify(v ?? ''))
     if (a.tool === 'write_file') return { action: `Dosya yaz: ${s(a.input.path)}`, reason: `${s(a.input.content).length} karakter yazılacak.` }
     if (a.tool === 'generate_image') return { action: `Görsel üret: ${s(a.input.path)}`, reason: `ChatGPT görsel modeline istem gönderilir: "${s(a.input.prompt).slice(0, 160)}"` }
+    if (a.tool === 'upscale_image') return { action: `Görsel büyüt: ${s(a.input.path)}`, reason: 'Bilgisayarındaki Upscayl ile büyütülür, sonuç yeni dosyaya yazılır.' }
     if (a.tool === 'run_command') {
       const w = id ? store.peek(id)?.workspaceId : null
       const where = w ? d.workspaces?.get(w, d.workspaces.ownerOf(w) ?? '') : undefined
@@ -721,6 +732,30 @@ const ASK_TOOLS = new Set(['write_file', 'generate_image', 'run_command', 'run_s
     const data = await c.req.text()
     if (data.length > 2_000_000) return c.json({ error: 'Parça çok büyük' }, 413)
     return d.workspaces!.chunk(c.req.param('id'), device, whoAmI(c), data) ? c.json({ ok: true as const }) : c.json({ error: 'Çağrı bulunamadı' }, 404)
+  })
+
+  // Görsel büyütme: uygulama girdiyi alır, büyütülen görseli yollar, sonra çağrıyı yanıtlar.
+  app.get('/api/desktop/work/:id/file', (c) => {
+    if (!wsOk(c)) return c.json({ error: 'Yasak' }, 403)
+    const bytes = d.workspaces!.fileFor(c.req.param('id'), c.req.query('device') ?? '', whoAmI(c))
+    return bytes ? c.body(new Uint8Array(bytes), 200, { 'content-type': 'application/octet-stream', 'cache-control': 'no-store' }) : c.json({ error: 'Çağrı bulunamadı' }, 404)
+  })
+  app.post('/api/desktop/work/:id/file', async (c) => {
+    if (!wsOk(c)) return c.json({ error: 'Yasak' }, 403)
+    const [id, device] = [c.req.param('id'), c.req.query('device') ?? '']
+    if (!d.workspaces!.fileFor(id, device, whoAmI(c))) return c.json({ error: 'Çağrı bulunamadı' }, 404)
+    // Boyut okunurken sayılır: istemci uzunluk bildirmeyebilir.
+    const parts: Uint8Array[] = []
+    let size = 0
+    for await (const part of (c.req.raw.body ?? []) as AsyncIterable<Uint8Array>) {
+      size += part.byteLength
+      if (size > MAX_UPSCALED) return c.json({ error: 'Büyütülen görsel çok büyük (en çok 100 MB)' }, 413)
+      parts.push(part)
+    }
+    const bytes = new Uint8Array(Buffer.concat(parts))
+    const kind = logoKind(bytes)
+    if (!kind || kind === 'svg') return c.json({ error: 'Dosya görsel değil' }, 415)
+    return d.workspaces!.putFile(id, device, whoAmI(c), bytes) ? c.json({ ok: true as const }) : c.json({ error: 'Çağrı bulunamadı' }, 404)
   })
 
   app.post('/api/browse', async (c) => {
