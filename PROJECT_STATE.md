@@ -1,5 +1,16 @@
 # Proje Durumu
 
+## Mağaza gönderim kapısı ve iki güvenlik düzeltmesi (2026-12-25) · commit edildi, gönderilmedi, canlıda değil
+- **Mağaza:** yerel çalışma alanındaki işlere `run_script` geldi (`apps/server/src/workspace-scripts.ts`). Betik `.setustu/betikler/` altına kopyalanır, kullanıcı onayıyla `python3 -I` ile çalışır; yeni masaüstü sürümü gerekmez. Mağazaya yükleyen komuttan (fastlane, altool, eas submit, gradle publish) önce sunucu `store-compliance` taramasını kendisi çalıştırır: test kanalı için engel olmaması, üretim için elle kontrollerin de tamam olması gerekir. Skill `setustu-ai-engineering` 1.9.0'da.
+- Kapının görmediği: kendi betiğinin (`./yayinla.sh`) içinden, Xcode'dan ya da mağaza panelinden yapılan yükleme. Elle kontrol kaydını ajan da yazabilir; onay metni bunu kullanıcıya söyler.
+- **Hafıza:** okunan sayfa artık hafızaya kayıt ekletemez, sildiremez. Kayıt, iş bitince yalnız kullanıcının kendi mesajlarından ayrı bir çağrıyla çıkarılır; alıntı mesajda birebir yoksa düşer (`memory-check.ts`).
+- **Tarayıcı:** tıklama onayını modelin beyanı değil, sayfadaki gerçek öğeyi okuyan sunucu verir (`browser-gate.ts`). Gönder, sil, satın al her seferinde; tanınmayan düğme site başına bir kez sorulur. Onay beklerken öğe değişirse işlem yapılmaz.
+- Bilinen eksikler: eski konuşmaları hatırlama hâlâ ajanın eski yanıtlarını da getirir; hafıza çağrısının tokenı iş kullanımına yazılmaz; adresi olan bağlantılar, onay kutuları ve yazı yazma sorulmaz.
+- Doğrulama: tsc temiz (shared, agent, server, web); testler geçti (server 150, 5 Postgres testi atlandı; agent 53, web 16, shared 4). Kapı, gerçek bir Flutter uygulamasının kopyasında masaüstünün dosya ve komut kodlarıyla uçtan uca denendi: hata ayıklama imzası bulundu, taklit yükleme komutu durdu.
+- Denenmedi: canlı uygulamada kullanım, Windows'ta betik, gerçek mağaza yüklemesi.
+- Dikkat: çalışma ağacında başka oturumun bitmemiş blog ve haber değişiklikleri var (`src/blog/`, `src/news/`, `packages/shared`). Birlikte commit etme; `deploy.sh` çalışma ağacını paketler, onları da canlıya taşır.
+- Sıradaki adım: deploy kararı. Ardından yayın dilimi: derleme, imza ve test kanalına yükleme gerçek bir uygulamayla.
+
 ## Sosyal medya hesapları ekranı (2026-12-24, 19.20) · canlıda
 - Yeni sayfa `/sosyal-medya` (yalnız yönetici): hesap ekleme, düzenleme, kaldırma, aç/kapat, tek taslak hazırlatma. Hesap başına marka (Setüstü ya da tanıtım metniyle başka marka), dil (tr/en), günde 1-5 gönderi, saat aralığı, yönlendirme ve yöntem: `otomatik` (platform bağlantısı ister, şimdi yalnız Instagram kodu var), `chrome`, `elle`. Yeni hesap kapalı başlar. YouTube ve TikTok kaydedilir ama açılamaz (video üretimi yok).
 - Veri `SOCIAL_FILE`: `accounts`, `links` (hesap kimliğine göre), `items` (`accountId`). `SocialStore.adopt` eski üç görevi @setustucom hesabına bağlar. Uçlar `/api/social/accounts`, `/:id`, `/:id/run`. Açık hesabın görevi `accountId` taşır, `syncSchedule` kurar; bu görev Zamanlanmış görevler sayfasından düzenlenemez, silinemez.

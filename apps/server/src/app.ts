@@ -34,6 +34,7 @@ import { extractMemory, memoryPrompt, type MemoryStore } from './memory.ts'
 import { memoryFromWords } from './memory-check.ts'
 import { authRoutes, requireAuth, type AuthOptions } from './auth.ts'
 import { isProvider, type Accounts } from './accounts.ts'
+import { localScriptTool, submissionNote, withStoreGate, type ScriptHost } from './workspace-scripts.ts'
 import { LOCAL_PREFIX, localModelFetch, workspacePrompt, workspaceTools, type LocalWorkspaces } from './workspaces.ts'
 import { indexJob, recallBlock, type SearchIndex } from './recall.ts'
 import { JobStore, TERMINAL } from './jobs.ts'
@@ -281,11 +282,21 @@ export function createApp(d: Deps) {
     if (mode === 'chat') return []
     const ws = store.peek(id)?.workspaceId
     // Yerel çalışma alanında dosya ve komut araçları kullanıcının bilgisayarında çalışır.
-    const local = ws && d.workspaces
-      ? workspaceTools(d.workspaces, ws, {
+    const host: ScriptHost | null = ws && d.workspaces
+      ? {
+        ws: d.workspaces, workspace: ws, registry: d.registry,
+        platform: d.workspaces.get(ws, d.workspaces.ownerOf(ws) ?? '')?.platform ?? '',
         ...(state(id).controller ? { signal: state(id).controller!.signal } : {}),
-        onCommand: (r) => store.emit(id, { type: 'terminal', ...r }),
-      })
+      }
+      : null
+    const local = host
+      ? [
+        ...workspaceTools(host.ws, host.workspace, {
+          ...(host.signal ? { signal: host.signal } : {}),
+          onCommand: (r) => store.emit(id, { type: 'terminal', ...r }),
+        }).map((t) => (t.name === 'run_command' ? withStoreGate(t, host) : t)),
+        localScriptTool(host, (r) => store.emit(id, { type: 'terminal', ...r })),
+      ]
       : [
         ...fileTools(dir, (w) => store.emit(id, { type: 'file', ...w })),
         scriptTool(d.registry, d.sandbox, dir),
@@ -327,9 +338,15 @@ const ASK_TOOLS = new Set(['write_file', 'generate_image', 'run_command', 'run_s
     if (a.tool === 'run_command') {
       const w = id ? store.peek(id)?.workspaceId : null
       const where = w ? d.workspaces?.get(w, d.workspaces.ownerOf(w) ?? '') : undefined
-      return { action: `Komut çalıştır: ${s(a.input.command).slice(0, 200)}`, reason: where ? `Bilgisayarında, "${where.name}" klasöründe (${where.path}) çalışır; ağ açıktır.` : 'Ağsız kum havuzunda, iş klasöründe çalışır.' }
+      return { action: `Komut çalıştır: ${s(a.input.command).slice(0, 200)}`, reason: where ? `Bilgisayarında, "${where.name}" klasöründe (${where.path}) çalışır; ağ açıktır.${submissionNote(s(a.input.command))}` : 'Ağsız kum havuzunda, iş klasöründe çalışır.' }
     }
-    if (a.tool === 'run_script') return { action: `Betik çalıştır: ${s(a.input.skill)}/${s(a.input.script)}`, reason: 'Skill betiği kum havuzunda çalışır.' }
+    if (a.tool === 'run_script') {
+      const local = id ? store.peek(id)?.workspaceId : null
+      return {
+        action: `Betik çalıştır: ${s(a.input.skill)}/${s(a.input.script)}`,
+        reason: local ? 'Setüstü skill betiği bilgisayarında, çalışma alanı klasöründe çalışır; .setustu/betikler altına kopyalanır.' : 'Skill betiği kum havuzunda çalışır.',
+      }
+    }
     return { action: a.action, reason: a.reason }
   }
 

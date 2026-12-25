@@ -211,8 +211,10 @@ export function workspaceTools(ws: LocalWorkspaces, workspace: string, o: {
 export function workspacePrompt(w: Workspace): string {
   return `\n\n## Çalışma alanı\nBu iş kullanıcının bilgisayarındaki "${w.name}" klasöründe yürür (${w.path}, ${w.platform || 'bilinmeyen sistem'}). `
     + 'read_file, write_file ve list_files bu klasöre göre göreli yol alır; dosyalar doğrudan kullanıcının diskinde değişir. '
-    + 'Önce list_files ile yapıyı gör, değiştireceğin dosyayı okumadan yazma. run_command her seferinde kullanıcıya sorulur; '
-    + 'silme, taşıma ve geri alınamaz komutlardan kaçın, gerekiyorsa nedenini açıkça yaz.'
+    + 'Önce list_files ile yapıyı gör, değiştireceğin dosyayı okumadan yazma. run_command her seferinde kullanıcıya sorulur. '
+    + 'Skill betikleri run_script ile bu klasörde çalışır, yolları göreli ver. '
+    + 'Mağazaya (App Store, Google Play) yükleyen komuttan önce sunucu store-compliance taramasını kendisi çalıştırır, engel varsa komutu durdurur. '
+    + 'Silme, taşıma ve geri alınamaz komutlardan kaçın, gerekiyorsa nedenini açıkça yaz.'
 }
 
 /**
