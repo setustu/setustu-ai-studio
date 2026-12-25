@@ -35,24 +35,25 @@ test('iş görseli yalnız sahibinin cihazıyla paylaşılır, sonuç yeni dosya
       assert.equal(ws.fileFor(c.id, 'mac1', 'ali'), null)
     },
   })
-  assert.match(String(await s.tool().run({ path: 'post.png', scale: 2 })), /2 kat büyütüldü: post-2x\.png/)
+  assert.match(String(await s.tool().run({ reason: 'baskı için', path: 'post.png', scale: 2 })), /2 kat büyütüldü: post-2x\.png/)
   assert.deepEqual(new Uint8Array(await readFile(join(s.jobDir, 'post-2x.png'))), BIG)
   assert.deepEqual(new Uint8Array(await readFile(join(s.jobDir, 'post.png'))), PNG)
   assert.deepEqual(s.calls.map((c) => [c.op, c.workspace, c.input]), [['upscale', '', { scale: 2, style: 'fotograf' }]])
-  await assert.rejects(s.tool('veli').run({ path: 'post.png' }), /masaüstü uygulaması açık olmalı/)
+  await assert.rejects(s.tool('veli').run({ reason: 'baskı için', path: 'post.png' }), /masaüstü uygulaması açık olmalı/)
 })
 
 test('geçersiz girdi cihaza gitmez; Upscayl yoksa ve görsel gelmezse açık hata verir', async () => {
   const s = await setup()
-  await assert.rejects(s.tool().run({ path: 'a.pdf' }), /bitmeli/)
-  await assert.rejects(s.tool().run({ path: 'post.png', scale: 8 }), /scale/)
-  await assert.rejects(s.tool().run({ path: 'post.png', output: './post.png' }), /farklı/)
-  await assert.rejects(s.tool().run({ path: 'post.png', output: 'x.jpg' }), /bitmeli/)
-  await assert.rejects(s.tool().run({ path: 'yok.png' }), /bulunamadı/)
+  await assert.rejects(s.tool().run({ reason: 'baskı için', path: 'a.pdf' }), /bitmeli/)
+  await assert.rejects(s.tool().run({ reason: 'baskı için', path: 'post.png', scale: 8 }), /scale/)
+  await assert.rejects(s.tool().run({ reason: 'baskı için', path: 'post.png', output: './post.png' }), /farklı/)
+  await assert.rejects(s.tool().run({ reason: 'baskı için', path: 'post.png', output: 'x.jpg' }), /bitmeli/)
+  await assert.rejects(s.tool().run({ reason: 'baskı için', path: 'yok.png' }), /bulunamadı/)
+  await assert.rejects(s.tool().run({ path: 'post.png' }), /reason gerekli/)
   assert.equal(s.calls.length, 0)
-  await assert.rejects((await setup({ upscale: false })).tool().run({ path: 'post.png' }), /Upscayl kurulu olmalı/)
+  await assert.rejects((await setup({ upscale: false })).tool().run({ reason: 'baskı için', path: 'post.png' }), /Upscayl kurulu olmalı/)
   const empty = await setup({ on: (ws, c) => ws.answer(c.id, 'mac1', 'ali', { ok: true, result: 'tamam' }) })
-  await assert.rejects(empty.tool().run({ path: 'post.png' }), /yollamadı/)
+  await assert.rejects(empty.tool().run({ reason: 'baskı için', path: 'post.png' }), /yollamadı/)
 })
 
 test('yerel klasördeki görsel sunucuya gelmez', async () => {
@@ -60,7 +61,7 @@ test('yerel klasördeki görsel sunucuya gelmez', async () => {
     workspace: 'w1',
     on: (ws, c) => { assert.equal(ws.fileFor(c.id, 'mac1', 'ali'), null); ws.answer(c.id, 'mac1', 'ali', { ok: true, result: 'Görsel 4 kat büyütüldü: img/a-4x.jpg' }) },
   })
-  assert.match(String(await s.tool().run({ path: 'img/a.jpg' })), /img\/a-4x\.jpg/)
+  assert.match(String(await s.tool().run({ reason: 'baskı için', path: 'img/a.jpg' })), /img\/a-4x\.jpg/)
   assert.deepEqual(s.calls[0] && [s.calls[0].workspace, s.calls[0].input], ['w1', { scale: 4, style: 'fotograf', path: 'img/a.jpg', output: 'img/a-4x.jpg' }])
 })
 

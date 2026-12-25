@@ -23,22 +23,25 @@ export function upscaleTool(h: UpscaleHost): Tool {
   return {
     name: 'upscale_image',
     description: 'Bir görseli kullanıcının bilgisayarındaki Upscayl ile 2, 3 ya da 4 kat büyütür ve yeni dosyaya yazar (asıl dosya değişmez). '
-      + 'Kullanıcı büyütme, çözünürlük artırma ya da baskı/büyük ekran için netlik isteyince kullan; hazır ölçülü sosyal medya postunu kendiliğinden büyütme. '
+      + 'Yalnız ihtiyaç varsa kullan: kullanıcı büyütmeyi istediyse ya da görselin çözünürlüğü istenen kullanıma (baskı, afiş, büyük ekran) yetmiyorsa. '
+      + 'Her görselde kullanma; ürettiğin görseli, sosyal medya postunu ya da web görselini kendiliğinden büyütme. '
       + 'Masaüstü uygulaması açık ve Upscayl kurulu olmalı; dakikalar sürebilir. Küçük yazıları ve yüzleri değiştirebilir, sonucu kontrol et.',
     parameters: {
       type: 'object',
       properties: {
         path: { type: 'string', description: 'PNG, JPEG ya da WebP dosyası' },
+        reason: { type: 'string', description: 'Büyütme neden gerekli: kullanıcının isteği ya da hedef ölçü' },
         scale: { type: 'number', enum: [2, 3, 4], description: 'Varsayılan 4' },
         style: { type: 'string', enum: STYLES, description: 'fotograf (varsayılan), cizim (illüstrasyon, logo) ya da hizli' },
         output: { type: 'string', description: 'Yeni dosya yolu, aynı uzantıyla. Varsayılan: <ad>-4x.<uzantı>' },
       },
-      required: ['path'],
+      required: ['path', 'reason'],
     },
     run: async (i) => {
       const path = typeof i.path === 'string' ? i.path.trim() : ''
       const ext = posix.extname(path)
       if (!/^\.(png|jpe?g|webp)$/i.test(ext)) throw new Error('path .png, .jpg, .jpeg ya da .webp ile bitmeli')
+      if (typeof i.reason !== 'string' || !i.reason.trim()) throw new Error('reason gerekli: büyütme ihtiyacı yoksa görseli olduğu gibi bırak')
       const scale = i.scale === undefined ? 4 : Number(i.scale)
       if (![2, 3, 4].includes(scale)) throw new Error('scale 2, 3 ya da 4 olmalı')
       const style = i.style === undefined ? 'fotograf' : String(i.style)

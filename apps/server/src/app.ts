@@ -355,7 +355,7 @@ const ASK_TOOLS = new Set(['write_file', 'generate_image', 'upscale_image', 'run
     const s = (v: unknown) => (typeof v === 'string' ? v : JSON.stringify(v ?? ''))
     if (a.tool === 'write_file') return { action: `Dosya yaz: ${s(a.input.path)}`, reason: `${s(a.input.content).length} karakter yazılacak.` }
     if (a.tool === 'generate_image') return { action: `Görsel üret: ${s(a.input.path)}`, reason: `ChatGPT görsel modeline istem gönderilir: "${s(a.input.prompt).slice(0, 160)}"` }
-    if (a.tool === 'upscale_image') return { action: `Görsel büyüt: ${s(a.input.path)}`, reason: 'Bilgisayarındaki Upscayl ile büyütülür, sonuç yeni dosyaya yazılır.' }
+    if (a.tool === 'upscale_image') return { action: `Görsel büyüt: ${s(a.input.path)}`, reason: `${s(a.input.reason).slice(0, 160)} · Bilgisayarındaki Upscayl ile büyütülür, sonuç yeni dosyaya yazılır.` }
     if (a.tool === 'run_command') {
       const w = id ? store.peek(id)?.workspaceId : null
       const where = w ? d.workspaces?.get(w, d.workspaces.ownerOf(w) ?? '') : undefined
