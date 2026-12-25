@@ -14,7 +14,7 @@ import { NewsRunRequest, NewsUpdate, SocialAccountInput, SocialAccountUpdate, SO
 import type { Registry } from '@setustu/skills'
 import { getConnInfo } from '@hono/node-server/conninfo'
 import type { DesktopBrowsers } from './desktop.ts'
-import { BROWSER_WRITE_TOOLS, browserSession, browserTools } from './browser-tools.ts'
+import { browserSession, browserTools } from './browser-tools.ts'
 import type { BrowserEvent, RemoteBrowsers } from './browser.ts'
 import { ProjectStore } from './projects.ts'
 import { runNews } from './news/flow.ts'
@@ -31,6 +31,7 @@ import {
 } from '@setustu/agent'
 import { imageFinisher, imagePreview } from './finish-image.ts'
 import { extractMemory, memoryPrompt, type MemoryStore } from './memory.ts'
+import { memoryFromWords } from './memory-check.ts'
 import { authRoutes, requireAuth, type AuthOptions } from './auth.ts'
 import { isProvider, type Accounts } from './accounts.ts'
 import { LOCAL_PREFIX, localModelFetch, workspacePrompt, workspaceTools, type LocalWorkspaces } from './workspaces.ts'
@@ -92,6 +93,10 @@ interface RunState {
   history?: ChatMessage[]
   /** İş silindi: döngü bitince kayıt ve dizin güncellenmez. */
   deleted?: boolean
+  /** Ajan bu çalıştırmada hafıza etiketi yazdı: bitince kullanıcının sözlerine bakılır. */
+  memoryHint?: boolean
+  /** Önceki çalıştırmalarda ele alınmış kullanıcı mesajı sayısı. */
+  heard?: number
 }
 
 /** Bir işe bağlanmayı bekleyen yüklenmiş dosya (bellekte, 1 saat). PDF'in metni yüklemede çıkarılır. */
@@ -296,7 +301,10 @@ export function createApp(d: Deps) {
         download: (u) => downloadFile(u, d.fetchImpl ? { fetchImpl: d.fetchImpl } : {}),
       }), prosePatterns)] : []),
       browseTool((v) => store.emit(id, { type: 'browse', ...v }), d.fetchImpl ? { fetchImpl: d.fetchImpl } : {}),
-      ...(d.browsers || d.desktop ? browserTools(agentBrowsers, browserSession(id)) : []),
+      ...(d.browsers || d.desktop ? browserTools(agentBrowsers, browserSession(id), {
+        level: () => store.peek(id)?.permission ?? 'auto',
+        ask: (action, reason) => store.askApproval(id, action, reason),
+      }) : []),
       planTool((items) => store.emit(id, { type: 'plan', items })),
       approvalTool,
     ]
@@ -306,7 +314,7 @@ export function createApp(d: Deps) {
   /** Bağlam sıkıştırma eşikleri (tahmini token). Uzun konuşma her adımda baştan gönderilmez. */
 const COMPACT = { maxTokens: 48_000, keepTokens: 12_000, keepToolOutputs: 6, clipChars: 2_000 }
 
-const ASK_TOOLS = new Set(['write_file', 'generate_image', 'run_command', 'run_script', ...BROWSER_WRITE_TOOLS])
+const ASK_TOOLS = new Set(['write_file', 'generate_image', 'run_command', 'run_script'])
   function needsAsk(id: string, t: { name: string; needsApproval?: boolean }): boolean {
     const p = store.peek(id)?.permission ?? 'auto'
     if (p === 'full') return false
@@ -321,10 +329,6 @@ const ASK_TOOLS = new Set(['write_file', 'generate_image', 'run_command', 'run_s
       const where = w ? d.workspaces?.get(w, d.workspaces.ownerOf(w) ?? '') : undefined
       return { action: `Komut çalıştır: ${s(a.input.command).slice(0, 200)}`, reason: where ? `Bilgisayarında, "${where.name}" klasöründe (${where.path}) çalışır; ağ açıktır.` : 'Ağsız kum havuzunda, iş klasöründe çalışır.' }
     }
-    if (a.tool === 'browser_click') return { action: `Tarayıcıda tıkla: ${s(a.input.element)}`, reason: `Öğe ${s(a.input.ref)}` }
-    if (a.tool === 'browser_type') return { action: `Tarayıcıda yaz: ${s(a.input.element)}`, reason: `"${s(a.input.text).slice(0, 200)}"${a.input.submit === true ? ' ve gönder' : ''}` }
-    if (a.tool === 'browser_select') return { action: `Tarayıcıda seç: ${s(a.input.element)}`, reason: s(a.input.values) }
-    if (a.tool === 'browser_press') return { action: `Tarayıcıda tuşa bas: ${s(a.input.key)}`, reason: 'Sayfaya klavye girdisi.' }
     if (a.tool === 'run_script') return { action: `Betik çalıştır: ${s(a.input.skill)}/${s(a.input.script)}`, reason: 'Skill betiği kum havuzunda çalışır.' }
     return { action: a.action, reason: a.reason }
   }
@@ -363,23 +367,44 @@ const ASK_TOOLS = new Set(['write_file', 'generate_image', 'run_command', 'run_s
     await indexJob(index, d.persistence, job, sub.past)
   }
 
-  /** Asistan yanıtındaki hafıza etiketlerini işler; kullanıcıya etiketsiz metin gider. */
+  /** Asistan yanıtındaki hafıza etiketlerini ayıklar; kullanıcıya etiketsiz metin gider. */
   function emitWithMemory(id: string, e: JobEvent): void {
     if (e.type === 'message' && e.role === 'assistant' && d.memory) {
       const m = extractMemory(e.content)
       if (m.remember.length || m.forget.length) {
-        const mem = d.memory
-        const owner = jobOwner(id)
-        void (async () => {
-          const removed = m.forget.length ? await mem.forget(m.forget, owner) : []
-          const added = m.remember.length ? await mem.add(m.remember, id, owner) : []
-          if (added.length || removed.length) store.emit(id, { type: 'memory', added: added.map((f) => f.text), removed: removed.map((f) => f.text) })
-        })().catch(() => {})
+        // Etiketin içeriği kullanılmaz; kayıt çalıştırma bitince kullanıcının kendi sözünden çıkarılır.
+        state(id).memoryHint = true
         if (!m.clean) return
         e = { ...e, content: m.clean }
       }
     }
     store.emit(id, e)
+  }
+
+  /** İşte kullanıcının yazdığı mesajlar (ek metni ve ajan yanıtı hariç). */
+  async function userWords(id: string): Promise<string[]> {
+    const sub = await store.subscribe(id, () => {})
+    sub?.unsubscribe()
+    return (sub?.past ?? []).flatMap((e) => (e.type === 'user_message' ? [e.content] : []))
+  }
+  /** Bu çalıştırmada kullanıcının yazdıklarından hafızayı günceller. Hata ya da gecikme işi başarısız yapmaz. */
+  async function remember(id: string, from: number): Promise<void> {
+    const s = state(id)
+    if (!s.memoryHint || !d.memory || s.deleted || s.controller?.signal.aborted) return
+    s.memoryHint = false
+    const mem = d.memory
+    const owner = jobOwner(id)
+    try {
+      const known = mem.list(owner)
+      const signal = AbortSignal.any([AbortSignal.timeout(30_000), ...(s.controller ? [s.controller.signal] : [])])
+      const change = await memoryFromWords(modelFor(id), (await userWords(id)).slice(from), known, signal)
+      const removed: string[] = []
+      for (const f of known) if (change.removeIds.includes(f.id) && await mem.remove(f.id, owner)) removed.push(f.text)
+      const added = change.add.length ? await mem.add(change.add, id, owner) : []
+      if (added.length || removed.length) store.emit(id, { type: 'memory', added: added.map((f) => f.text), removed })
+    } catch (e) {
+      console.warn('Hafıza güncellenemedi:', e instanceof Error ? e.message : String(e))
+    }
   }
 
   /** İşe özel model seçildiyse her model çağrısı (sıkıştırma dahil) o modelle gider. */
@@ -405,6 +430,8 @@ const ASK_TOOLS = new Set(['write_file', 'generate_image', 'run_command', 'run_s
       store.setStatus(id, 'running')
       try {
         await mkdir(dir, { recursive: true })
+        const spoken = (await userWords(id)).length
+        const from = Math.max(0, Math.min(s.heard ?? spoken - 1, spoken - 1))
         const history = s.history ?? (await d.persistence?.loadHistory(id))
         const owner = jobOwner(id)
         if (history?.[0]?.role === 'system') history[0] = { role: 'system', content: withMemory(history[0].content, owner) }
@@ -436,6 +463,9 @@ const ASK_TOOLS = new Set(['write_file', 'generate_image', 'run_command', 'run_s
         s.history = r.messages
         if (s.deleted) return
         await d.persistence?.saveHistory(id, r.messages)
+        await remember(id, from)
+        if (s.deleted) return
+        s.heard = (await userWords(id)).length - s.inbox.length
         store.setStatus(id, r.status)
       } catch (e) {
         store.emit(id, { type: 'error', message: e instanceof Error ? e.message : String(e) })

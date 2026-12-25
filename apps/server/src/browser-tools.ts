@@ -4,6 +4,7 @@ import type { Tool } from '@setustu/agent'
 import { checkUrl } from '@setustu/agent'
 import type { Page } from 'playwright-core'
 import { normalize } from './browser.ts'
+import { browserGate, judgeClick, judgeEnter, judgeKey, readFocus, readRef, type BrowserGuard } from './browser-gate.ts'
 
 /** Ajanın sayfasını veren taraf: sunucu Chromium'u ya da masaüstü uygulamasının gömülü görünümü. */
 export interface AgentBrowsers { agentPage(sessionId: string): Promise<Page> }
@@ -15,10 +16,9 @@ export function browserSession(jobId: string): string {
   return `job-${jobId}`
 }
 
-/** Ajanın değiştiren tarayıcı araçları ("Bana sor" düzeyinde onay bekler). */
-export const BROWSER_WRITE_TOOLS = ['browser_click', 'browser_type', 'browser_select', 'browser_press']
-
-export function browserTools(browsers: AgentBrowsers, sessionId: string): Tool[] {
+/** guard: sayfayı değiştiren adımlarda izin düzeyine göre kullanıcıya sorar (kararı browser-gate.ts verir). */
+export function browserTools(browsers: AgentBrowsers, sessionId: string, guard: BrowserGuard): Tool[] {
+  const gate = browserGate(guard)
   const page = () => browsers.agentPage(sessionId)
 
   const ref = (i: Record<string, unknown>) => {
@@ -30,6 +30,9 @@ export function browserTools(browsers: AgentBrowsers, sessionId: string): Tool[]
     if (typeof v !== 'string' || !v) throw new Error(`${name} gerekli`)
     return v
   }
+
+  // Ajanın tarifi öğenin gerçek adının yanında, kaynağı belli olarak gösterilir.
+  const told = (v: unknown) => (typeof v === 'string' && v.trim() ? `Ajanın tarifi: "${v.trim().slice(0, 120)}"` : '')
 
   const tools: Tool[] = [
     {
@@ -52,7 +55,7 @@ export function browserTools(browsers: AgentBrowsers, sessionId: string): Tool[]
     },
     {
       name: 'browser_click',
-      description: 'Sayfa görüntüsündeki bir öğeye tıklar. element: öğenin kısa tarifi (kullanıcıya gösterilir). Gönderen, satın alan, yayınlayan bir düğmeye tıklamadan önce request_approval çağır.',
+      description: 'Sayfa görüntüsündeki bir öğeye tıklar. element: öğenin kısa tarifi (kullanıcıya gösterilir). Gönderen, silen, satın alan ya da tanınmayan düğmede onayı sunucu kendisi ister; ayrıca request_approval çağırma.',
       parameters: {
         type: 'object',
         properties: { ref: { type: 'string', description: 'Görüntüdeki [ref=...] değeri, ör. e12' }, element: { type: 'string' }, double: { type: 'boolean' } },
@@ -60,7 +63,10 @@ export function browserTools(browsers: AgentBrowsers, sessionId: string): Tool[]
       },
       async run(i) {
         const p = await page()
-        const loc = p.getByRef(ref(i))
+        const r = ref(i)
+        const stop = await gate(p, readRef(p, r), judgeClick, (n) => `Tarayıcıda tıkla: ${n}`, told(i.element))
+        if (stop) return stop
+        const loc = p.getByRef(r)
         await (i.double === true ? loc.dblclick({ timeout: 8000 }) : loc.click({ timeout: 8000 }))
         return settle(p)
       },
@@ -75,8 +81,11 @@ export function browserTools(browsers: AgentBrowsers, sessionId: string): Tool[]
       },
       async run(i) {
         const p = await page()
-        const loc = p.getByRef(ref(i))
+        const r = ref(i)
         const text = typeof i.text === 'string' ? i.text : ''
+        const stop = await gate(p, readRef(p, r), i.submit === true ? judgeEnter : () => 'free', (n) => `Tarayıcıda yaz${i.submit === true ? ' ve gönder' : ''}: ${n}`, `Yazılacak metin: "${text.slice(0, 200)}${text.length > 200 ? '…' : ''}"`)
+        if (stop) return stop
+        const loc = p.getByRef(r)
         await loc.fill(text, { timeout: 8000 }).catch(async () => {
           await loc.click({ timeout: 8000 })
           await p.keyboard.insertText(text)
@@ -96,7 +105,10 @@ export function browserTools(browsers: AgentBrowsers, sessionId: string): Tool[]
       async run(i) {
         const p = await page()
         const values = Array.isArray(i.values) ? i.values.filter((v): v is string => typeof v === 'string') : []
-        await p.getByRef(ref(i)).selectOption(values, { timeout: 8000 })
+        const r = ref(i)
+        const stop = await gate(p, readRef(p, r), () => 'free', (n) => `Tarayıcıda seç: ${n}`, `Seçilecek: ${values.join(', ')}`)
+        if (stop) return stop
+        await p.getByRef(r).selectOption(values, { timeout: 8000 })
         return settle(p)
       },
     },
@@ -106,7 +118,10 @@ export function browserTools(browsers: AgentBrowsers, sessionId: string): Tool[]
       parameters: { type: 'object', properties: { key: { type: 'string' } }, required: ['key'] },
       async run(i) {
         const p = await page()
-        await p.keyboard.press(str(i.key, 'key'))
+        const key = str(i.key, 'key')
+        const stop = await gate(p, readFocus(p), (f) => judgeKey(key, f), (n) => `Tarayıcıda tuşa bas: ${key} (${n})`)
+        if (stop) return stop
+        await p.keyboard.press(key)
         return settle(p)
       },
     },
