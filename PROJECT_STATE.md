@@ -1,6 +1,25 @@
 # Proje Durumu
 
-## Blogda Türkiye'den kaynak tercihi (2026-12-25, akşam) · canlıda (20.55 civarı), commit edildi, GitHub'a gönderilmedi
+## Dürüst ve gerçekçi yanıt kuralı (2026-12-26) · canlıda, commit edildi
+- Yayın: 26 Aralık 09.30 civarı, kullanıcı onayıyla; çalışan iş yoktu. Sunucu paketi canlıyla aynı, sayfalar 200, oturumsuz API 401. Yayından önceki farkta yalnız bu kural ve `honest-answers` skill'i vardı. Geri dönüş imajı `setustu-studio:onceki-durust`.
+- Kullanıcı isteği: modeller doğru bulduğunu söylesin, olumsuz yanı yumuşak anlatsın, fikri geliştirsin, gerçek dışı hayali desteklemesin; kendiliğinden çalışsın.
+- `packages/agent/src/honesty.ts` (`HONESTY`): `prompt.ts` içinde her sohbetin ve her işin sistem metnine girer, model fark etmez. Uzun hâli `setustu-ai-agents/skills/honest-answers`.
+- Haber, blog ve sosyal akışların kendi talimatları var; onlara eklenmedi. Kural yayımlanmadan önce açılmış konuşmalar eski sistem metniyle sürer.
+- Doğrulama: tsc temiz (altı paket); testler geçti (server 179, 5 Postgres testi atlandı; agent 55, 2 yeni; web 16, cli 5, shared 4, desktop 33). Son örnek cümlesinden sonra agent tsc ve testleri yeniden geçti.
+- Gerçek sohbet talimatı küçük bir modelle (haiku, komut satırından) denendi: ilk hâlde kırgınlığı görmüyordu, örnek cümle eklenince dört yanıtın dördünde gördü ve hükmü başta verdi; bilgi sorusunda değerlendirme eklemedi. Studio arayüzünden, ChatGPT ve yerel modelle denenmedi.
+- Sıradaki adım: canlıda yeni bir sohbette gerçek deneme.
+
+## Sorun bildirimi: gözcü (2026-12-25, gece) · canlıda, commit edildi
+- Yayın: 21.55, kullanıcı onayıyla. Paket özeti canlıyla aynı, sayfalar 200, `/api/settings/mail` 401; `gozcu.json` oluştu, iki model hesabı bağlı görüldü, süren sorun yok. Geri dönüş imajı `setustu-studio:onceki-gozcu`. Bildirim adresi canlıda girilmedi; gerçek ileti denenmedi.
+- Kullanıcı isteği: Studio'yu geliştirmeye devam. İlk dilim: kendi kendine çalışan işler durunca yöneticiye e-posta.
+- `apps/server/src/watch.ts`: on dakikada bir bakar. Bildirilenler: duran haber/blog akışı (`pausedReason`), 36 saat haber çıkmaması, zamanlanmış görevin durması/başarısız olması/onay beklemesi, yedek sorunu, kopan Claude ya da ChatGPT hesabı (yalnız daha önce bağlı görülmüşse).
+- Sorun iki bakışta da görülürse bir kez bildirilir; düzelip bozulursa yeniden. İleti gidemezse sonraki bakışta yeniden denenir, neden Ayarlar'da görünür. Kayıt: ayar dosyasının yanında `gozcu.json`.
+- Adres: Ayarlar > E-posta > "Sorun bildirimleri" (`alertTo`, `PUT /api/settings/mail/alerts`, yalnız yönetici). Boşsa hiçbir şey gönderilmez. Yönetici olmayan kullanıcıların görevleri iletiye girmez.
+- Doğrulama: tsc temiz (shared, server, web, cli, desktop); server 179 test geçti (6 yeni, 5 Postgres testi atlandı), web 16, shared 4. Gerçek sunucu kodu yerelde sahte SMTP ile çalıştırıldı: adres tarayıcıdan kaydedildi, tek ileti gitti, telefon genişliğinde taşma yok.
+- Sınır: sunucunun tamamı kapanırsa haber veremez. Instagram paylaşımı bu bilgisayardaki Claude görevinde olduğu için izlenmez.
+- Sıradaki adım: kullanıcı bildirim adresini girer. Ardından önerilen sıra: canlıda gerçek iş denemesi (hafıza, tarayıcı onayı, mağaza kapısı, büyütme); sunucu kapanınca dışarıdan uyarı; mağaza yayın dilimi.
+
+## Blogda Türkiye'den kaynak tercihi (2026-12-25, akşam) · canlıda (20.55 civarı), commit edildi, GitHub'a gönderildi
 - Kullanıcı isteği: blog yazıları önce Türkiye'den birincil kaynağa dayansın. Canlıdaki "Blog dili" metninin sonuna "Kaynak" bölümü eklendi, kaydı sayfa yenilenerek kontrol edildi.
 - "Blog dili" yalnız yazara gider; kaynağı araştırmacı seçer. Bu yüzden `apps/server/src/blog/prompts.ts` `researchSystem` içine aynı tercih eklendi. Canlıda ve commit edildi (`reason` kuralı ve 0.2.3 sürüm numarasıyla birlikte).
 - Yayın bu depodan yapıldı; öncesinde canlıyla fark çıkarıldı, yalnız bu iki değişiklik vardı. Geri dönüş: imaj `setustu-studio:onceki-kaynak`.
@@ -9,7 +28,7 @@
 - Sıradaki adım: 28 Aralık 09.00 konu turunu, 29 Aralık 10.00 makalesinin kaynaklarını kontrol et.
 
 ## Güvenlik düzeltmeleri, mağaza kapısı ve Upscayl sunucu tarafı canlıda (2026-12-25, 17.45 civarı)
-- Canlının kaynağı artık bu depoda: `feat/blog` (`892d205`) `feat/faz3` dalına birleştirildi (`21fb0c9`, 25 Aralık akşamı). Commit edilmiş ağaç canlıya yüklenen kopyayla birebir aynı. GitHub'a gönderilmedi.
+- Canlının kaynağı artık bu depoda: `feat/blog` (`892d205`) `feat/faz3` dalına birleştirildi (`21fb0c9`, 25 Aralık akşamı). Commit edilmiş ağaç canlıya yüklenen kopyayla birebir aynı. GitHub'a gönderildi.
 - Studio yalnız bu depodan yayımlanır. Geçici `studio-blog` kopyasından deploy etmek güvenlik düzeltmelerini geri alır.
 - Birleşimden sonra bu klasörde (bekleyen `reason` değişikliğiyle): tsc temiz (altı paket); testler geçti (server 173, 5 Postgres testi atlandı; agent 53, desktop 33, web 16, cli 5, shared 4). CLI testi `--test-force-exit` ister.
 - Birleştirmeden önceki commit edilmemiş dosyaların yedeği: `refs/yedek/2026-12-25-birlestirme-oncesi` (yalnız yerel).
@@ -27,7 +46,7 @@
 - Masaüstü 0.2.3 (25 Aralık): mac arm64/x64 dmg+zip, Windows x64 exe. Sunucudaki dosyaların özetleri yerelle aynı; paketlenmiş arm64 uygulaması açıldı.
 - Denenmedi: paketlenmiş uygulamada büyütme ve canlı sunucu, Windows ve Linux kurulum yolları, arka plandaki sunucu ayarının 100 MB'lık yüklemeyi geçirmesi.
 
-## Mağaza gönderim kapısı ve iki güvenlik düzeltmesi (2026-12-25) · canlıda, GitHub'a gönderilmedi
+## Mağaza gönderim kapısı ve iki güvenlik düzeltmesi (2026-12-25) · canlıda, GitHub'a gönderildi
 - **Mağaza:** yerel çalışma alanındaki işlere `run_script` geldi (`apps/server/src/workspace-scripts.ts`). Betik `.setustu/betikler/` altına kopyalanır, kullanıcı onayıyla `python3 -I` ile çalışır; yeni masaüstü sürümü gerekmez. Mağazaya yükleyen komuttan (fastlane, altool, eas submit, gradle publish) önce sunucu `store-compliance` taramasını kendisi çalıştırır: test kanalı için engel olmaması, üretim için elle kontrollerin de tamam olması gerekir. Skill `setustu-ai-engineering` 1.9.0'da.
 - Kapının görmediği: kendi betiğinin (`./yayinla.sh`) içinden, Xcode'dan ya da mağaza panelinden yapılan yükleme. Elle kontrol kaydını ajan da yazabilir; onay metni bunu kullanıcıya söyler.
 - **Hafıza:** okunan sayfa artık hafızaya kayıt ekletemez, sildiremez. Kayıt, iş bitince yalnız kullanıcının kendi mesajlarından ayrı bir çağrıyla çıkarılır; alıntı mesajda birebir yoksa düşer (`memory-check.ts`).
@@ -59,6 +78,9 @@
 - Tur başında sitenin bildirdiği kapaksız haberlerin (`missingCovers`) kapağı tamamlanır (`POST /api/haber/kapak`).
 - Adım hatası artık modelin kendi hatasını da yazar.
 - Doğrulama: tsc temiz (shared, server, web); server 143 test geçti (5 Postgres testi atlandı), shared 4.
+
+## @setustucom günde bir gönderi (2026-12-25) · canlıda
+- Kullanıcı kararıyla hesap ayarı 3'ten 1'e indi (Sosyal medya sayfasından); üç zamanlanmış görev tek göreve düştü, her gün 09.00. Paylaşım görevi `setustu-instagram-paylas` günde bir kez, 09.20. Aşağıdaki günde 3 kayıtları eskidir. Kod değişmedi.
 
 ## Sosyal medya hesapları ekranı (2026-12-24, 19.20) · canlıda
 - Yeni sayfa `/sosyal-medya` (yalnız yönetici): hesap ekleme, düzenleme, kaldırma, aç/kapat, tek taslak hazırlatma. Hesap başına marka (Setüstü ya da tanıtım metniyle başka marka), dil (tr/en), günde 1-5 gönderi, saat aralığı, yönlendirme ve yöntem: `otomatik` (platform bağlantısı ister, şimdi yalnız Instagram kodu var), `chrome`, `elle`. Yeni hesap kapalı başlar. YouTube ve TikTok kaydedilir ama açılamaz (video üretimi yok).
