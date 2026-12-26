@@ -297,7 +297,9 @@ export const SettingsUpdate = z.object({
 export type SettingsUpdate = z.infer<typeof SettingsUpdate>
 
 /** Studio'nun e-posta (SMTP) hesabı. Şifre yalnız yazılır, geri okunmaz. */
-export const MailSettings = z.object({ host: z.string(), port: z.number().int(), user: z.string(), fromName: z.string(), fromAddress: z.string(), hasPass: z.boolean() })
+export const MailSettings = z.object({ host: z.string(), port: z.number().int(), user: z.string(), fromName: z.string(), fromAddress: z.string(), hasPass: z.boolean(),
+  /** Sorun bildirimlerinin gideceği adres; boşsa bildirim gönderilmez. */
+  alertTo: z.string(), alertError: z.string().nullable() })
 export type MailSettings = z.infer<typeof MailSettings>
 export const MailUpdate = z.object({
   host: z.string().trim().toLowerCase().max(200).regex(/^[a-z0-9.-]+$/, 'Sunucu adı geçersiz (örnek: smtp.ornek.com)'),
@@ -309,6 +311,7 @@ export const MailUpdate = z.object({
   fromAddress: z.email('Gönderen adresi geçersiz').max(200),
 }).strict()
 export type MailUpdate = z.infer<typeof MailUpdate>
+export const MailAlerts = z.object({ to: z.union([z.literal(''), z.email('Bildirim adresi geçersiz').max(200)]) }).strict()
 export const MailTest = z.object({ to: z.email('Alıcı adresi geçersiz').max(200) }).strict()
 
 /** Bağlantı denemesi sonucu. tools: ağ geçidinin araç çağrısını kabul edip etmediği. */

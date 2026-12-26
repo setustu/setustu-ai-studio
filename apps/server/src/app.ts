@@ -10,7 +10,7 @@ import { extname, join } from 'node:path'
 import { Hono, type Context } from 'hono'
 import { cors } from 'hono/cors'
 import { streamSSE } from 'hono/streaming'
-import { BlogTopicInput, BlogUpdate, MailTest, MailUpdate, NewsRunRequest, NewsUpdate, SocialAccountInput, SocialAccountUpdate, SOCIAL_PLATFORM_LABEL, VIDEO_PLATFORMS, type SocialAccountRecord, ApprovalDecision, BilgeFeedbackInput, BilgeTranslateRequest, BrowserAction, BrowseRequest, CreateJobRequest, RegisterWorkspaces, SetPermission, CreateProject, SendMessageRequest, SettingsUpdate, UpdateJobRequest, UpdateProject, UpdateSchedule, ScheduleInput, ModelName, type Schedule, type ModelList, type OpenrouterModel, type JobEvent, type JobMode, type Tier } from '@setustu/shared'
+import { BlogTopicInput, BlogUpdate, MailAlerts, MailTest, MailUpdate, NewsRunRequest, NewsUpdate, SocialAccountInput, SocialAccountUpdate, SOCIAL_PLATFORM_LABEL, VIDEO_PLATFORMS, type SocialAccountRecord, ApprovalDecision, BilgeFeedbackInput, BilgeTranslateRequest, BrowserAction, BrowseRequest, CreateJobRequest, RegisterWorkspaces, SetPermission, CreateProject, SendMessageRequest, SettingsUpdate, UpdateJobRequest, UpdateProject, UpdateSchedule, ScheduleInput, ModelName, type Schedule, type ModelList, type OpenrouterModel, type JobEvent, type JobMode, type Tier } from '@setustu/shared'
 import type { Registry } from '@setustu/skills'
 import { getConnInfo } from '@hono/node-server/conninfo'
 import type { DesktopBrowsers } from './desktop.ts'
@@ -18,6 +18,7 @@ import { browserSession, browserTools } from './browser-tools.ts'
 import type { BrowserEvent, RemoteBrowsers } from './browser.ts'
 import { ProjectStore } from './projects.ts'
 import { sendMail } from './mail/mailer.ts'
+import { Watcher } from './watch.ts'
 import { planBlog, planMail, writeBlog, type BlogDeps } from './blog/flow.ts'
 import { BlogRunner } from './blog/runner.ts'
 import { BlogSite } from './blog/site.ts'
@@ -92,6 +93,8 @@ export interface Deps {
   workspaces?: LocalWorkspaces
   /** deploy/backup.sh'ın yazdığı yedek durum dosyası; verilmezse yedek durumu 'off'. */
   backupStatusFile?: string
+  /** Gözcünün hangi sorunu bildirdiğini tuttuğu dosya. */
+  watchFile?: string
   /** PDF metni çıkarıcı; verilmezse pdftotext. */
   pdfText?: (data: Buffer) => Promise<string>
 }
@@ -1076,6 +1079,24 @@ const ASK_TOOLS = new Set(['write_file', 'generate_image', 'upscale_image', 'run
     mail: blog.data.publish ? () => sendMail(d.settings?.get().smtp, blog.data.mailTo, 'blog-konulari', planMail(blog, `${studioUrl}/blog-akisi`)) : null,
   }))
   const blogView = () => blog.view({ running: blogRunner.running, siteUrl: news.data.siteUrl, hasKey: !!news.data.key, mailReady: mailReady() })
+  // Kendi kendine çalışan işler durunca yöneticiye haber verir. Başka kullanıcıların özel görevleri e-postaya girmez.
+  const watcher = new Watcher({
+    file: d.watchFile,
+    input: async () => {
+      const admins = d.auth?.store.users().filter((u) => u.admin).map((u) => u.email)
+      return {
+        news: news.data, blog: blog.data,
+        schedules: schedules.list().filter((s) => s.ownerId === null || !admins || admins.includes(s.ownerId)),
+        status: async (id) => (await store.get(id))?.status,
+        backup: await readBackupStatus(d.backupStatusFile),
+        accounts: d.accounts ? await d.accounts.list() : [],
+      }
+    },
+    send: () => {
+      const s = d.settings?.get()
+      return s?.smtp && s.alertTo ? (p) => sendMail(s.smtp, s.alertTo!, 'uyari', { problems: p.map((x) => ({ title: x.title, detail: x.detail, url: studioUrl + x.page })) }) : null
+    },
+  })
   const claimBlog = async (c: Parameters<typeof me>[0]) => { if (blog.data.ownerId === null && d.auth) await blog.patch({ ownerId: me(c).id }) }
   app.use('/api/blog', async (c, next) => (isAdmin(c) ? next() : adminOnly(c)))
   app.use('/api/blog/*', async (c, next) => (isAdmin(c) ? next() : adminOnly(c)))
@@ -1411,12 +1432,20 @@ const ASK_TOOLS = new Set(['write_file', 'generate_image', 'upscale_image', 'run
   // E-posta hesabı: yalnız yönetici; şifre hiçbir yanıtta dönmez.
   app.use('/api/settings/mail', async (c, next) => (!isAdmin(c) ? adminOnly(c) : d.settings ? next() : c.json({ error: 'Ayarlar bu sunucuda kapalı' }, 404)))
   app.use('/api/settings/mail/*', async (c, next) => (!isAdmin(c) ? adminOnly(c) : d.settings ? next() : c.json({ error: 'Ayarlar bu sunucuda kapalı' }, 404)))
-  app.get('/api/settings/mail', (c) => c.json(d.settings!.mail()))
+  const mailView = () => ({ ...d.settings!.mail(), alertError: watcher.error })
+  app.get('/api/settings/mail', (c) => c.json(mailView()))
   app.put('/api/settings/mail', async (c) => {
     const parsed = MailUpdate.safeParse(await c.req.json().catch(() => null))
     if (!parsed.success) return c.json({ error: parsed.error.issues[0]?.message ?? 'Geçersiz ayar' }, 400)
     const problem = await d.settings!.updateMail(parsed.data)
-    return problem ? c.json({ error: problem }, 400) : c.json(d.settings!.mail())
+    return problem ? c.json({ error: problem }, 400) : c.json(mailView())
+  })
+  app.put('/api/settings/mail/alerts', async (c) => {
+    const parsed = MailAlerts.safeParse(await c.req.json().catch(() => null))
+    if (!parsed.success) return c.json({ error: parsed.error.issues[0]?.message ?? 'Geçersiz istek' }, 400)
+    if (parsed.data.to && !mailReady()) return c.json({ error: 'Önce e-posta hesabını kaydedin.' }, 400)
+    await d.settings!.updateAlerts(parsed.data.to)
+    return c.json(mailView())
   })
   app.post('/api/settings/mail/test', async (c) => {
     const parsed = MailTest.safeParse(await c.req.json().catch(() => null))
@@ -1492,5 +1521,5 @@ const ASK_TOOLS = new Set(['write_file', 'generate_image', 'upscale_image', 'run
     return c.body(md, 200, { 'content-type': 'text/markdown; charset=utf-8', 'content-disposition': 'attachment; filename="bilge-geri-bildirim.md"' })
   })
 
-  return { app, store, scheduler, newsRunner, blogRunner }
+  return { app, store, scheduler, newsRunner, blogRunner, watcher }
 }

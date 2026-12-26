@@ -1,4 +1,5 @@
 // Sunucuyu başlatır. Yapılandırma ortam değişkenlerinden; sır değerleri koda yazılmaz.
+import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { serve } from '@hono/node-server'
 import { loadRegistry } from '@setustu/skills'
@@ -28,6 +29,7 @@ const here = (p: string) => fileURLToPath(new URL(p, import.meta.url))
 const env = process.env
 
 // Ayarlar .env ile başlar; arayüzden değiştirilenler ayar dosyasına (git dışı, yalnız sahibi okur) yazılır.
+const settingsFile = env.SETTINGS_FILE ?? here('../../../.data/settings.json')
 const settings = await SettingsStore.load({
   gatewayUrl: env.GATEWAY_URL ?? 'http://127.0.0.1:8317/v1',
   gatewayKey: env.GATEWAY_KEY ?? '',
@@ -36,7 +38,7 @@ const settings = await SettingsStore.load({
   budgetUsd: Number(env.JOB_BUDGET_USD ?? 1),
   ...(env.JOB_TOKEN_BUDGET ? { tokenBudget: Number(env.JOB_TOKEN_BUDGET) } : {}),
   maxSteps: Number(env.JOB_MAX_STEPS ?? 30),
-}, env.SETTINGS_FILE ?? here('../../../.data/settings.json'))
+}, settingsFile)
 if (!settings.get().gatewayKey) {
   console.warn('Ağ geçidi anahtarı yok: işler çalışmaz. Arayüzde Ayarlar > Model bağlantısı ya da apps/server/.env içindeki GATEWAY_KEY.')
 }
@@ -110,7 +112,8 @@ if (authOn) {
 const loopback = ['127.0.0.1', 'localhost', '::1'].includes(env.HOST ?? '127.0.0.1')
 const accounts = env.ACCOUNTS !== 'off' && (auth || loopback) ? new Accounts() : undefined
 
-const { app, scheduler, newsRunner, blogRunner } = createApp({
+const { app, scheduler, newsRunner, blogRunner, watcher } = createApp({
+  watchFile: join(dirname(settingsFile), 'gozcu.json'),
   ...(accounts ? { accounts } : {}),
   workspaces: new LocalWorkspaces(),
   ...(auth ? { auth } : {}),
@@ -164,6 +167,8 @@ const tick = () => {
   void scheduler.tick().catch((e) => console.error('Zamanlayıcı:', e))
   void newsRunner.tick().catch((e) => console.error('Haber akışı:', e))
   void blogRunner.tick().catch((e) => console.error('Blog akışı:', e))
+  void watcher.tick().catch((e) => console.error('Gözcü:', e))
 }
+await watcher.load()
 tick()
 setInterval(tick, 20_000).unref()

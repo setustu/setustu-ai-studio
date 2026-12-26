@@ -19,12 +19,14 @@ export function MailPanel() {
   const [f, setF] = useState({ host: '', port: '465', user: '', fromName: '', fromAddress: '' })
   const [pass, setPass] = useState('')
   const [to, setTo] = useState('')
-  const [busy, setBusy] = useState<'save' | 'test' | null>(null)
+  const [busy, setBusy] = useState<'save' | 'test' | 'alerts' | null>(null)
   const [msg, setMsg] = useState<Msg>(null)
   const [testMsg, setTestMsg] = useState<Msg>(null)
+  const [alertTo, setAlertTo] = useState('')
+  const [alertMsg, setAlertMsg] = useState<Msg>(null)
 
   const take = (s: MailSettings) => { setSaved(s); setF({ host: s.host, port: String(s.port), user: s.user, fromName: s.fromName, fromAddress: s.fromAddress }); setPass('') }
-  useEffect(() => { api.mail().then(take, (e: Error) => setMsg({ ok: false, text: e.message })) }, [])
+  useEffect(() => { api.mail().then((s) => { take(s); setAlertTo(s.alertTo) }, (e: Error) => setMsg({ ok: false, text: e.message })) }, [])
   const set = (k: keyof typeof f) => (e: { target: { value: string } }) => setF((x) => ({ ...x, [k]: e.target.value }))
   const dirty = !!saved && (!!pass || f.host !== saved.host || f.port !== String(saved.port) || f.user !== saved.user || f.fromName !== saved.fromName || f.fromAddress !== saved.fromAddress)
 
@@ -34,6 +36,14 @@ export function MailPanel() {
       take(await api.updateMail({ ...f, port: Number(f.port), ...(pass ? { pass } : {}) }))
       setMsg({ ok: true, text: 'Kaydedildi.' })
     } catch (e) { setMsg({ ok: false, text: (e as Error).message }) } finally { setBusy(null) }
+  }
+  async function saveAlerts() {
+    setBusy('alerts'); setAlertMsg(null)
+    try {
+      const s = await api.updateAlerts(alertTo.trim())
+      setSaved(s); setAlertTo(s.alertTo)
+      setAlertMsg({ ok: true, text: s.alertTo ? 'Kaydedildi. Sorunlar bu adrese bildirilecek.' : 'Bildirimler kapatıldı.' })
+    } catch (e) { setAlertMsg({ ok: false, text: (e as Error).message }) } finally { setBusy(null) }
   }
   async function test() {
     setBusy('test'); setTestMsg(null)
@@ -64,6 +74,14 @@ export function MailPanel() {
             <Button type="submit" variant="outline" disabled={!saved?.host || dirty || busy !== null}>{busy === 'test' ? <Loader2 className="animate-spin" /> : <Send />}Gönder</Button></div>
         </Field>
         <Status msg={testMsg} />
+      </form>
+      <form className="grid gap-3 border-t pt-4" onSubmit={(e) => { e.preventDefault(); void saveAlerts() }}>
+        <Field id="m-alert" label="Sorun bildirimleri" hint="Haber ya da blog akışı durunca, 36 saat haber çıkmayınca, zamanlanmış görev başarısız olunca ya da onayınızı bekleyince, yedekte sorun çıkınca ve Claude ya da ChatGPT bağlantısı kopunca bu adrese e-posta gider. Boş bırakırsanız bildirim gönderilmez.">
+          <div className="flex gap-2"><Input id="m-alert" type="email" value={alertTo} onChange={(e) => setAlertTo(e.target.value)} placeholder="ad@ornek.com" className="sm:max-w-sm" />
+            <Button type="submit" variant="outline" disabled={!saved || (!saved.host && !!alertTo.trim()) || alertTo.trim() === saved.alertTo || busy !== null}>{busy === 'alerts' && <Loader2 className="animate-spin" />}Kaydet</Button></div>
+        </Field>
+        {saved && !saved.host && <p className="text-xs text-muted-foreground">Önce yukarıdaki e-posta hesabını kaydedin.</p>}
+        <Status msg={alertMsg ?? (saved?.alertError ? { ok: false, text: `Son bildirim gönderilemedi: ${saved.alertError}` } : null)} />
       </form>
     </div>
   )

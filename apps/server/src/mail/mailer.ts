@@ -9,10 +9,12 @@ export interface BlogTopicsMail { week: string; manageUrl: string; topics: { day
 interface Templates {
   'blog-konulari': BlogTopicsMail
   deneme: { manageUrl: string }
+  uyari: { problems: { title: string; detail: string; url: string }[] }
 }
 const META: { [K in keyof Templates]: (d: Templates[K]) => { subject: string; preheader: string; reason: string } } = {
   'blog-konulari': (d) => ({ subject: `Blog konuları: ${d.week}`, preheader: d.topics.map((t) => t.title).join(', ').slice(0, 200), reason: 'Bu e-posta, Studio\'da blog akışının konu listesi adresinize yönlendirildiği için geldi. Adresi Blog akışı sayfasından değiştirebilirsiniz.' }),
   deneme: () => ({ subject: 'Setüstü AI Studio deneme e-postası', preheader: 'E-posta ayarları çalışıyor.', reason: 'Bu e-posta, Studio\'da bir yönetici deneme gönderimi yaptığı için geldi.' }),
+  uyari: (d) => ({ subject: d.problems.length === 1 ? `Studio: ${d.problems[0]!.title}` : `Studio: ${d.problems.length} sorun var`, preheader: d.problems.map((p) => p.title).join(', ').slice(0, 200), reason: 'Bu e-posta, Studio\'da sorun bildirimleri adresinize yönlendirildiği için geldi. Adresi Ayarlar > E-posta bölümünden değiştirebilirsiniz.' }),
 }
 
 // Paketlenmiş sunucuda templates/ klasörü main.mjs'nin yanına kopyalanır (apps/desktop/scripts/bundle.mjs).

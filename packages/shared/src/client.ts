@@ -70,6 +70,8 @@ export interface StudioClient {
   /** E-posta (SMTP) hesabı; yönetici. */
   mail(): Promise<MailSettings>
   updateMail(u: MailUpdate): Promise<MailSettings>
+  /** Sorun bildirimlerinin adresi; boş metin bildirimi kapatır. */
+  updateAlerts(to: string): Promise<MailSettings>
   /** Kayıtlı ayarlarla deneme e-postası gönderir. */
   testMail(to: string): Promise<void>
   /** OpenRouter kataloğu (yönetici); ücretsizler önce, ucuzdan pahalıya. */
@@ -179,6 +181,7 @@ export function createClient(baseUrl: string, fetchImpl: typeof fetch = fetch): 
     settings: () => call('/api/settings', Settings),
     mail: () => say('/api/settings/mail', MailSettings),
     updateMail: (u) => say('/api/settings/mail', MailSettings, { method: 'PUT', body: JSON.stringify(u) }),
+    updateAlerts: (to) => say('/api/settings/mail/alerts', MailSettings, { method: 'PUT', body: JSON.stringify({ to }) }),
     testMail: async (to) => { await say('/api/settings/mail/test', z.object({ ok: z.boolean() }), post({ to })) },
     updateSettings: (u) => call('/api/settings', Settings, { method: 'PUT', body: JSON.stringify(SettingsUpdate.parse(u)) }),
     openrouterModels: async () => (await call('/api/settings/openrouter/models', z.object({ models: z.array(OpenrouterModel) }))).models,

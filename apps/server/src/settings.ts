@@ -25,6 +25,8 @@ export interface ServerSettings {
   openrouterModels?: string[]
   /** E-posta hesabı; yalnız yöneticiye ve şifresiz gösterilir. */
   smtp?: SmtpSettings
+  /** Gözcünün sorun bildirdiği adres; yalnız yöneticiye gösterilir. */
+  alertTo?: string
 }
 
 export const OPENROUTER_PREFIX = 'openrouter/'
@@ -57,7 +59,7 @@ export class SettingsStore {
 
   /** İstemciye giden hali: anahtar yok. */
   public(): Settings {
-    const { gatewayKey, openrouterKey, openrouterModels, smtp: _smtp, ...rest } = this.current
+    const { gatewayKey, openrouterKey, openrouterModels, smtp: _smtp, alertTo: _alertTo, ...rest } = this.current
     return {
       ...rest, models: { ...rest.models }, imageModel: rest.imageModel || DEFAULT_IMAGE_MODEL, hasKey: gatewayKey.length > 0,
       tokenBudget: rest.tokenBudget ?? DEFAULT_TOKEN_BUDGET,
@@ -72,9 +74,13 @@ export class SettingsStore {
     return this.public()
   }
 
-  mail(): MailSettings {
+  mail(): Omit<MailSettings, 'alertError'> {
     const { pass, ...rest } = this.current.smtp ?? { host: '', port: 465, user: '', pass: '', fromName: 'Setüstü AI Studio', fromAddress: '' }
-    return { ...rest, hasPass: !!pass }
+    return { ...rest, hasPass: !!pass, alertTo: this.current.alertTo ?? '' }
+  }
+  async updateAlerts(to: string): Promise<void> {
+    this.current = merge(this.current, { alertTo: to })
+    await this.persist()
   }
   /** Sorun varsa metnini döner. Kayıtlı şifre yalnız kaydedildiği sunucuya ve kullanıcıya gider. */
   async updateMail(u: MailUpdate): Promise<string | null> {
@@ -119,6 +125,7 @@ export function merge(base: ServerSettings, u: Patch): ServerSettings {
     ...((u.openrouterKey ?? base.openrouterKey) ? { openrouterKey: (u.openrouterKey ?? base.openrouterKey)! } : {}),
     ...((u.openrouterModels ?? base.openrouterModels)?.length ? { openrouterModels: [...new Set(u.openrouterModels ?? base.openrouterModels)] } : {}),
     ...((u.smtp ?? base.smtp) ? { smtp: (u.smtp ?? base.smtp)! } : {}),
+    ...((u.alertTo ?? base.alertTo) ? { alertTo: (u.alertTo ?? base.alertTo)! } : {}),
   }
 }
 
