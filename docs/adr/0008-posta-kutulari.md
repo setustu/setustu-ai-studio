@@ -1,6 +1,6 @@
 # ADR 0008: Set'in posta kutuları
 
-Durum: Kabul edildi (2026-12-27, kullanıcı kararı). Yazıldı, yayımlanmadı.
+Durum: Kabul edildi (2026-12-27, kullanıcı kararı). Aynı gün yayımlandı.
 
 ## Bağlam
 

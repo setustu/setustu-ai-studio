@@ -1,6 +1,6 @@
 # Proje Durumu
 
-## Set'in posta kutuları (2026-12-27) · yazıldı, commit edilmedi, yayımlanmadı
+## Set'in posta kutuları (2026-12-27) · canlıda, commit edildi
 - Kullanıcı isteği: Set `set@setustu.com` adresine gelen mailleri onayla yanıtlasın, `hello@setustu.com` kutusundaki önemli mailleri haber versin. Karar ve kurallar: `docs/adr/0008-posta-kutulari.md`.
 - Yeni: `apps/server/src/inbox/` (süzgeç, IMAP, kayıt, akış, uçlar ve testleri), `apps/web/components/messenger/mail-card.tsx`, `apps/web/components/studio/inbox-panel.tsx`. Değişen: `mail/mailer.ts` (`sendReply`), `messenger/{engine,store}.ts`, `app.ts`, `main.ts`, `packages/shared/src/{messenger,client}.ts`, `chat.tsx`, `state.ts`, `settings-app.tsx`, `mail-panel.tsx`, `AGENTS.md`. Yeni paketler: `imapflow`, `mailparser`.
 - Doğrulamalar: tsc (shared, server, web, cli, desktop) temiz; sunucu 259 geçti (5 Postgres testi atlandı), web 29, shared 4. Dışa aktarım derlendi, sunucu paketi derlenip açıldı ve kutu bağladı.
@@ -8,7 +8,9 @@
 - Gerçek modelle uydurma mailler: 15 çağrı, yaklaşık 25 bin giriş tokenı. Yönlendirme maili karta düşmedi. İlk taslaklarda "ekibe ilettik" ve addan cinsiyet tahmini görüldü; talimat düzeltilince üç mailde yinelenmedi.
 - Denenmedi: gerçek Hostinger kutusu, canlı ortam, gerçek telefon, bildirim, Postgres.
 - Bilinen riskler: `pnpm audit`, `mailparser` üzerinden gelen `domutils` için 6 bulgu gösterir; açıklı HTML çevirisi kullanılmıyor. Süzgeç her gizli maili yakalayamayabilir.
-- Sıradaki adım: commit ve yayın onayı. Sonra kullanıcı `set@` kutusunu açar, iki kutunun şifresini Ayarlar > Posta kutuları'nda kendisi yazar. Sitenin gizlilik metnine mailin yapay zekâ servisine gittiği eklenmeli.
+- Yayın: 27 Aralık 18.00, kullanıcı onayıyla (`d64505f`). Sağlık denetimi geçti, sayfalar 200, oturumsuz API 401, sunucu Hostinger'ın IMAP ve SMTP adreslerine ulaşıyor. Geri dönüş imajı `setustu-studio:onceki-posta`, yedek 14.59 UTC. GitHub'a gönderildi.
+- Yayın iki işi yarıda kesti: onay bekleyen "setustu.com Türkçe metin inceleme raporu" ve yayın sırasında başlayan 18.00 haber turu. Kayıtları duruyor, işe mesaj yazınca sürer. Yayından önce `needs_approval` da süren iş sayılmalı, saat başındaki zamanlanmış işler beklenmeli.
+- Sıradaki adım: kullanıcı `set@` kutusunu açar, iki kutunun şifresini Ayarlar > Posta kutuları'nda kendisi yazar. Sitenin gizlilik metnine mailin yapay zekâ servisine gittiği eklenmeli.
 
 ## proje.setustu.com bağlantısı: ekip liderleri şirket verisini okur (2026-12-27) · canlıda, commit edildi
 - Kullanıcı isteği: ekip liderleri müşteri sayısı gibi bilgileri SETPROJECT'ten bilsin. Karar ve kurallar: `docs/adr/0007-uygulamalar-arasi-bilgi.md`.
