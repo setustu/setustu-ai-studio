@@ -1,7 +1,7 @@
 // Mesajlaşma uçları. Her istek yalnız isteği yapan kullanıcının sohbetlerine erişir.
 import type { Context, Hono } from 'hono'
 import { streamSSE } from 'hono/streaming'
-import { type AccountDevice, MessengerDecision, MessengerPrefs, MessengerRead, MessengerSend, PushSubscriptionInput, roomById, type MessengerEvent, type MessengerSettings } from '@setustu/shared'
+import { type AccountDevice, MeetingInput, MessengerDecision, MessengerPrefs, MessengerRead, MessengerSend, PushSubscriptionInput, type MessengerEvent, type MessengerSettings } from '@setustu/shared'
 import type { AuthStore } from '../auth.ts'
 import type { Notifier } from './notify.ts'
 import { isPushService } from './webpush.ts'
@@ -76,8 +76,19 @@ export function messengerRoutes(app: Hono, m: Messenger, owner: (c: Context) => 
   })
   app.delete('/api/messenger/devices/:id', async (c) => ((await auth?.closeSession(owner(c), c.req.param('id'))) ? c.json({ ok: true as const }) : missing(c)))
 
-  app.use('/api/messenger/chats/:chief/*', async (c, next) => (roomById(c.req.param('chief')) ? next() : missing(c)))
-  app.use('/api/messenger/chats/:chief', async (c, next) => (roomById(c.req.param('chief')) ? next() : missing(c)))
+  app.post('/api/messenger/meetings', async (c) => {
+    const p = MeetingInput.safeParse(await body(c))
+    if (!p.success) return c.json({ error: p.error.issues[0]?.message ?? 'Geçersiz toplantı' }, 400)
+    const meeting = m.meet(owner(c), p.data)
+    return meeting ? c.json(meeting, 201) : c.json({ error: 'Toplantı sınırına ulaştın. Eski bir toplantıyı silip yeniden dene.' }, 409)
+  })
+  app.post('/api/messenger/meetings/:id/round', (c) =>
+    (m.round(owner(c), c.req.param('id')) ? c.json({ ok: true as const }) : missing(c)))
+  app.post('/api/messenger/meetings/:id/end', (c) =>
+    (m.end(owner(c), c.req.param('id')) ? c.json({ ok: true as const }) : c.json({ error: 'Bu toplantı şu an bitirilemez.' }, 409)))
+
+  app.use('/api/messenger/chats/:chief/*', async (c, next) => (m.room(owner(c), c.req.param('chief')) ? next() : missing(c)))
+  app.use('/api/messenger/chats/:chief', async (c, next) => (m.room(owner(c), c.req.param('chief')) ? next() : missing(c)))
 
   app.get('/api/messenger/chats/:chief', (c) => {
     const n = Number(c.req.query('before'))

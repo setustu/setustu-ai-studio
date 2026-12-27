@@ -1,15 +1,18 @@
 'use client'
 // Sunucuyla bağlantı: tek canlı akış, kopunca yeniden bağlanma ve kaçan mesajların alınması.
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react'
-import { MessengerEvent } from '@setustu/shared'
+import { findRoom, MessengerEvent, type MeetingInput } from '@setustu/shared'
 import { api } from '@/lib/api'
 import { clearNotices } from './push'
 import { EMPTY, reduce } from './state'
 
 const RETRY_MS = 3_000
 
-export function useMessenger(open: string | null) {
+export function useMessenger(asked: string | null) {
   const [state, dispatch] = useReducer(reduce, EMPTY)
+  // Toplantılar sunucudan gelene kadar adresteki kimlik bilinmez; silinmiş toplantı hiç açılmaz.
+  const room = asked ? findRoom(asked, state.meetings) : undefined
+  const open = room?.id ?? null
   const [online, setOnline] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const openRef = useRef(open)
@@ -93,13 +96,20 @@ export function useMessenger(open: string | null) {
     } catch { dispatch({ type: 'send_failed', chief, id }) }
   }, [])
 
+  /** Toplantı açar, kimliğini döndürür; hata çağırana gider. */
+  const meet = useCallback(async (i: MeetingInput) => {
+    const meeting = await api.messengerMeet(i)
+    dispatch({ type: 'event', event: { type: 'meeting', meeting } })
+    return meeting.id
+  }, [])
+
   /** Düğme işlemleri: hata olursa ekranda anlatılır. */
   const act = useCallback(async (f: () => Promise<unknown>) => {
     setError(null)
     try { await f() } catch (e) { setError((e as Error).message || 'İşlem tamamlanamadı.') }
   }, [])
 
-  return { ...state, online, error, dismiss: () => setError(null), loadChat, send, act }
+  return { ...state, room, meet, online, error, dismiss: () => setError(null), loadChat, send, act }
 }
 
 export type MessengerApi = ReturnType<typeof useMessenger>

@@ -2,14 +2,15 @@
 // Mesajlaşma ekranı: solda sohbetler, işler ve ayarlar; sağda açık sohbet. Telefonda ikisi ayrı ekrandır.
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useSearchParams } from 'next/navigation'
-import { BriefcaseBusiness, MessageCircle, Search, Settings, WifiOff, X } from 'lucide-react'
-import { DEPARTMENTS, MESSENGER_NAME, roomById, ROOMS, type MessengerThread, type Room } from '@setustu/shared'
+import { BriefcaseBusiness, MessageCircle, Plus, Search, Settings, WifiOff, X } from 'lucide-react'
+import { DEPARTMENTS, findRoom, MESSENGER_NAME, roomById, ROOMS, type MessengerThread, type Room } from '@setustu/shared'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { StatusBadge, isBusy } from '@/components/studio/status'
 import { api } from '@/lib/api'
 import { cn } from '@/lib/utils'
 import { Chat, dayLabel, JobProgress } from './chat'
+import { NewMeeting } from './new-meeting'
 import { registerWorker, showBadge, syncPush } from './push'
 import { RoomAvatar } from './room-avatar'
 import { InstallHelp, Prefs, useInstallWay } from './settings'
@@ -20,8 +21,9 @@ type Tab = 'chats' | 'jobs' | 'settings'
 const PATH = '/mesajlar'
 
 export function MessengerApp() {
-  const open = roomById(useSearchParams().get('sohbet') ?? '')
-  const m = useMessenger(open?.id ?? null)
+  const asked = useSearchParams().get('sohbet')
+  const m = useMessenger(asked)
+  const open = m.room
   const [tab, setTab] = useState<Tab>('chats')
   // Telefonun geri tuşu sohbetten listeye döner; adresle doğrudan açılan sohbette geçmiş yoktur.
   const pushed = useRef(false)
@@ -46,10 +48,12 @@ export function MessengerApp() {
   // Bildirime dokununca açık uygulama o sohbete geçer.
   const goRef = useRef(go)
   goRef.current = go
+  const meetings = useRef(m.meetings)
+  meetings.current = m.meetings
   useEffect(() => {
     if (!('serviceWorker' in navigator)) return
     const onMessage = (e: MessageEvent<{ type?: string; chief?: string | null }>) => {
-      if (e.data?.type === 'open' && e.data.chief && roomById(e.data.chief)) goRef.current(e.data.chief)
+      if (e.data?.type === 'open' && e.data.chief && findRoom(e.data.chief, meetings.current)) goRef.current(e.data.chief)
     }
     navigator.serviceWorker.addEventListener('message', onMessage)
     return () => navigator.serviceWorker.removeEventListener('message', onMessage)
@@ -72,7 +76,7 @@ export function MessengerApp() {
         )}
       </div>
       <div className="grid min-h-0 md:grid-cols-[22rem_minmax(0,1fr)]">
-        <div className={cn('flex min-h-0 min-w-0 flex-col md:border-r', open && 'max-md:hidden')}>
+        <div className={cn('flex min-h-0 min-w-0 flex-col md:border-r', (open || (asked && !loaded)) && 'max-md:hidden')}>
           <main className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pt-[max(1.25rem,env(safe-area-inset-top))] pb-6">
             {tab === 'chats' && <Chats m={m} open={open?.id} onOpen={go} />}
             {tab === 'jobs' && <Jobs m={m} onOpen={go} />}
@@ -88,9 +92,10 @@ export function MessengerApp() {
             ))}
           </nav>
         </div>
-        <section aria-label="Sohbet" className={cn('flex min-h-0 min-w-0 flex-col', !open && 'max-md:hidden')}>
+        <section aria-label="Sohbet" className={cn('flex min-h-0 min-w-0 flex-col', !open && (!asked || loaded) && 'max-md:hidden')}>
           {open
             ? <Chat key={open.id} room={open} m={m} onBack={back} onOpen={go} />
+            : asked && !loaded ? <p className="m-auto text-sm text-muted-foreground">Sohbet yükleniyor…</p>
             : <p className="m-auto text-muted-foreground">Yazışmak için soldan bir sohbet seç.</p>}
         </section>
       </div>
@@ -114,18 +119,21 @@ const fold = (s: string) => s.toLocaleLowerCase('tr')
 
 function Chats({ m, open, onOpen }: { m: MessengerApi; open?: string | undefined; onOpen(id: string): void }) {
   const [q, setQ] = useState('')
-  // Departman sohbeti adresle ya da bildirimle açıldıysa liste de departmanları gösterir.
-  const [teams, setTeams] = useState(!!(open && roomById(open)?.department))
+  // Sohbet adresle ya da bildirimle açıldıysa liste de onun türünü gösterir.
+  const [kind, setKind] = useState<Kind>(open ? kindOf(findRoom(open, m.meetings)) : 'people')
+  const [creating, setCreating] = useState(false)
+  const all: readonly Room[] = [...ROOMS, ...m.meetings.map((x) => findRoom(x.id, m.meetings)!)]
   const cin = ROOMS[0]!
   const byChief = new Map(m.threads?.map((t) => [t.chief, t]))
   const needle = fold(q.trim())
   // Son yazışılan üstte; hiç yazışılmamış şefler kendi sırasıyla altta.
-  const list = ROOMS.slice(1)
+  const at = (r: Room) => byChief.get(r.id)?.last?.at ?? m.meetings.find((x) => x.id === r.id)?.at ?? ''
+  const list = all.slice(1)
     .filter((r) => (needle
-      ? fold([r.name, r.chief.name, r.chief.role, r.chief.area, r.chief.group ? DEPARTMENTS[r.chief.group] : '', ...(r.department ? m.specialists.filter((s) => s.department === r.department).map((s) => s.name) : [])].join(' ')).includes(needle)
-      : teams === !!r.department))
-    .sort((a, b) => (byChief.get(b.id)?.last?.at ?? '').localeCompare(byChief.get(a.id)?.last?.at ?? ''))
-  const unread = (team: boolean) => ROOMS.reduce((n, r) => n + (team === !!r.department ? byChief.get(r.id)?.unread ?? 0 : 0), 0)
+      ? fold([r.name, ...(r.members ?? [r.chief]).flatMap((c) => [c.name, c.role, c.area]), r.chief.group ? DEPARTMENTS[r.chief.group] : '', ...(r.department ? m.specialists.filter((s) => s.department === r.department).map((s) => s.name) : [])].join(' ')).includes(needle)
+      : kind === kindOf(r)))
+    .sort((a, b) => at(b).localeCompare(at(a)))
+  const unread = (k: Kind) => all.reduce((n, r) => n + (k === kindOf(r) ? byChief.get(r.id)?.unread ?? 0 : 0), 0)
   return (
     <>
       <Title>{MESSENGER_NAME}</Title>
@@ -136,16 +144,23 @@ function Chats({ m, open, onOpen }: { m: MessengerApi; open?: string | undefined
           className="h-11 w-full rounded-xl border border-transparent bg-secondary pr-3 pl-10 text-base outline-none placeholder:text-muted-foreground focus-visible:border-ring" />
       </div>
       {!needle && (
-        <div className="mt-3 grid grid-cols-2 gap-1 rounded-xl bg-secondary p-1" role="group" aria-label="Sohbet türü">
-          {([[false, 'Kişiler'], [true, 'Departmanlar']] as const).map(([v, label]) => (
-            <button key={label} type="button" aria-pressed={teams === v} onClick={() => setTeams(v)}
-              className={cn('flex min-h-11 items-center justify-center gap-2 rounded-lg text-sm outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50', teams === v ? 'bg-card font-semibold shadow-xs' : 'text-muted-foreground')}>
+        <div className="mt-3 grid grid-cols-[auto_auto_auto] gap-1 rounded-xl bg-secondary p-1" role="group" aria-label="Sohbet türü">
+          {([['people', 'Kişiler'], ['teams', 'Departmanlar'], ['meetings', 'Toplantılar']] as const).map(([v, label]) => (
+            <button key={label} type="button" aria-pressed={kind === v} onClick={() => setKind(v)}
+              className={cn('flex min-h-11 items-center justify-center gap-1.5 rounded-lg px-1 text-sm outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50', kind === v ? 'bg-card font-semibold shadow-xs' : 'text-muted-foreground')}>
               {label}{unread(v) > 0 && <Count n={unread(v)} label="okunmamış" />}
             </button>
           ))}
         </div>
       )}
-      {!needle && !teams && (
+      {!needle && kind === 'meetings' && (
+        <Button variant={m.meetings.length ? 'outline' : 'default'} className="mt-4 mb-2 h-12 w-full rounded-xl text-base" onClick={() => setCreating(true)}><Plus />Toplantı aç</Button>
+      )}
+      {!needle && kind === 'meetings' && m.threads && !m.meetings.length && (
+        <p className="py-6 text-center text-muted-foreground">Bir konu yaz, iki ile beş kişi seç. Herkes sırayla fikrini söyler, sonunda özeti ve iş dağılımı çıkar.</p>
+      )}
+      <NewMeeting open={creating} onOpenChange={setCreating} onCreate={async (i) => { const id = await m.meet(i); setCreating(false); onOpen(id) }} />
+      {!needle && kind === 'people' && (
         <button type="button" onClick={() => onOpen(cin.id)} aria-current={open === cin.id || undefined}
           className="mt-4 mb-2 flex w-full items-center gap-4 rounded-2xl bg-messenger-cin p-3.5 text-left text-white outline-none focus-visible:ring-[3px] focus-visible:ring-ring">
           <RoomAvatar room={cin} className="size-16 border-transparent" />
@@ -163,10 +178,13 @@ function Chats({ m, open, onOpen }: { m: MessengerApi; open?: string | undefined
             {list.map((c) => <li key={c.id}><Row c={c} t={byChief.get(c.id)} active={open === c.id} onOpen={() => onOpen(c.id)} /></li>)}
           </ul>
         )}
-      {needle && !list.length && <p className="py-8 text-center text-muted-foreground">Bu aramaya uyan kimse yok.</p>}
+      {needle && !list.length && <p className="py-8 text-center text-muted-foreground">Bu aramaya uyan sohbet yok.</p>}
     </>
   )
 }
+
+type Kind = 'people' | 'teams' | 'meetings'
+const kindOf = (r: Room | undefined): Kind => (r?.members ? 'meetings' : r?.department ? 'teams' : 'people')
 
 const HIDE_KEY = 'mesajlar-kurulum-gizle'
 /** Telefonda tarayıcıdan açılınca kurulum önerisi; bir kez kapatılınca yalnız Ayarlar'da kalır. */
@@ -186,7 +204,7 @@ function InstallCard() {
   )
 }
 
-const line = (t: MessengerThread | undefined, fallback: string) => (t?.typing ? 'yazıyor…' : t?.last ? preview(t.last) : fallback)
+const line = (t: MessengerThread | undefined, fallback: string) => (t?.typing ? `${t.who ? `${roomById(t.who)?.name} ` : ''}yazıyor…` : t?.last ? preview(t.last) : fallback)
 
 function Row({ c, t, active, onOpen }: { c: Room; t: MessengerThread | undefined; active: boolean; onOpen(): void }) {
   const unread = t?.unread ?? 0
@@ -196,11 +214,11 @@ function Row({ c, t, active, onOpen }: { c: Room; t: MessengerThread | undefined
       <RoomAvatar room={c} className="size-13" />
       <span className="min-w-0 flex-1">
         <span className="flex items-baseline justify-between gap-2">
-          <span className="truncate text-base font-semibold">{c.name}<span className="font-normal text-muted-foreground"> · {c.department ? c.chief.name : c.chief.role}</span></span>
+          <span className="truncate text-base font-semibold">{c.name}{!c.members && <span className="font-normal text-muted-foreground"> · {c.department ? c.chief.name : c.chief.role}</span>}</span>
           {t?.last && <time dateTime={t.last.at} className="shrink-0 text-xs text-muted-foreground">{when(t.last.at)}</time>}
         </span>
         <span className="flex items-center justify-between gap-2">
-          <span className={cn('truncate text-sm', unread ? 'font-medium' : 'text-muted-foreground')}>{line(t, c.department ? c.chief.area : c.chief.about)}</span>
+          <span className={cn('truncate text-sm', unread ? 'font-medium' : 'text-muted-foreground')}>{line(t, c.members ? c.members.map((x) => x.name).join(', ') : c.department ? c.chief.area : c.chief.about)}</span>
           {unread > 0 && <Count n={unread} label="okunmamış" />}
         </span>
       </span>
@@ -218,13 +236,14 @@ function Jobs({ m, onOpen }: { m: MessengerApi; onOpen(id: string): void }) {
       {!jobs.length && <p className="text-muted-foreground">Henüz sohbetten başlattığın bir iş yok. Bir ekip liderine ne istediğini yaz, sana bir iş kartı göndersin.</p>}
       <ul className="grid gap-3">
         {jobs.map((j) => {
-          const c = roomById(j.chief)
+          const c = findRoom(j.chief, m.meetings)
+          const by = j.by && roomById(j.by)?.name
           return (
             <li key={j.id}>
               <button type="button" onClick={() => onOpen(j.chief)} className="grid w-full gap-3 rounded-2xl border bg-card p-4 text-left outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50">
                 <span className="flex items-center gap-3">
                   {c && <RoomAvatar room={c} className="size-10" />}
-                  <span className="min-w-0 flex-1"><span className="line-clamp-2 font-medium">{j.title}</span><span className="text-sm text-muted-foreground">{c?.name}</span></span>
+                  <span className="min-w-0 flex-1"><span className="line-clamp-2 font-medium">{j.title}</span><span className="text-sm text-muted-foreground">{by ? `${by} · ${c?.name}` : c?.name}</span></span>
                 </span>
                 <StatusBadge status={j.status} />
                 {isBusy(j.status) && <JobProgress job={j} m={m} />}

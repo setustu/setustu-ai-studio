@@ -5,6 +5,7 @@ import { BellRing, ChevronDown, Download, ExternalLink, Loader2, LogOut, Share, 
 import { MESSENGER_NAME, type AccountDevice, type MessengerPrefs, type MessengerReminder, type MessengerSettings, roomById, ROOMS } from '@setustu/shared'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
+import { CompanyField } from '@/components/studio/company-field'
 import { RoomAvatar } from './room-avatar'
 import { api, logout, me } from '@/lib/api'
 import { getTheme, setTheme, type ThemeMode } from '@/lib/theme'
@@ -108,6 +109,8 @@ export function Prefs() {
             <InstallHelp way={way} />
           </Section>
         )}
+
+        <Section title="Şirket bilgileri"><CompanyField /></Section>
 
         <Section title="Bildirimler">
           {push === 'needs-install' && <p className="text-muted-foreground">iPhone bildirimleri yalnız ana ekrana eklenen uygulamada gösterir. Önce yukarıdaki adımlarla kur.</p>}

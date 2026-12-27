@@ -19,6 +19,7 @@ import { cn } from '@/lib/utils'
 import { getTheme, setTheme, type ThemeMode } from '@/lib/theme'
 import { desktopBridge, type GatewayBridge } from '@/lib/desktop'
 import { GatewaySettings } from './gateway-settings'
+import { CompanyField } from './company-field'
 import { MemoryPanel } from './memory-panel'
 import { AppUpdatePanel } from './app-update'
 import { AccountsPanel } from './accounts-panel'
@@ -468,6 +469,7 @@ export function SettingsApp() {
                 </Section>
 
                 <Section id="hafiza" title="Hafıza" description="Studio'nun sohbetler arasında hatırladıkları. Her yeni konuşmada önemliler başta olmak üzere modele verilir. Yanlış ya da istemediğin bilgiyi buradan sil.">
+                  <CompanyField />
                   <MemoryPanel />
                 </Section>
 

@@ -4,7 +4,7 @@ import type { MessengerMessage } from '@setustu/shared'
 import { EMPTY, preview, reduce, type MessengerState } from './state.ts'
 
 const msg = (seq: number, from = 'spark', over: Partial<MessengerMessage> = {}): MessengerMessage => ({ id: `m${seq}`, seq, at: '', from, kind: 'text', text: `t${seq}`, ...over })
-const base = (): MessengerState => reduce(EMPTY, { type: 'overview', data: { threads: [{ chief: 'spark', last: null, unread: 0, typing: false }], jobs: [], specialists: [] } })
+const base = (): MessengerState => reduce(EMPTY, { type: 'overview', data: { threads: [{ chief: 'spark', last: null, unread: 0, typing: false }], meetings: [], jobs: [], specialists: [] } })
 const ids = (s: MessengerState) => s.chats.spark!.messages.map((m) => m.seq)
 
 test('gönderilen mesaj sunucudan dönünce ikilenmez', () => {
@@ -50,11 +50,26 @@ test('liste özeti biçim işaretlerini göstermez', () => {
 
 test('departman sohbetinde yalnız şefin mesajı akan metni bitirir', () => {
   const room = 'ekip-content'
-  let s = reduce(EMPTY, { type: 'overview', data: { threads: [{ chief: room, last: null, unread: 0, typing: true }], jobs: [], specialists: [] } })
+  let s = reduce(EMPTY, { type: 'overview', data: { threads: [{ chief: room, last: null, unread: 0, typing: true }], meetings: [], jobs: [], specialists: [] } })
   s = reduce(s, { type: 'event', event: { type: 'delta', chief: room, text: 'yaz' } })
   s = reduce(s, { type: 'event', event: { type: 'message', chief: room, message: msg(1, 'setustu-copywriter', { kind: 'specialist', jobStatus: 'done' }) } })
   assert.equal(s.streams[room], 'yaz')
   s = reduce(s, { type: 'event', event: { type: 'message', chief: room, message: msg(2) } })
   assert.equal(s.streams[room], '')
   assert.equal(s.threads![0]!.unread, 2)
+})
+
+test('toplantı listeye bir kez girer, konuşanın sözü akan metnin yerine geçer, silinince kalkar', () => {
+  const meeting = { id: 'toplanti-1', topic: 'Konu', members: ['spark', 'simo'], at: '', endedAt: null, queue: ['simo'], ending: false }
+  let s = reduce(base(), { type: 'event', event: { type: 'meeting', meeting } })
+  s = reduce(s, { type: 'event', event: { type: 'typing', chief: 'toplanti-1', on: true, who: 'simo' } })
+  s = reduce(s, { type: 'event', event: { type: 'delta', chief: 'toplanti-1', text: 'ya' } })
+  s = reduce(s, { type: 'event', event: { type: 'message', chief: 'toplanti-1', message: msg(1, 'user') } })
+  assert.equal(s.streams['toplanti-1'], 'ya')
+  s = reduce(s, { type: 'event', event: { type: 'message', chief: 'toplanti-1', message: msg(2, 'simo') } })
+  s = reduce(s, { type: 'event', event: { type: 'meeting', meeting: { ...meeting, queue: [] } } })
+  const t = s.threads!.filter((x) => x.chief === 'toplanti-1')
+  assert.deepEqual([t.length, t[0]!.who, t[0]!.unread, s.meetings.length, s.streams['toplanti-1']], [1, 'simo', 1, 1, ''])
+  s = reduce(s, { type: 'event', event: { type: 'meeting_removed', id: 'toplanti-1' } })
+  assert.deepEqual([s.threads!.length, s.meetings.length], [1, 0])
 })

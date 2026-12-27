@@ -405,3 +405,21 @@ test('bire bir sohbetten açılan iş uzman çalıştırmaz', async () => {
   assert.ok(!tools.includes('ask_specialist'))
   assert.equal(r.job.department, null)
 })
+
+test('rapordaki bilgi hafızaya yalnız karttaki onayla ve görünen hâliyle yazılır', async () => {
+  const saved: string[] = []
+  const e = engine((m) => (m.at(-1)!.role === 'tool' ? say('Kartta.') : call('propose_memory', { facts: [{ text: 'Setüstü  TypeScript kullanıyor.', category: 'iş' }, { text: ' ', category: 'iş' }] })),
+    { remember: async (owner, facts) => { saved.push(...facts.map((f) => `${owner}:${f.text}`)) } })
+  const card = () => e.list('lovela').findLast((m) => m.kind === 'memory')!
+  e.write('lovela', 'bunları hatırla')
+  await e.quiet('lovela')
+  assert.deepEqual([card().state, card().text, saved.length], ['open', 'Setüstü TypeScript kullanıyor.', 0])
+  await e.m.decide('a', 'lovela', card().id, false)
+  assert.equal(await e.m.decide('a', 'lovela', card().id, true), false)
+  assert.deepEqual(saved, [])
+  e.write('lovela', 'yine de hatırla')
+  await e.quiet('lovela')
+  e.write('lovela', 'Evet, kaydet')
+  await until(() => saved.length > 0)
+  assert.deepEqual([saved, card().state], [['a:Setüstü TypeScript kullanıyor.'], 'accepted'])
+})

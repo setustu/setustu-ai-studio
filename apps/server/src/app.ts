@@ -10,7 +10,7 @@ import { extname, join } from 'node:path'
 import { Hono, type Context } from 'hono'
 import { cors } from 'hono/cors'
 import { streamSSE } from 'hono/streaming'
-import { CHIEFS, BlogTopicInput, BlogUpdate, MailAlerts, MailTest, MailUpdate, NewsRunRequest, NewsUpdate, SocialAccountInput, SocialAccountUpdate, SOCIAL_PLATFORM_LABEL, VIDEO_PLATFORMS, type SocialAccountRecord, ApprovalDecision, BilgeFeedbackInput, BilgeTranslateRequest, BrowserAction, BrowseRequest, CreateJobRequest, RegisterWorkspaces, SetPermission, CreateProject, SendMessageRequest, SettingsUpdate, UpdateJobRequest, UpdateProject, UpdateSchedule, ScheduleInput, ModelName, type Schedule, type ModelList, type OpenrouterModel, type JobEvent, type JobMode, type Tier, type Usage } from '@setustu/shared'
+import { CHIEFS, CompanyInfo, BlogTopicInput, BlogUpdate, MailAlerts, MailTest, MailUpdate, NewsRunRequest, NewsUpdate, SocialAccountInput, SocialAccountUpdate, SOCIAL_PLATFORM_LABEL, VIDEO_PLATFORMS, type SocialAccountRecord, ApprovalDecision, BilgeFeedbackInput, BilgeTranslateRequest, BrowserAction, BrowseRequest, CreateJobRequest, RegisterWorkspaces, SetPermission, CreateProject, SendMessageRequest, SettingsUpdate, UpdateJobRequest, UpdateProject, UpdateSchedule, ScheduleInput, ModelName, type Schedule, type ModelList, type OpenrouterModel, type JobEvent, type JobMode, type Tier, type Usage } from '@setustu/shared'
 import type { Registry, SpecialistEntry } from '@setustu/skills'
 import { getConnInfo } from '@hono/node-server/conninfo'
 import type { DesktopBrowsers } from './desktop.ts'
@@ -36,7 +36,8 @@ import {
   SUMMARY_MARK, type ChatMessage, type CompactOptions, type ImagePart, type InboxMessage, type ModelClient, type ProsePattern, type Sandbox,
 } from '@setustu/agent'
 import { imageFinisher, imagePreview, logoKind } from './finish-image.ts'
-import { extractMemory, memoryPrompt, type MemoryStore } from './memory.ts'
+import { extractMemory, memoryPrompt, type MemoryStore, type NewFact } from './memory.ts'
+import { CompanyStore } from './company.ts'
 import { memoryFromWords } from './memory-check.ts'
 import { authRoutes, isHost, requireAuth, type AuthOptions } from './auth.ts'
 import { isProvider, type Accounts } from './accounts.ts'
@@ -88,6 +89,8 @@ export interface Deps {
   social?: SocialStore
   /** Şeflerle yazışmalar; verilmezse bellekte. */
   messenger?: MessengerStore
+  /** Kullanıcının yazdığı şirket bilgileri; verilmezse bellekte. */
+  company?: CompanyStore
   /** Departmanların uzman ajanları; departman sohbetinden açılan işte çalışır. */
   specialists?: SpecialistEntry[]
   /** Bildirim abonelikleri ve tercihler; verilmezse bellekte. */
@@ -387,6 +390,7 @@ const ASK_TOOLS = new Set(['write_file', 'generate_image', 'upscale_image', 'run
     return { action: a.action, reason: a.reason }
   }
 
+  const company = d.company ?? CompanyStore.memory()
   const MEM_MARK = '\n\n<!-- hafiza -->'
   /** Sistem metnindeki hafıza bölümünü güncel haritayla yeniler (özet bölümü korunur). */
   function withMemory(sys: string, owner: Viewer): string {
@@ -395,7 +399,7 @@ const ASK_TOOLS = new Set(['write_file', 'generate_image', 'upscale_image', 'run
     const head = i === -1 ? sys : sys.slice(0, i)
     const tail = i === -1 ? '' : sys.slice(i)
     const j = head.indexOf(MEM_MARK)
-    return (j === -1 ? head : head.slice(0, j)) + MEM_MARK + memoryPrompt(d.memory.list(owner)) + tail
+    return (j === -1 ? head : head.slice(0, j)) + MEM_MARK + memoryPrompt(d.memory.list(owner), company.get(owner.id)) + tail
   }
   const index = d.search
   // Hatırlama yalnız işin sahibinin görebildiği konuşmalardan parça getirir.
@@ -591,6 +595,7 @@ const ASK_TOOLS = new Set(['write_file', 'generate_image', 'upscale_image', 'run
     continueJob: async (owner, id, content) => canSee((await store.get(id))?.ownerId, ownerOf(owner)) && continueJob(id, content),
     jobStatus: async (id) => (await store.get(id))?.status,
     withMemory: (system, owner) => withMemory(system, ownerOf(owner)),
+    ...(mem ? { remember: async (owner: string, facts: NewFact[]) => { await mem.add(facts, null, ownerOf(owner)) } } : {}),
     ...(mem ? { learn: async (owner: string, words: string[]) => {
       const v = ownerOf(owner)
       const known = mem.list(v)
@@ -888,6 +893,13 @@ const ASK_TOOLS = new Set(['write_file', 'generate_image', 'upscale_image', 'run
     if (!parsed.success) return c.json({ error: parsed.error.issues }, 400)
     const p = await projects.update(c.req.param('id'), parsed.data, me(c))
     return p ? c.json(p) : c.json({ error: 'Bulunamadı' }, 404)
+  })
+  app.get('/api/company', (c) => c.json({ text: company.get(me(c).id) }))
+  app.put('/api/company', async (c) => {
+    const p = CompanyInfo.safeParse(await c.req.json().catch(() => null))
+    if (!p.success) return c.json({ error: p.error.issues[0]?.message ?? 'Geçersiz istek' }, 400)
+    await company.set(me(c).id, p.data.text)
+    return c.json(p.data)
   })
   app.get('/api/memory', (c) => c.json(d.memory?.list(me(c)) ?? []))
   app.delete('/api/memory/:id', async (c) =>

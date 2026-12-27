@@ -1,10 +1,19 @@
-// Sohbetin görseli: şefin portresi. Departman sohbeti köşeli çerçeve ve ekip işaretiyle ayrılır.
+// Sohbetin görseli: şefin portresi. Departman sohbeti köşeli çerçeve ve ekip işaretiyle ayrılır, toplantıda ilk katılımcılar üst üste durur.
 import { UsersRound } from 'lucide-react'
 import type { Room } from '@setustu/shared'
 import { ChiefAvatar } from '@/components/studio/chief'
 import { cn } from '@/lib/utils'
 
 export function RoomAvatar({ room, className }: { room: Room; className?: string }) {
+  if (room.members) {
+    const [a, b] = room.members
+    return (
+      <span className={cn('relative block shrink-0', className)}>
+        {a && <ChiefAvatar chief={a} className="absolute top-0 left-0 size-[68%]" />}
+        {b && <ChiefAvatar chief={b} className="absolute right-0 bottom-0 size-[68%] border-2 border-background" />}
+      </span>
+    )
+  }
   if (!room.department) return <ChiefAvatar chief={room.chief} className={className} />
   return (
     <span className={cn('relative block shrink-0', className)}>

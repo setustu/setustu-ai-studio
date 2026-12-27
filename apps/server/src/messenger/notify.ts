@@ -1,7 +1,7 @@
 // Bildirimler: kime, ne zaman ve nasıl gider. Mesaj her durumda sohbettedir; burası yalnız telefonu çaldırır.
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
-import { MessengerPrefs, roomById, z, type PushSubscriptionInput } from '@setustu/shared'
+import { chiefById, MessengerPrefs, roomById, z, type PushSubscriptionInput } from '@setustu/shared'
 import { sendPush, vapidKeys, type PushTarget } from './webpush.ts'
 
 export const TIME_ZONE = 'Europe/Istanbul'
@@ -76,7 +76,8 @@ export function inQuiet(q: MessengerPrefs['quiet'], time: string): boolean {
 
 /** approval: günlük sınıra takılmaz. reply: kullanıcının yazdığına yanıt; sınıra ve sessiz saate takılmaz. event: şef kendiliğinden yazdı. */
 export type NoticeKind = 'approval' | 'reply' | 'event'
-export interface Notice { chief: string; kind: NoticeKind; text: string; read(): boolean }
+/** meeting: toplantıdan geldiyse konusu ve konuşan. */
+export interface Notice { chief: string; kind: NoticeKind; text: string; meeting?: { topic: string; from: string }; read(): boolean }
 
 export interface NotifierDeps {
   store: NotifyStore
@@ -152,11 +153,13 @@ export class Notifier {
       if (p.count > p.prefs.limit) return this.bundle(owner, true)
     }
     const room = roomById(n.chief)
-    const name = !room ? 'Studio' : room.department ? `${room.name}: ${room.chief.name}` : room.name
+    const by = n.meeting ? chiefById(n.meeting.from) : undefined
+    // Konu mesaj içeriği sayılır: içerik gizliyken kilit ekranında yalnız "Toplantı" yazar.
+    const name = n.meeting ? (p.prefs.preview ? `${n.meeting.topic.slice(0, 60)}: ${by?.name ?? ''}` : `Toplantıdan ${by?.name ?? 'biri'}`) : !room ? 'Studio' : room.department ? `${room.name}: ${room.chief.name}` : room.name
     const short = n.text.replace(/```[\s\S]*?```/g, ' ').replace(/[*_`#>]+/g, '').replace(/\s+/g, ' ').trim().slice(0, 160)
     await this.all(owner, {
       ...(p.prefs.preview && short ? { title: name, body: short } : { title: n.kind === 'approval' ? `${name} onayını bekliyor` : `${name} sana yazdı`, body: '' }),
-      tag: `sef-${n.chief}`, url: `/mesajlar?sohbet=${n.chief}`, icon: room?.chief.image,
+      tag: `sef-${n.chief}`, url: `/mesajlar?sohbet=${n.chief}`, icon: (by ?? room?.chief)?.image,
     }, n.kind !== 'event')
   }
 

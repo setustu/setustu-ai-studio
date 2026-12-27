@@ -1,11 +1,12 @@
 // Mesajlaşma ekranının durumu: sunucudan gelen olaylar ve henüz ulaşmamış mesajlar tek yerde birleşir.
-import { roomById, type MessengerEvent, type MessengerJob, type MessengerMessage, type MessengerOverview, type MessengerPage, type MessengerThread, type Specialist } from '@setustu/shared'
+import { roomById, type MessengerEvent, type MessengerJob, type MessengerMeeting, type MessengerMessage, type MessengerOverview, type MessengerPage, type MessengerThread, type Specialist } from '@setustu/shared'
 
 /** Gönderilen ama sunucunun henüz yazmadığı mesaj. */
 export interface Outgoing { id: string; text: string; failed: boolean }
 
 export interface MessengerState {
   threads: MessengerThread[] | null
+  meetings: MessengerMeeting[]
   jobs: MessengerJob[]
   specialists: Specialist[]
   /** Açılmış sohbetlerin yüklenen mesajları. */
@@ -15,7 +16,7 @@ export interface MessengerState {
   streams: Record<string, string>
 }
 
-export const EMPTY: MessengerState = { threads: null, jobs: [], specialists: [], chats: {}, outgoing: {}, streams: {} }
+export const EMPTY: MessengerState = { threads: null, meetings: [], jobs: [], specialists: [], chats: {}, outgoing: {}, streams: {} }
 
 export type Action =
   | { type: 'overview'; data: MessengerOverview }
@@ -37,7 +38,7 @@ export function reduce(s: MessengerState, a: Action): MessengerState {
   switch (a.type) {
     case 'overview': {
       const typing = new Set(a.data.threads.filter((t) => t.typing).map((t) => t.chief))
-      return { ...s, threads: a.data.threads, jobs: a.data.jobs, specialists: a.data.specialists, streams: Object.fromEntries(Object.entries(s.streams).filter(([c]) => typing.has(c))) }
+      return { ...s, threads: a.data.threads, meetings: a.data.meetings, jobs: a.data.jobs, specialists: a.data.specialists, streams: Object.fromEntries(Object.entries(s.streams).filter(([c]) => typing.has(c))) }
     }
     case 'page': {
       const old = s.chats[a.chief]
@@ -73,11 +74,11 @@ function onEvent(s: MessengerState, e: MessengerEvent, thread: (chief: string, f
         })),
         ...(chat ? { chats: { ...s.chats, [e.chief]: { ...chat, messages: merge(chat.messages, [m]) } } } : {}),
         outgoing: { ...s.outgoing, [e.chief]: without(s.outgoing[e.chief], new Set([m.id])) },
-        ...(m.from === roomById(e.chief)?.chief.id ? { streams: { ...s.streams, [e.chief]: '' } } : {}),
+        ...(m.from !== 'user' && (!roomById(e.chief) || m.from === roomById(e.chief)?.chief.id) ? { streams: { ...s.streams, [e.chief]: '' } } : {}),
       }
     }
     case 'typing':
-      return { ...s, threads: thread(e.chief, (t) => ({ ...t, typing: e.on })), streams: { ...s.streams, [e.chief]: '' } }
+      return { ...s, threads: thread(e.chief, (t) => ({ ...t, typing: e.on, who: e.on ? e.who : undefined })), streams: { ...s.streams, [e.chief]: '' } }
     case 'delta':
       return { ...s, streams: { ...s.streams, [e.chief]: (s.streams[e.chief] ?? '') + e.text } }
     case 'read': {
@@ -86,6 +87,16 @@ function onEvent(s: MessengerState, e: MessengerEvent, thread: (chief: string, f
     }
     case 'cleared':
       return { ...s, threads: thread(e.chief, (t) => ({ ...t, last: null, unread: 0 })), chats: { ...s.chats, [e.chief]: { messages: [], more: false } } }
+    case 'meeting': {
+      const known = s.meetings.some((x) => x.id === e.meeting.id)
+      return {
+        ...s,
+        meetings: known ? s.meetings.map((x) => (x.id === e.meeting.id ? e.meeting : x)) : [...s.meetings, e.meeting],
+        threads: !s.threads || s.threads.some((t) => t.chief === e.meeting.id) ? s.threads : [...s.threads, { chief: e.meeting.id, last: null, unread: 0, typing: false }],
+      }
+    }
+    case 'meeting_removed':
+      return { ...s, meetings: s.meetings.filter((x) => x.id !== e.id), threads: s.threads?.filter((t) => t.chief !== e.id) ?? null }
     case 'job': {
       const known = s.jobs.some((j) => j.id === e.job.id)
       return { ...s, jobs: known ? s.jobs.map((j) => (j.id === e.job.id ? e.job : j)) : [e.job, ...s.jobs] }
@@ -100,6 +111,7 @@ export function preview(m: MessengerMessage): string {
   const text = m.text.replace(/```[\s\S]*?```/g, ' ').replace(/[*_`#>]+/g, '').replace(/\s+/g, ' ').trim()
   switch (m.kind) {
     case 'proposal': return `İş önerisi: ${m.title ?? text}`
+    case 'memory': return `Hafızaya kaydedilsin mi: ${text}`
     case 'approval': return `Onayın gerekiyor: ${m.approval?.action ?? m.title ?? ''}`
     case 'specialist': return m.jobStatus === 'done' ? text : `İşini bitiremedi: ${text}`
     case 'handoff': return `İletilen istek: ${text}`

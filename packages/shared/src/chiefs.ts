@@ -168,6 +168,8 @@ export interface Room {
   chief: Chief
   /** Departman sohbetiyse departmanın anahtarı. */
   department: string | null
+  /** Toplantıysa katılımcılar; `chief` toplantıyı yöneten SetGenie'dir. */
+  members?: Chief[]
 }
 
 export const ROOMS: readonly Room[] = [

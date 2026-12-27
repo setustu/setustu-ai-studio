@@ -1,7 +1,8 @@
 // Mesajlaşma: kullanıcının şeflerle ve departmanlarla yazışması. Her kullanıcının her sohbeti tek ve kalıcıdır.
-// `chief` adlı sohbet alanları Room kimliği taşır: şefin kimliği ya da departman sohbeti (chiefs.ts).
+// `chief` adlı sohbet alanları Room kimliği taşır: şefin kimliği, departman sohbeti (chiefs.ts) ya da toplantı.
 import { z } from 'zod'
-import { ApprovalRequest, JobStatus, Repeat } from './schemas.ts'
+import { chiefById, roomById, type Room } from './chiefs.ts'
+import { ApprovalRequest, JobStatus, MEMORY_CATEGORIES, Repeat } from './schemas.ts'
 
 /** Uygulamanın görünen adı; yalnız burada durur. */
 export const MESSENGER_NAME = 'SetMessenger'
@@ -18,15 +19,18 @@ export const MessengerMessage = z.object({
   /**
    * text: düz mesaj. proposal: "bu işi başlatayım mı" kartı. handoff: SetGenie ya da Set isteği başka şefe iletti.
    * job: iş bitti, yarıda kaldı ya da durduruldu. approval: iş onay bekliyor. error: yanıt gelemedi.
+   * memory: "bunları hafızaya kaydedeyim mi" kartı; yalnız kullanıcı onaylayınca kaydedilir.
    * specialist: işin alt adımında çalışan uzmanın raporu; iş kaydındaki 'specialist' olayından yazılır.
    */
-  kind: z.enum(['text', 'proposal', 'handoff', 'job', 'approval', 'error', 'specialist']).default('text'),
+  kind: z.enum(['text', 'proposal', 'handoff', 'job', 'approval', 'error', 'specialist', 'memory']).default('text'),
   text: z.string(),
   /** handoff: isteğin iletildiği şef. */
   chief: z.string().optional(),
   /** proposal ve job: işin adı. */
   title: z.string().optional(),
-  /** proposal ve approval. expired: artık geçerli değil. */
+  /** memory: kaydedilecek bilgiler, kullanıcının gördüğü hâliyle. */
+  facts: z.array(z.object({ text: z.string(), category: z.enum(MEMORY_CATEGORIES) })).optional(),
+  /** proposal, memory ve approval. expired: artık geçerli değil. */
   state: z.enum(['open', 'accepted', 'declined', 'expired']).optional(),
   /** proposal: önceki iş sürdürülecekse onun kimliği, başlatılınca açılan iş. job, approval: ilgili iş. */
   jobId: z.string().optional(),
@@ -41,6 +45,8 @@ export const MessengerThread = z.object({
   last: MessengerMessage.nullable(),
   unread: z.number().int().nonnegative(),
   typing: z.boolean(),
+  /** Toplantıda o an söz alan. */
+  who: z.string().optional(),
 })
 export type MessengerThread = z.infer<typeof MessengerThread>
 
@@ -48,6 +54,8 @@ export type MessengerThread = z.infer<typeof MessengerThread>
 export const MessengerJob = z.object({
   id: z.string(),
   chief: z.string(),
+  /** Toplantıda dağıtılan işi yapan şef. */
+  by: z.string().optional(),
   title: z.string(),
   status: JobStatus,
   at: z.string(),
@@ -59,8 +67,44 @@ export const MessengerJob = z.object({
 })
 export type MessengerJob = z.infer<typeof MessengerJob>
 
+export const MEETING_MIN = 2
+export const MEETING_MAX = 5
+export const MEETING_TOPIC_MAX = 1_000
+export const MEETING_PREFIX = 'toplanti-'
+
+/** Kullanıcının açtığı toplantı. */
+export const MessengerMeeting = z.object({
+  id: z.string(),
+  topic: z.string(),
+  members: z.array(z.string()),
+  at: z.string(),
+  /** Özet yazılınca dolar; kullanıcı yeniden yazarsa boşalır. */
+  endedAt: z.string().nullable().default(null),
+  /** Söz sırası; yanıtı gelen çıkar, hata ya da yeniden başlatmada kaldığı yerden sürer. */
+  queue: z.array(z.string()).default([]),
+  /** Bitirildi, özet bekleniyor. */
+  ending: z.boolean().default(false),
+})
+export type MessengerMeeting = z.infer<typeof MessengerMeeting>
+
+export const MeetingInput = z.object({
+  /** İstemcinin ürettiği kimlik: yinelenen istek ikinci toplantı açmaz. */
+  id: z.string().uuid(),
+  topic: z.string().trim().min(1, 'Konu boş').max(MEETING_TOPIC_MAX, 'Konu çok uzun'),
+  members: z.array(z.string()).min(MEETING_MIN, `En az ${MEETING_MIN} kişi seç`).max(MEETING_MAX, `En çok ${MEETING_MAX} kişi seç`)
+    .refine((m) => new Set(m).size === m.length && m.every((id) => id !== 'cin' && chiefById(id)), 'Geçersiz katılımcı'),
+})
+export type MeetingInput = z.infer<typeof MeetingInput>
+
+/** Kimliğin sohbeti: şef, departman ya da verilen toplantılardan biri. */
+export function findRoom(id: string, meetings: readonly MessengerMeeting[]): Room | undefined {
+  const m = meetings.find((x) => x.id === id)
+  return m ? { id, name: m.topic, chief: chiefById('cin')!, department: null, members: m.members.flatMap((x) => chiefById(x) ?? []) } : roomById(id)
+}
+
 export const MessengerOverview = z.object({
   threads: MessengerThread.array(),
+  meetings: MessengerMeeting.array().default([]),
   jobs: MessengerJob.array(),
   /** Departmanların uzmanları. */
   specialists: z.object({ id: z.string(), name: z.string(), role: z.string(), department: z.string() }).array().default([]),
@@ -84,11 +128,13 @@ export const MessengerDecision = z.object({ accept: z.boolean() })
 export const MessengerEvent = z.discriminatedUnion('type', [
   /** Yeni ya da değişen mesaj (aynı id gelirse yerine geçer). */
   z.object({ type: z.literal('message'), chief: z.string(), message: MessengerMessage }),
-  z.object({ type: z.literal('typing'), chief: z.string(), on: z.boolean() }),
+  z.object({ type: z.literal('typing'), chief: z.string(), on: z.boolean(), who: z.string().optional() }),
   /** Yazılmakta olan yanıtın yeni parçası; kaydedilmez. */
   z.object({ type: z.literal('delta'), chief: z.string(), text: z.string() }),
   z.object({ type: z.literal('read'), chief: z.string(), seq: z.number().int() }),
   z.object({ type: z.literal('cleared'), chief: z.string() }),
+  z.object({ type: z.literal('meeting'), meeting: MessengerMeeting }),
+  z.object({ type: z.literal('meeting_removed'), id: z.string() }),
   z.object({ type: z.literal('job'), job: MessengerJob }),
   z.object({ type: z.literal('job_removed'), id: z.string() }),
 ])

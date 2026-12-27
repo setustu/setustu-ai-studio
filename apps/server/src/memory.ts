@@ -143,13 +143,16 @@ export function memoryMap(facts: MemoryFact[], limit = 60): string {
 }
 
 /** Sistem metnine eklenen hafıza bölümü ve kayıt kuralı. */
-export function memoryPrompt(facts: MemoryFact[]): string {
+export function memoryPrompt(facts: MemoryFact[], company = ''): string {
   const known = facts.length
     ? `Kullanıcı hakkında önceki konuşmalardan bildiklerin (★★★ en önemli). Doğru kabul et, gerektiğinde doğal biçimde kullan; her yanıtta tekrarlama:\n${memoryMap(facts)}`
     : 'Kullanıcı hakkında henüz kayıtlı bir bilgi yok.'
-  return `\n\n## Hafıza\n${known}\n\n`
+  const own = company
+    ? `\n\n## Şirket bilgileri\nKullanıcının kendi yazdığı, güncel bilgiler. Doğru kabul et, sormadan kullan; hafızayla çelişirse bunlar geçerlidir:\n${company}`
+    : ''
+  return `${own}\n\n## Hafıza\n${known}\n\n`
     + 'Kullanıcı kendisi ya da işi hakkında kalıcı bir bilgi verirse (adı, işi, şirketi, markası, projeleri, tercihleri, ilgi alanları, tuttuğu takım, '
-    + 'birlikte çalıştığı kişiler gibi) yanıtının en sonuna her olgu bir satır olacak şekilde ekle:\n'
+    + 'birlikte çalıştığı kişiler, müşteri ya da çalışan sayısı gibi) yanıtının en sonuna her olgu bir satır olacak şekilde ekle:\n'
     + '<hafiza>\n- [kimlik/3] Kullanıcının adı <ad>. {ilgili: <ad>}\n- [marka/3] Kullanıcının markasının adı <marka>. {ilgili: <marka>}\n</hafiza>\n'
     + `Kategori şunlardan biri: ${MEMORY_CATEGORIES.join(', ')}. Önem: 3 her konuşmada gerekli, 2 sık işe yarar, 1 ayrıntı. `
     + 'ilgili: olgunun bağlı olduğu kişi, marka, proje ya da takım adları; aynı varlık için hep aynı adı kullan ki bilgiler birbirine bağlansın. '

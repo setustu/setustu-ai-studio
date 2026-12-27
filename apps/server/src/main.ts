@@ -17,6 +17,7 @@ import { BlogStore } from './blog/store.ts'
 import { NewsStore } from './news/store.ts'
 import { SocialStore } from './social/store.ts'
 import { FeedbackStore } from './bilge.ts'
+import { CompanyStore } from './company.ts'
 import { MemoryStore } from './memory.ts'
 import { backfill, SearchIndex } from './recall.ts'
 import { RemoteBrowsers } from './browser.ts'
@@ -65,7 +66,9 @@ if (env.DATABASE_URL) {
 }
 
 const bilgeFeedback = await FeedbackStore.load(env.BILGE_FEEDBACK_FILE ?? here('../../../.data/bilge-feedback.jsonl'))
-const memory = await MemoryStore.load(env.MEMORY_FILE ?? here('../../../.data/memory.json'))
+const memoryFile = env.MEMORY_FILE ?? here('../../../.data/memory.json')
+const memory = await MemoryStore.load(memoryFile)
+const company = await CompanyStore.load(join(dirname(memoryFile), 'company.json'))
 const search = SearchIndex.open(env.SEARCH_DB ?? here('../../../.data/search.db'))
 if (persistence) void backfill(search, persistence).then((n) => { if (n) console.log(`Arama dizinine ${n} eski iş eklendi`) }).catch((e) => console.error('Arama dizini:', e))
 const projects = await ProjectStore.load(env.PROJECTS_FILE ?? here('../../../.data/projects.json'))
@@ -126,6 +129,7 @@ const { app, scheduler, newsRunner, blogRunner, watcher, messengerTick } = creat
   ...(auth ? { auth } : {}),
   ...(compactMax ? { compact: { maxTokens: compactMax, keepTokens: compactKeep ?? Math.floor(compactMax / 4), keepToolOutputs: 6, clipChars: 2_000 } } : {}),
   messenger: await MessengerStore.load(messengerDir),
+  company,
   notify: await NotifyStore.load(join(messengerDir, 'bildirim.json')),
   ...(messengerUrl ? { messengerUrl } : {}),
   projects,

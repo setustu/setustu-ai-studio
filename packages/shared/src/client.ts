@@ -1,10 +1,10 @@
 // Üç istemcinin de kullandığı API istemcisi. Yalnız fetch kullanır (tarayıcı, React Native, Node).
 import { z } from 'zod'
 import {
-  ApprovalDecision, BilgeFeedback, BilgeFeedbackInput, BilgeStatus, BilgeTranslateRequest, BilgeTranslation, type BilgeTarget, MemoryFact, OpenrouterModel, BrowsePage, type Permission, BrowseRequest, ConnectionTest, CreateJobRequest, CreateProject, ModelList, UpdateJobRequest, FileEntry, Job, Project, SendMessageRequest, SendMessageResult, Schedule, ScheduleInput, type UpdateSchedule, Settings, Upload, SettingsUpdate, SkillDetail, SkillSummary, UpdateProject, MailSettings, type MailUpdate,
+  ApprovalDecision, CompanyInfo, BilgeFeedback, BilgeFeedbackInput, BilgeStatus, BilgeTranslateRequest, BilgeTranslation, type BilgeTarget, MemoryFact, OpenrouterModel, BrowsePage, type Permission, BrowseRequest, ConnectionTest, CreateJobRequest, CreateProject, ModelList, UpdateJobRequest, FileEntry, Job, Project, SendMessageRequest, SendMessageResult, Schedule, ScheduleInput, type UpdateSchedule, Settings, Upload, SettingsUpdate, SkillDetail, SkillSummary, UpdateProject, MailSettings, type MailUpdate,
 } from './schemas.ts'
 import { BlogState, type BlogTopicInput, type BlogUpdate } from './blog.ts'
-import { AccountDevice, MessengerMessage, MessengerOverview, MessengerPage, MessengerSettings, type MessengerPrefs, type MessengerSend, type PushSubscriptionInput } from './messenger.ts'
+import { AccountDevice, MessengerMeeting, MessengerMessage, MessengerOverview, MessengerPage, MessengerSettings, type MeetingInput, type MessengerPrefs, type MessengerSend, type PushSubscriptionInput } from './messenger.ts'
 import { NewsState, type NewsUpdate } from './news.ts'
 import { SocialState, type SocialAccountInput, type SocialAccountUpdate } from './social.ts'
 
@@ -57,6 +57,9 @@ export interface StudioClient {
   messengerDecide(chief: string, messageId: string, accept: boolean): Promise<void>
   /** Sohbeti kalıcı siler; başlatılmış işler kalır. */
   messengerClear(chief: string): Promise<void>
+  messengerMeet(m: MeetingInput): Promise<MessengerMeeting>
+  /** round: herkes bir kez söz alır. end: özet ve iş dağılımı yazılır. */
+  messengerMeeting(id: string, action: 'round' | 'end'): Promise<void>
   messengerEventsUrl(): string
   messengerSettings(): Promise<MessengerSettings>
   messengerSavePrefs(p: MessengerPrefs): Promise<MessengerSettings>
@@ -107,6 +110,8 @@ export interface StudioClient {
   bilgeStatus(): Promise<BilgeStatus>
   /** Hafıza haritası: önem sırasına göre. */
   memory(): Promise<MemoryFact[]>
+  company(): Promise<string>
+  saveCompany(text: string): Promise<void>
   deleteMemory(id: string): Promise<void>
   clearMemory(): Promise<void>
   /** Hata durumunda sunucunun mesajını taşıyan Error fırlatır. */
@@ -181,6 +186,8 @@ export function createClient(baseUrl: string, fetchImpl: typeof fetch = fetch): 
     messengerRetry: async (chief) => { await say(`${chat(chief)}/retry`, Ok, post({})) },
     messengerDecide: async (chief, id, accept) => { await say(`${chat(chief)}/proposals/${encodeURIComponent(id)}`, Ok, post({ accept })) },
     messengerClear: async (chief) => { await say(chat(chief), Ok, { method: 'DELETE' }) },
+    messengerMeet: (m) => say('/api/messenger/meetings', MessengerMeeting, post(m)),
+    messengerMeeting: async (id, action) => { await say(`/api/messenger/meetings/${encodeURIComponent(id)}/${action}`, Ok, post({})) },
     messengerEventsUrl: () => `${base}/api/messenger/events`,
     messengerSettings: () => say('/api/messenger/settings', MessengerSettings),
     messengerSavePrefs: (p) => say('/api/messenger/settings', MessengerSettings, { method: 'PUT', body: JSON.stringify(p) }),
@@ -230,6 +237,8 @@ export function createClient(baseUrl: string, fetchImpl: typeof fetch = fetch): 
     openrouterModels: async () => (await call('/api/settings/openrouter/models', z.object({ models: z.array(OpenrouterModel) }))).models,
     testConnection: (u) => call('/api/settings/test', ConnectionTest, post(SettingsUpdate.parse(u ?? {}))),
     bilgeStatus: () => call('/api/bilge', BilgeStatus),
+    company: async () => (await call('/api/company', CompanyInfo)).text,
+    saveCompany: async (text) => { await call('/api/company', CompanyInfo, { method: 'PUT', body: JSON.stringify({ text }) }) },
     memory: () => call('/api/memory', z.array(MemoryFact)),
     deleteMemory: async (id) => { await call(`/api/memory/${encodeURIComponent(id)}`, Ok, { method: 'DELETE' }) },
     clearMemory: async () => { await call('/api/memory', Ok, { method: 'DELETE' }) },

@@ -1,5 +1,16 @@
 # Proje Durumu
 
+## Ajan mesajlaşma, 4. aşama: toplantılar, hafıza kartı, şirket bilgileri (2026-12-27) · canlıda, commit edildi
+- Toplantı: konu ve 2-5 ekip lideri. Açılışta herkes sırayla konuşur; sonra adı anılan, ad yoksa konuya en yakın kişi yanıtlar. "Herkes söz alsın" ve "Bitir" düğmeleri var. Bitince SetGenie özeti ve iş kartlarını yazar; iş yalnız "Başlat" ile açılır.
+- Hafıza kartı (`propose_memory`): rapordaki bilgi, kullanıcı kartta "Kaydet"e basınca hafızaya yazılır. Neden: Lovela kullanıcıdan cümleyi elle yazmasını istemişti. Etiketle kayıt yine yalnız kullanıcının kendi sözünden yapılır.
+- Şirket bilgileri: Mesajlar > Ayarlar ve Studio Ayarlar > Hafıza'daki metin, bütün sohbet ve işlerde sistem metnine girer (`company.json`, hafıza dosyasının yanında).
+- Yeni dosyalar: `apps/server/src/{company,messenger/meeting}.ts` ve testleri, `apps/web/components/messenger/new-meeting.tsx`, `apps/web/components/studio/company-field.tsx`, `docs/adr/0007-uygulamalar-arasi-bilgi.md`.
+- Doğrulamalar: tsc (shared, server, web, cli, desktop) temiz; sunucu 234 geçti (5 Postgres testi atlandı), web 29, shared 4; dışa aktarım derlendi. Chrome'da 360 ve 1440 genişlikte toplantı açma, konuşma, bitirme, iş başlatma, silme, hafıza kartı ve şirket bilgisi çalıştı.
+- Gerçek modelle: üç kişilik toplantı, iki mesaj, özet ve hafıza denemesi 9 çağrı, yaklaşık 44 bin giriş tokenı. Şirket bilgisi girilince "Kaç müşterimiz var?" doğru yanıtlandı.
+- Denenmedi: gerçek telefon, toplantıdan gelen bildirim, Postgres.
+- Yayın: 27 Aralık, kullanıcı onayıyla; süren iş yoktu, sağlık denetimi geçti. Geri dönüş imajı `setustu-studio:onceki-toplanti`.
+- Sıradaki adım: push onayı; ardından ADR 0007 (SETPROJECT'ten bilgi okuma) kararı.
+
 ## Ajan mesajlaşma, 3. aşama ve yeni giriş ekranı (2026-12-27) · canlıda, commit edildi
 - Departman sohbeti: Sohbetler ekranında Kişiler / Departmanlar seçimi. 8 departmanın ortak sohbetini ekip lideri yanıtlar. Oradan açılan iş, departmanın uzman ajanlarını alt adım olarak çalıştırır; raporları sohbete ve Studio'daki iş akışına düşer.
 - Dosyalar: `apps/server/src/specialists.ts` (yeni), `apps/server/src/{app,jobs,main,persistence}.ts`, `apps/server/src/messenger/`, `packages/shared/src/{chiefs,messenger,schemas}.ts`, `packages/skills/src/index.ts`, `packages/agent/src/loop.ts` (araç kendi model kullanımını bildirebilir), `apps/web/components/messenger/`, `apps/web/components/studio/{job-view.ts,feed.tsx}`, `apps/cli/src/stream.ts`, `apps/desktop/scripts/bundle.mjs` (uzman tanımları pakete girer).

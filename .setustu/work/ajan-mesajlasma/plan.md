@@ -95,6 +95,7 @@ Her aşama kendi başına kullanılabilir. Yayın her aşamada ayrıca onaya sun
 2. Uzmanlar yalnız gerçekten çalıştıklarında konuşur. Bunun için `setustu-ai-agents` içindeki ajan tanımları okunur ve işin alt adımı olarak çalıştırılır → doğrulama: sohbette adı geçen her uzman için iş kaydında karşılığı var.
 
 ### 4. Toplantılar
+> Canlıda (27 Aralık).
 1. Konu ve en çok beş katılımcı. Açılışta herkes bir kez konuşur, öncekilerin dediğini görür → doğrulama: sıra ve sınır testleri.
 2. Sonra yalnız adı anılan, ad yoksa konuya en yakın kişi yanıtlar. "Herkes söz alsın" ayrı düğmedir → doğrulama: mesaj başına model çağrısı sayılır.
 3. Bitince karar ve iş dağılımı özeti çıkar. İşler kullanıcı başlatınca açılır → doğrulama: onaysız iş açılmadığını gösteren test.
