@@ -83,7 +83,7 @@ function ProjectList({ projects, jobs, error, onCreated }: { projects: Project[]
           <form onSubmit={create} className="flex flex-col gap-3 rounded-xl border bg-card p-4" aria-label="Yeni proje">
             <div className="grid gap-1.5">
               <label htmlFor="p-name" className="text-sm font-medium">Proje adı</label>
-              <Input id="p-name" value={name} onChange={(e) => setName(e.target.value)} maxLength={80} autoFocus required placeholder="Örnek: Esen Soğutma web sitesi" />
+              <Input id="p-name" value={name} onChange={(e) => setName(e.target.value)} maxLength={80} autoFocus required placeholder="Örnek: Setüstü web sitesi" />
             </div>
             <div className="grid gap-1.5">
               <label htmlFor="p-desc" className="text-sm font-medium">Açıklama <span className="font-normal text-muted-foreground">(isteğe bağlı)</span></label>
@@ -228,7 +228,7 @@ function ProjectDetail({ id, project, loading, error, onChange }: { id: string; 
                 </p>
                 <Textarea id="d-inst" aria-describedby="d-inst-help" value={form.instructions} maxLength={8000} rows={10}
                   onChange={(e) => { setForm({ ...form, instructions: e.target.value }); setMsg(null) }}
-                  placeholder={'Örnek:\n- Müşteri: Esen Soğutma, endüstriyel soğutma\n- Resmî ama sade bir dil kullan\n- Fiyat bilgisi verme'}
+                  placeholder={'Örnek:\n- Müşteri: Örnek Mobilya, ofis mobilyası\n- Resmî ama sade bir dil kullan\n- Fiyat bilgisi verme'}
                   className="min-h-48 font-mono text-[13px]" />
                 <span className="text-right font-mono text-[11px] text-muted-foreground tabular-nums">{form.instructions.length}/8000</span>
               </div>

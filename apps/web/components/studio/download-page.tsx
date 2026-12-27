@@ -18,7 +18,7 @@ export function DownloadPage() {
   const macFile = (arch: 'arm64' | 'x64') => mac?.files.find((f) => f.endsWith(`-${arch}.dmg`)) ?? mac?.files.find((f) => f.includes(arch))
   const link = (f: string | undefined) => (f ? `/guncelleme/${f}` : undefined)
   // Kurulum komutundaki adres: sayfanın açıldığı sunucu.
-  const [origin, setOrigin] = useState('https://studio.esensogutma.com')
+  const [origin, setOrigin] = useState('https://studio.setustu.com')
   useEffect(() => { setOrigin(window.location.origin) }, [])
 
   return (

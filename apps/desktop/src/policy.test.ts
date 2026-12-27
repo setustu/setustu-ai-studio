@@ -23,7 +23,7 @@ test('cihaz ölçüsü yalnız makul tam sayılarla kabul edilir', () => {
 })
 
 test('adres çubuğu girdisi ve şema kuralı', () => {
-  assert.equal(normalize(' esensogutma.com '), 'https://esensogutma.com')
+  assert.equal(normalize(' setustu.com '), 'https://setustu.com')
   assert.ok(allowedScheme('https://example.com'))
   assert.ok(allowedScheme('about:blank'))
   assert.ok(!allowedScheme('file:///etc/passwd'))

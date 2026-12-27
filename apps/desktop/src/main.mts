@@ -22,7 +22,7 @@ import { WorkspaceStore } from './workspaces.ts'
 import { allowedScheme, device as parseDevice, normalize, privateHost, rect as parseRect, SID, type Device, type Rect } from './policy.ts'
 
 // Paketlenmiş uygulama arayüzü ve API'yi Setüstü sunucusundan alır; geliştirmede yerel sunucular.
-const DEFAULT_REMOTE = 'https://studio.esensogutma.com'
+const DEFAULT_REMOTE = 'https://studio.setustu.com'
 const STUDIO_URL = (process.env.STUDIO_URL ?? (app.isPackaged ? DEFAULT_REMOTE : 'http://localhost:3300')).replace(/\/$/, '')
 const STUDIO_API = (process.env.STUDIO_API ?? (app.isPackaged ? STUDIO_URL : 'http://localhost:8788')).replace(/\/$/, '')
 /** Uzak sunucu: yerel Gateway ve ajan tarayıcı kapısı kullanılmaz (sunucu bu makineye erişemez). */

@@ -7,7 +7,7 @@ services:
     container_name: setustu-studio
     restart: unless-stopped
     environment:
-      PUBLIC_URL: https://studio.esensogutma.com
+      PUBLIC_URL: https://studio.setustu.com
       SANDBOX_SOCKET: /kum/kum.sock
       BROWSER_WS: ws://setustu-tarayici:3000/tarayici
       BROWSER_EGRESS_HOST: studio-cikis

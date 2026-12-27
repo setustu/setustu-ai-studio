@@ -1,10 +1,10 @@
-# Studio'yu studio.esensogutma.com üzerinde çalıştırmak
+# Studio'yu studio.setustu.com üzerinde çalıştırmak
 
 Arayüz, API ve masaüstü güncellemeleri aynı adresten sunulur:
 
 | Adres | Ne |
 |---|---|
-| `https://studio.esensogutma.com/` | Studio arayüzü (giriş gerekir) |
+| `https://studio.setustu.com/` | Studio arayüzü (giriş gerekir) |
 | `/giris` | Giriş sayfası |
 | `/indir` | Windows ve Mac uygulamasını indirme sayfası (giriş gerekmez) |
 | `/api/*` | API (oturum çerezi gerekir) |
@@ -21,7 +21,7 @@ Sunucuda (Ubuntu 24.04) diğer siteler de çalışıyor. 80 ve 443 portlarını 
 - Konteynerin içinde iki süreç çalışır. Studio sunucusu (arayüz ve API) `8787` portunu, model geçidi (Claude ve ChatGPT oturumları) konteyner içinde `127.0.0.1:8317` adresini dinler.
 - Veriler `setustu-studio_studio-data` adlı Docker biriminde (`/data`) tutulur: kullanıcılar, işler, hafıza ve CLI oturumları.
 - Masaüstü paketleri `/opt/stacks/setustu-studio/guncelleme` klasöründe durur ve konteynere salt okunur bağlanır.
-- NPM, `studio.esensogutma.com` adresini `setustu-studio:8787` adresine yönlendirir ve SSL sertifikasını kendisi alır.
+- NPM, `studio.setustu.com` adresini `setustu-studio:8787` adresine yönlendirir ve SSL sertifikasını kendisi alır.
 
 ## 1. Sürümü yolla
 
@@ -49,7 +49,7 @@ ssh -i ~/.ssh/id_ed25519_setustu -L 8181:127.0.0.1:81 root@<sunucu>
 
 Tünel açıkken tarayıcıda `http://localhost:8181` adresine gir ve **Hosts > Proxy Hosts > Add Proxy Host** ekranında şunları gir:
 
-- Domain Names: `studio.esensogutma.com`
+- Domain Names: `studio.setustu.com`
 - Scheme: `http`, Forward Hostname: `setustu-studio`, Forward Port: `8787`
 - Websockets Support: açık
 - SSL sekmesi: "Request a new SSL Certificate", "Force SSL" ve "HTTP/2 Support" açık
@@ -66,11 +66,11 @@ proxy_buffering off;
 Kayıt sayfası yok. Kullanıcıları sunucuda sen açarsın. Parola en az 10 karakter olmalı ve iki kez sorulur, ekranda görünmez.
 
 ```bash
-ssh -t -i ~/.ssh/id_ed25519_setustu root@<sunucu> docker exec -it setustu-studio node /app/server/create-user.mjs ad@esensogutma.com
+ssh -t -i ~/.ssh/id_ed25519_setustu root@<sunucu> docker exec -it setustu-studio node /app/server/create-user.mjs ad@setustu.com
 ```
 
 - Kullanıcıları listelemek için e-posta yerine `--liste` yaz.
-- Kullanıcı silmek için `--sil ad@esensogutma.com` yaz.
+- Kullanıcı silmek için `--sil ad@setustu.com` yaz.
 - Var olan bir kullanıcıyı yeniden eklemek parolasını değiştirir ve o kullanıcının açık oturumlarını kapatır.
 
 ## 4. Claude ve ChatGPT girişleri

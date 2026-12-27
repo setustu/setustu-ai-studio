@@ -283,7 +283,7 @@ export function BrowserPanel({ visits, sid, agentActive = false }: { visits: Bro
           <label htmlFor="browser-address" className="sr-only">Adres</label>
           <input
             id="browser-address" ref={input} value={draft} spellCheck={false} autoComplete="off" autoCapitalize="off" inputMode="url"
-            placeholder="Adres yazın, örnek: esensogutma.com"
+            placeholder="Adres yazın, örnek: setustu.com"
             onChange={(e) => setDraft(e.target.value)}
             onFocus={(e) => { setEditing(true); e.currentTarget.select() }}
             onBlur={() => setEditing(false)}

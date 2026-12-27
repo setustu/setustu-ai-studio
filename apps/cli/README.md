@@ -9,7 +9,7 @@ Node.js 22 ya da üstü gerekir.
 macOS ve Linux:
 
 ```bash
-mkdir -p ~/.local/bin && curl -fsSL https://studio.esensogutma.com/cli/setustu.mjs -o ~/.local/bin/setustu && chmod +x ~/.local/bin/setustu
+mkdir -p ~/.local/bin && curl -fsSL https://studio.setustu.com/cli/setustu.mjs -o ~/.local/bin/setustu && chmod +x ~/.local/bin/setustu
 ```
 
 Windows'ta dosyayı indirip `node setustu.mjs <komut>` ile çalıştır. İndirme bağlantısı `/indir` sayfasında.
@@ -71,7 +71,7 @@ Komut açık kaldıkça bu klasörler Studio'da çalışma alanı olarak seçile
 
 ## Ortam değişkenleri
 
-- `SETUSTU_API`: sunucu adresi (varsayılan studio.esensogutma.com).
+- `SETUSTU_API`: sunucu adresi (varsayılan studio.setustu.com).
 - `SETUSTU_TOKEN`: anahtar; CI gibi ortamlar için.
 - `SETUSTU_HOME`: ayar klasörü.
 - `NO_COLOR`: renksiz çıktı.

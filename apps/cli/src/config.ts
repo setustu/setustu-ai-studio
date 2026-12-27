@@ -5,7 +5,7 @@ import { chmod, mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 
-export const DEFAULT_API = 'https://studio.esensogutma.com'
+export const DEFAULT_API = 'https://studio.setustu.com'
 
 export interface Config { api: string; token: string | null; email: string | null; device: string }
 

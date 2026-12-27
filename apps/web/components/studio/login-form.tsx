@@ -120,7 +120,7 @@ export function LoginForm() {
                 type="email"
                 inputMode="email"
                 autoComplete="username"
-                placeholder="ad@esensogutma.com"
+                placeholder="ad@setustu.com"
                 required
                 autoFocus
                 className="h-11"

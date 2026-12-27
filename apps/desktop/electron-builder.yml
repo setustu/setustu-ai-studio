@@ -1,4 +1,4 @@
-# Setüstü AI Studio masaüstü paketleri. Uygulama arayüzü ve API'yi https://studio.esensogutma.com'dan alır;
+# Setüstü AI Studio masaüstü paketleri. Uygulama arayüzü ve API'yi https://studio.setustu.com'dan alır;
 # güncellemeler aynı sunucunun /guncelleme/ klasöründen gelir (latest.yml, latest-mac.yml, paketler).
 appId: com.setustu.studio
 # Dosya ve klasör adları ASCII: macOS'ta "ü" dosya adında ayrıştırılmış (NFD) yazılınca Electron yardımcı
@@ -19,7 +19,7 @@ asarUnpack:
 artifactName: setustu-studio-${version}-${os}-${arch}.${ext}
 publish:
   - provider: generic
-    url: https://studio.esensogutma.com/guncelleme/
+    url: https://studio.setustu.com/guncelleme/
 win:
   target:
     - target: nsis
