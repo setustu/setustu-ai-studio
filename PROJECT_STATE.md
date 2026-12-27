@@ -1,5 +1,15 @@
 # Proje Durumu
 
+## proje.setustu.com bağlantısı: ekip liderleri şirket verisini okur (2026-12-27) · commit edildi, yayımlanmadı
+- Kullanıcı isteği: ekip liderleri müşteri sayısı gibi bilgileri SETPROJECT'ten bilsin. Karar ve kurallar: `docs/adr/0007-uygulamalar-arasi-bilgi.md`.
+- Studio: `apps/server/src/setproject-data.ts` (yeni; anahtar, MCP istemcisi) ve testi, `auth.ts` (`?baglan=1`, `/api/setproject`), `app.ts`, `messenger/engine.ts`, `packages/shared/src/{schemas,client}.ts`, `apps/web/components/studio/setproject-field.tsx` (Studio Ayarlar > Hafıza ve Mesajlar > Ayarlar).
+- SETPROJECT tarafı ayrı depoda: `setustu-project`, dal `claude/studio-mcp`, `.claude/worktrees/studio-mcp`.
+- Doğrulamalar: tsc (shared, server, web, cli, desktop) temiz; sunucu 238 geçti (5 Postgres testi atlandı), web 29, shared 4; dışa aktarım derlendi.
+- İki uygulama yerelde yan yana, uydurma verilerle denendi: bağlama, MFA, izin, dönüş, telefon genişliğinde ayar ve soru, bağlantıyı kaldırma (SETPROJECT'teki anahtar da silindi).
+- Gerçek modelle üç soru (5 çağrı, yaklaşık 41 bin giriş tokenı): müşteri sayısı ve proje durumları doğru geldi. Görev açma ve telefon isteğini yapamayacağını söyledi.
+- Denenmedi: canlı ortam, gerçek hesap, gerçek veri, toplantıda gerçek modelle okuma (sahte modelle test edildi).
+- Sıradaki adım: gönderme ve yayın onayı. Önce SETPROJECT yayımlanır; sonra kullanıcı bir kez "Bağla"ya basar.
+
 ## Ajan mesajlaşma, 4. aşama: toplantılar, hafıza kartı, şirket bilgileri (2026-12-27) · canlıda, commit edildi
 - Toplantı: konu ve 2-5 ekip lideri. Açılışta herkes sırayla konuşur; sonra adı anılan, ad yoksa konuya en yakın kişi yanıtlar. "Herkes söz alsın" ve "Bitir" düğmeleri var. Bitince SetGenie özeti ve iş kartlarını yazar; iş yalnız "Başlat" ile açılır.
 - Hafıza kartı (`propose_memory`): rapordaki bilgi, kullanıcı kartta "Kaydet"e basınca hafızaya yazılır. Neden: Lovela kullanıcıdan cümleyi elle yazmasını istemişti. Etiketle kayıt yine yalnız kullanıcının kendi sözünden yapılır.
@@ -9,7 +19,7 @@
 - Gerçek modelle: üç kişilik toplantı, iki mesaj, özet ve hafıza denemesi 9 çağrı, yaklaşık 44 bin giriş tokenı. Şirket bilgisi girilince "Kaç müşterimiz var?" doğru yanıtlandı.
 - Denenmedi: gerçek telefon, toplantıdan gelen bildirim, Postgres.
 - Yayın: 27 Aralık, kullanıcı onayıyla; süren iş yoktu, sağlık denetimi geçti. Geri dönüş imajı `setustu-studio:onceki-toplanti`.
-- Sıradaki adım: push onayı; ardından ADR 0007 (SETPROJECT'ten bilgi okuma) kararı.
+- GitHub'a gönderildi (`27bd961`).
 
 ## Ajan mesajlaşma, 3. aşama ve yeni giriş ekranı (2026-12-27) · canlıda, commit edildi
 - Departman sohbeti: Sohbetler ekranında Kişiler / Departmanlar seçimi. 8 departmanın ortak sohbetini ekip lideri yanıtlar. Oradan açılan iş, departmanın uzman ajanlarını alt adım olarak çalıştırır; raporları sohbete ve Studio'daki iş akışına düşer.

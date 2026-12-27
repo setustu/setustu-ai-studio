@@ -38,6 +38,7 @@ import {
 import { imageFinisher, imagePreview, logoKind } from './finish-image.ts'
 import { extractMemory, memoryPrompt, type MemoryStore, type NewFact } from './memory.ts'
 import { CompanyStore } from './company.ts'
+import { SetprojectData } from './setproject-data.ts'
 import { memoryFromWords } from './memory-check.ts'
 import { authRoutes, isHost, requireAuth, type AuthOptions } from './auth.ts'
 import { isProvider, type Accounts } from './accounts.ts'
@@ -569,6 +570,7 @@ const ASK_TOOLS = new Set(['write_file', 'generate_image', 'upscale_image', 'run
   }
 
   const mem = d.memory
+  const companyData = d.auth?.setproject ? new SetprojectData(d.auth.store, d.auth.setproject) : undefined
   const exists = (owner: string) => !d.auth || d.auth.store.emails().includes(owner)
   const notifier: Notifier = new Notifier({
     store: d.notify ?? NotifyStore.memory(),
@@ -595,6 +597,7 @@ const ASK_TOOLS = new Set(['write_file', 'generate_image', 'upscale_image', 'run
     continueJob: async (owner, id, content) => canSee((await store.get(id))?.ownerId, ownerOf(owner)) && continueJob(id, content),
     jobStatus: async (id) => (await store.get(id))?.status,
     withMemory: (system, owner) => withMemory(system, ownerOf(owner)),
+    ...(companyData ? { companyData: (owner: string) => companyData.forChat(owner) } : {}),
     ...(mem ? { remember: async (owner: string, facts: NewFact[]) => { await mem.add(facts, null, ownerOf(owner)) } } : {}),
     ...(mem ? { learn: async (owner: string, words: string[]) => {
       const v = ownerOf(owner)
@@ -613,8 +616,9 @@ const ASK_TOOLS = new Set(['write_file', 'generate_image', 'upscale_image', 'run
   app.use('/api/*', cors({ origin: d.allowedOrigins, credentials: true }))
   if (d.auth) {
     app.use('/api/*', requireAuth(d.auth))
-    authRoutes(app, d.auth)
+    authRoutes(app, d.auth, companyData)
   } else {
+    app.get('/api/setproject', (c) => c.json({ state: 'unavailable', host: '', email: null, until: null }))
     app.get('/api/auth/me', (c) => c.json({ auth: false, email: null }))
   }
   // Mesajlaşma içeride kullanılır: arama motorları dizine almasın. Ayrı adreste Studio'nun öbür sayfaları Studio adresine gider.

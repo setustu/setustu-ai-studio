@@ -423,3 +423,22 @@ test('rapordaki bilgi hafızaya yalnız karttaki onayla ve görünen hâliyle ya
   await until(() => saved.length > 0)
   assert.deepEqual([saved, card().state], [['a:Setüstü TypeScript kullanıyor.'], 'accepted'])
 })
+
+test('şirket verisi: araç sohbette ve toplantıda çalışır, durum notu sistem metnine girer', async () => {
+  const read: string[] = []
+  const systems: string[] = []
+  const e = engine((m, tools) => {
+    systems.push(String(m[0]!.content))
+    if (!tools.includes('setproject_company_overview')) return say('simo')
+    const last = m.at(-1)!
+    return last.role === 'tool' ? say(`${String(last.content)} müşterin var.`) : call('setproject_company_overview', {})
+  }, { companyData: async (owner) => ({ note: 'Şirket verisi notu', tools: [{ name: 'setproject_company_overview', description: 'd', parameters: { type: 'object', properties: {} }, run: async () => { read.push(owner); return '3' } }] }) })
+  e.write('simo', 'Kaç müşterimiz var?')
+  await e.quiet('simo')
+  assert.equal(e.list('simo').at(-1)!.text, '3 müşterin var.')
+  assert.match(systems[0]!, /Şirket verisi notu/)
+
+  const meeting = e.m.meet('a', { id: randomUUID(), topic: 'Müşteriler', members: ['simo', 'spark'] })!
+  await until(() => e.list(meeting.id).filter((m) => m.text === '3 müşterin var.').length === 2)
+  assert.deepEqual(read, ['a', 'a', 'a'])
+})

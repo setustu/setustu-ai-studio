@@ -364,6 +364,11 @@ export type BilgeFeedback = z.infer<typeof BilgeFeedback>
 export const COMPANY_MAX = 4_000
 /** Kullanıcının yazdığı şirket bilgileri; bütün ekip liderlerine her zaman verilir. */
 export const CompanyInfo = z.object({ text: z.string().trim().max(COMPANY_MAX, 'Metin çok uzun') })
+/** SETPROJECT bağlantısı: ekip liderleri şirket verisini kişinin oradaki yetkisiyle okur. unavailable: sunucuda SETPROJECT ayarı yok. */
+export const SetprojectLink = z.object({
+  state: z.enum(['unavailable', 'off', 'on', 'expired']), host: z.string(), email: z.string().nullable(), until: z.string().nullable(),
+})
+export type SetprojectLink = z.infer<typeof SetprojectLink>
 export const MEMORY_CATEGORIES = ['kimlik', 'iş', 'marka', 'proje', 'tercih', 'ilgi', 'kişiler', 'diğer'] as const
 export type MemoryCategory = (typeof MEMORY_CATEGORIES)[number]
 export const MemoryFact = z.object({

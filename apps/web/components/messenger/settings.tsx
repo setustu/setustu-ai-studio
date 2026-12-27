@@ -6,6 +6,7 @@ import { MESSENGER_NAME, type AccountDevice, type MessengerPrefs, type Messenger
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { CompanyField } from '@/components/studio/company-field'
+import { SetprojectField } from '@/components/studio/setproject-field'
 import { RoomAvatar } from './room-avatar'
 import { api, logout, me } from '@/lib/api'
 import { getTheme, setTheme, type ThemeMode } from '@/lib/theme'
@@ -110,7 +111,10 @@ export function Prefs() {
           </Section>
         )}
 
-        <Section title="Şirket bilgileri"><CompanyField /></Section>
+        <Section title="Şirket bilgileri">
+          <SetprojectField studioUrl={data?.studioUrl ?? ''} />
+          <CompanyField />
+        </Section>
 
         <Section title="Bildirimler">
           {push === 'needs-install' && <p className="text-muted-foreground">iPhone bildirimleri yalnız ana ekrana eklenen uygulamada gösterir. Önce yukarıdaki adımlarla kur.</p>}

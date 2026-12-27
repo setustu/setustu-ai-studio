@@ -7,6 +7,7 @@ import { mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import type { Context, MiddlewareHandler } from 'hono'
 import { getCookie, setCookie, deleteCookie } from 'hono/cookie'
+import type { SetprojectData } from './setproject-data.ts'
 
 const scrypt = (pw: string, salt: Buffer, len: number, o: ScryptOptions) =>
   new Promise<Buffer>((res, rej) => scryptCb(pw, salt, len, o, (e, k) => (e ? rej(e) : res(k))))
@@ -39,7 +40,9 @@ const mask = (e: string) => { const i = e.indexOf('@'); return i > 0 ? `${e.slic
 
 /** admin: ayarları, model hesaplarını ve kullanıcıları yönetir. Hiçbir kullanıcıda işaret yoksa ilk açılan yöneticidir. */
 /** setprojectSub: SETPROJECT ile girişte bağlanan kullanıcı kimliği; böyle açılan hesabın parolası yoktur (hash ''). */
-interface User { id: string; email: string; hash: string; createdAt: string; admin?: boolean; setprojectSub?: string }
+interface User { id: string; email: string; hash: string; createdAt: string; admin?: boolean; setprojectSub?: string; setprojectData?: DataLink }
+/** SETPROJECT verisini okuma anahtarı. token: şifreli; boşsa anahtar geçersiz olmuş. */
+export interface DataLink { token: string; email: string; until: string }
 export interface UserInfo { email: string; admin: boolean; createdAt: string }
 /** label: web dışı oturumlarda (CLI) kaynağın adı, ör. "CLI · iMac". */
 interface Session { id: string; userId: string; createdAt: string; expiresAt: string; label?: string; /** Tarayıcının kısa adı ve son görülme (saatte bir yazılır). */ device?: string; seenAt?: string }
@@ -105,6 +108,21 @@ export class AuthStore {
     this.sync()
     const u = this.data.users.find((x) => x.email === normEmail(email))
     return !!u && this.adminOf(u)
+  }
+
+  dataLink(email: string): DataLink | null {
+    this.sync()
+    return this.data.users.find((x) => x.email === normEmail(email))?.setprojectData ?? null
+  }
+
+  async setDataLink(email: string, link: DataLink | null): Promise<boolean> {
+    this.sync()
+    const u = this.data.users.find((x) => x.email === normEmail(email))
+    if (!u) return false
+    if (link) u.setprojectData = link
+    else delete u.setprojectData
+    await this.save()
+    return true
   }
 
   users(): UserInfo[] {
@@ -434,7 +452,7 @@ export function requireAuth(o: AuthOptions): MiddlewareHandler {
   }
 }
 
-export function authRoutes(app: { post: Function; get: Function; delete: Function }, o: AuthOptions): void {
+export function authRoutes(app: { post: Function; get: Function; delete: Function }, o: AuthOptions, data?: SetprojectData): void {
   const limiter = o.limiter ?? new LoginLimiter()
   const secure = o.publicUrl?.startsWith('https://') ?? false
   ;(app.post as (p: string, h: (c: Context) => unknown) => void)('/api/auth/login', async (c) => {
@@ -463,7 +481,7 @@ export function authRoutes(app: { post: Function; get: Function; delete: Functio
     const sp = o.setproject && !isHost(c, o.messengerUrl) ? { setproject: true } : {}
     return u ? c.json({ auth: true, email: u.email, admin: u.admin, ...sp }) : c.json({ auth: true, email: null, ...sp }, 401)
   })
-  setprojectRoutes(app, o, secure)
+  setprojectRoutes(app, o, secure, data)
   type H = (p: string, h: (c: Context) => unknown) => void
   const post = app.post as H, get = app.get as H
   const del = (app as unknown as { delete: H }).delete
@@ -550,11 +568,15 @@ declare module 'hono' {
   interface ContextVariableMap { userEmail?: string; userAdmin?: boolean; /** Oturumun kısa kimliği. */ session?: string }
 }
 
-/** "SETPROJECT ile giriş": tarayıcı SETPROJECT'in izin ekranına gider, kodla geri döner; kod sunucudan sunucuya değiştirilir. */
-function setprojectRoutes(app: { get: Function }, o: AuthOptions, secure: boolean): void {
+/** Bağlantı denemesinin sonucu Ayarlar'da gösterilir. */
+const linkResult = (ok: boolean) => `/ayarlar?baglanti=${ok ? 'tamam' : 'hata'}#setproject`
+
+/** "SETPROJECT ile giriş": tarayıcı SETPROJECT'in izin ekranına gider, kodla geri döner; kod sunucudan sunucuya değiştirilir.
+ * `?baglan=1` girişli kullanıcı içindir: oturum açmaz, yalnız şirket verisini okuma anahtarı alır. */
+function setprojectRoutes(app: { get: Function; delete: Function }, o: AuthOptions, secure: boolean, data?: SetprojectData): void {
   const sp = o.setproject
   const get = app.get as (p: string, h: (c: Context) => unknown) => void
-  const pending = new Map<string, { verifier: string; next: string; at: number }>()
+  const pending = new Map<string, { verifier: string; next: string; at: number; connect?: string }>()
   const TTL = 10 * 60_000
   const base = (c: Context) => o.publicUrl?.replace(/\/$/, '') ?? new URL(c.req.url).origin
   const redirectUri = (c: Context) => `${base(c)}/api/auth/setproject/callback`
@@ -562,11 +584,13 @@ function setprojectRoutes(app: { get: Function }, o: AuthOptions, secure: boolea
 
   get('/api/auth/setproject/start', (c) => {
     if (!sp) return c.json({ error: 'SETPROJECT girişi kapalı' }, 404)
+    const connect = data && c.req.query('baglan') === '1' ? o.store.user(tokenOf(c))?.email : undefined
+    if (c.req.query('baglan') === '1' && !connect) return c.redirect(`/giris?next=${encodeURIComponent('/ayarlar#setproject')}`)
     const now = Date.now()
     for (const [k, v] of pending) if (now - v.at > TTL || pending.size > 500) pending.delete(k)
     const state = randomBytes(24).toString('base64url')
     const verifier = randomBytes(32).toString('base64url')
-    pending.set(state, { verifier, next: safeNext(c.req.query('next')), at: now })
+    pending.set(state, { verifier, next: safeNext(c.req.query('next')), at: now, ...(connect ? { connect } : {}) })
     // Çerez, dönen isteğin bu tarayıcıdan başlatıldığını kanıtlar (başkasının koduyla giriş yaptırılmasın).
     setCookie(c, SP_COOKIE, state, { ...cookie, maxAge: TTL / 1000 })
     const u = new URL('/oauth/authorize', sp.url)
@@ -577,22 +601,23 @@ function setprojectRoutes(app: { get: Function }, o: AuthOptions, secure: boolea
       state,
       code_challenge: createHash('sha256').update(verifier).digest('base64url'),
       code_challenge_method: 'S256',
+      ...(connect ? { scope: 'company.read' } : {}),
     }).toString()
     return c.redirect(u.toString())
   })
 
   get('/api/auth/setproject/callback', async (c) => {
     if (!sp) return c.json({ error: 'SETPROJECT girişi kapalı' }, 404)
-    const fail = (why: string) => {
-      console.warn(`SETPROJECT girişi tamamlanmadı: ${why}`)
-      return c.redirect('/giris?hata=setproject')
-    }
     const state = c.req.query('state') ?? ''
     const code = c.req.query('code') ?? ''
     const fromCookie = getCookie(c, SP_COOKIE)
     deleteCookie(c, SP_COOKIE, cookie)
     const p = pending.get(state)
     pending.delete(state)
+    const fail = (why: string) => {
+      console.warn(`SETPROJECT ${p?.connect ? 'bağlantısı' : 'girişi'} tamamlanmadı: ${why}`)
+      return c.redirect(p?.connect ? linkResult(false) : '/giris?hata=setproject')
+    }
     if (!p || Date.now() - p.at > TTL || !fromCookie || fromCookie !== state || !/^[\w-]{20,100}$/.test(code)) return fail('durum eşleşmedi ya da süresi doldu')
     const r = await (sp.fetch ?? fetch)(new URL('/api/oauth/token', sp.url), {
       method: 'POST',
@@ -601,11 +626,24 @@ function setprojectRoutes(app: { get: Function }, o: AuthOptions, secure: boolea
       signal: AbortSignal.timeout(10_000),
     }).catch(() => null)
     if (!r?.ok) return fail(`kod değişimi ${r ? r.status : 'ulaşılamadı'}`)
-    const d = (await r.json().catch(() => null)) as { sub?: unknown; email?: unknown; admin?: unknown } | null
+    const d = (await r.json().catch(() => null)) as { sub?: unknown; email?: unknown; admin?: unknown; access_token?: unknown; expires_in?: unknown } | null
     if (typeof d?.sub !== 'string' || typeof d.email !== 'string') return fail('yanıt eksik')
+    if (p.connect) {
+      // Arada oturum değiştiyse anahtar başka hesaba yazılmasın.
+      if (o.store.user(tokenOf(c))?.email !== p.connect) return fail('oturum değişti')
+      const seconds = typeof d.expires_in === 'number' && d.expires_in > 0 ? d.expires_in : 0
+      if (typeof d.access_token !== 'string' || !/^[\w-]{20,200}$/.test(d.access_token) || !seconds) return fail('okuma anahtarı gelmedi')
+      return c.redirect(linkResult(!!(await data?.connect(p.connect, d.access_token, normEmail(d.email), seconds))))
+    }
     const token = await o.store.ssoLogin({ sub: d.sub, email: d.email, admin: d.admin === true })
     if (!token) return fail(`hesap bağlanamadı (${mask(normEmail(d.email))})`)
     setCookie(c, COOKIE, token, { httpOnly: true, secure, sameSite: 'Lax', path: '/', maxAge: SSO_HOURS * 3600 })
     return c.redirect(p.next)
+  })
+
+  get('/api/setproject', (c) => c.json(data?.link(c.get('userEmail') ?? '') ?? { state: 'unavailable', host: '', email: null, until: null }))
+  ;(app.delete as typeof get)('/api/setproject', async (c) => {
+    await data?.disconnect(c.get('userEmail') ?? '')
+    return c.json({ ok: true })
   })
 }

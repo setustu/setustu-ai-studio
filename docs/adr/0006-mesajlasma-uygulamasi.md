@@ -24,8 +24,8 @@ Kullanıcı, Studio'nun şefleriyle telefonundan yazışmak istiyor: tek tek, de
 14. Uzman ajan sohbette konuşturulmaz, işin alt adımı olarak çalışır (`ask_specialist`, `apps/server/src/specialists.ts`). Sohbetteki uzman mesajı yalnız iş kaydındaki `specialist` olayından yazılır. Tanımlar `setustu-ai-agents/src/agents` içinden okunur, araçlar tanımdaki izinlere göre verilir.
 15. Uzman işin onay kapısını ve harcama tavanını paylaşır. Bir çalıştırmada en çok 4 uzman çalışır. Bire bir sohbetten açılan iş uzman çalıştırmaz.
 16. Ekranda "şef" yerine "ekip lideri" denir (kullanıcı kararı, 27 Aralık). Koddaki `chief` adları aynı kalır.
-17. Toplantı geçici değil kalıcı bir sohbettir (`toplanti-<kimlik>`), en çok 5 kişiliktir ve kullanıcı başına 100 ile sınırlıdır. Her söz tek model çağrısıdır; ad anılmadıysa ucuz katmanla bir seçim çağrısı eklenir. Söz sırası diske yazılır, hata ya da yeniden başlatmada kaldığı kişiden sürer.
-18. Toplantıda araç yoktur. İş ancak kapanış özetindeki karttan, kullanıcının onayıyla açılır. Silinen toplantının işleri yapanın kendi sohbetine geçer.
+17. Toplantı geçici değil kalıcı bir sohbettir (`toplanti-<kimlik>`), en çok 5 kişiliktir ve kullanıcı başına 100 ile sınırlıdır. Her söz tek model çağrısıdır (şirket verisi okunursa bir ya da iki çağrı daha); ad anılmadıysa ucuz katmanla bir seçim çağrısı eklenir. Söz sırası diske yazılır, hata ya da yeniden başlatmada kaldığı kişiden sürer.
+18. Toplantıda yalnız şirket verisini okuyan araçlar vardır (ADR 0007). İş ancak kapanış özetindeki karttan, kullanıcının onayıyla açılır. Silinen toplantının işleri yapanın kendi sohbetine geçer.
 19. Rapor ve dosyadaki bilgi hafızaya yalnız kullanıcının onayladığı kartla girer; karttaki metin aynen yazılır.
 20. Şirket bilgileri hafızadan ayrı tutulur: kullanıcı yazar, model değiştiremez, her sohbete ve işe verilir.
 

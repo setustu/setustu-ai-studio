@@ -1,7 +1,7 @@
 // Üç istemcinin de kullandığı API istemcisi. Yalnız fetch kullanır (tarayıcı, React Native, Node).
 import { z } from 'zod'
 import {
-  ApprovalDecision, CompanyInfo, BilgeFeedback, BilgeFeedbackInput, BilgeStatus, BilgeTranslateRequest, BilgeTranslation, type BilgeTarget, MemoryFact, OpenrouterModel, BrowsePage, type Permission, BrowseRequest, ConnectionTest, CreateJobRequest, CreateProject, ModelList, UpdateJobRequest, FileEntry, Job, Project, SendMessageRequest, SendMessageResult, Schedule, ScheduleInput, type UpdateSchedule, Settings, Upload, SettingsUpdate, SkillDetail, SkillSummary, UpdateProject, MailSettings, type MailUpdate,
+  ApprovalDecision, CompanyInfo, SetprojectLink, BilgeFeedback, BilgeFeedbackInput, BilgeStatus, BilgeTranslateRequest, BilgeTranslation, type BilgeTarget, MemoryFact, OpenrouterModel, BrowsePage, type Permission, BrowseRequest, ConnectionTest, CreateJobRequest, CreateProject, ModelList, UpdateJobRequest, FileEntry, Job, Project, SendMessageRequest, SendMessageResult, Schedule, ScheduleInput, type UpdateSchedule, Settings, Upload, SettingsUpdate, SkillDetail, SkillSummary, UpdateProject, MailSettings, type MailUpdate,
 } from './schemas.ts'
 import { BlogState, type BlogTopicInput, type BlogUpdate } from './blog.ts'
 import { AccountDevice, MessengerMeeting, MessengerMessage, MessengerOverview, MessengerPage, MessengerSettings, type MeetingInput, type MessengerPrefs, type MessengerSend, type PushSubscriptionInput } from './messenger.ts'
@@ -112,6 +112,8 @@ export interface StudioClient {
   memory(): Promise<MemoryFact[]>
   company(): Promise<string>
   saveCompany(text: string): Promise<void>
+  setprojectLink(): Promise<SetprojectLink>
+  setprojectDisconnect(): Promise<void>
   deleteMemory(id: string): Promise<void>
   clearMemory(): Promise<void>
   /** Hata durumunda sunucunun mesajını taşıyan Error fırlatır. */
@@ -239,6 +241,8 @@ export function createClient(baseUrl: string, fetchImpl: typeof fetch = fetch): 
     bilgeStatus: () => call('/api/bilge', BilgeStatus),
     company: async () => (await call('/api/company', CompanyInfo)).text,
     saveCompany: async (text) => { await call('/api/company', CompanyInfo, { method: 'PUT', body: JSON.stringify({ text }) }) },
+    setprojectLink: () => call('/api/setproject', SetprojectLink),
+    setprojectDisconnect: async () => { await call('/api/setproject', Ok, { method: 'DELETE' }) },
     memory: () => call('/api/memory', z.array(MemoryFact)),
     deleteMemory: async (id) => { await call(`/api/memory/${encodeURIComponent(id)}`, Ok, { method: 'DELETE' }) },
     clearMemory: async () => { await call('/api/memory', Ok, { method: 'DELETE' }) },

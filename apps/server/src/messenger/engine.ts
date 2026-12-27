@@ -13,6 +13,7 @@ import { randomUUID } from 'node:crypto'
 import { membersOf, mentions, MINUTES, MINUTES_CHARS, minutesTool, parseMinutes, PICK, picked, transcript, TURN_CHARS, withoutName } from './meeting.ts'
 import { canHandOver, canPropose, persona } from './persona.ts'
 import type { MessengerStore } from './store.ts'
+import type { CompanyData } from '../setproject-data.ts'
 
 export interface MessengerDeps {
   store: MessengerStore
@@ -28,6 +29,8 @@ export interface MessengerDeps {
   jobStatus(id: string): Promise<JobStatus | undefined>
   /** Sistem metnine kullanıcının hafızasını ekler. */
   withMemory(system: string, owner: string): string
+  /** SETPROJECT'ten okuma araçları ve bağlantı durumu (ADR 0007). Yalnız sohbet ve toplantıda; işlerin web erişimi olduğu için onlara verilmez. */
+  companyData?(owner: string): Promise<CompanyData>
   /** Kullanıcının yazdıklarından hafızayı günceller. */
   learn?(owner: string, words: string[]): Promise<void>
   /** Kullanıcının kartta onayladığı bilgileri hafızaya yazar; verilmezse kart önerilmez. */
@@ -303,7 +306,7 @@ export class Messenger {
     return picked(r.content ?? '', members, messages)
   }
 
-  /** Bir katılımcının sözü: tek model çağrısı, araç yok. */
+  /** Bir katılımcının sözü. Yalnız şirket verisini okuyabilir, başka aracı yok. */
   private async speak(owner: string, m: MessengerMeeting, who: string): Promise<void> {
     const c = chiefById(who)
     if (!c) return
@@ -311,10 +314,11 @@ export class Messenger {
     const seen = store.messages(owner, m.id)
     const stream = hideTags((text) => this.emit(owner, { type: 'delta', chief: m.id, text }))
     let said = '', hint = false
+    const data = await this.d.companyData?.(owner)
     const r = await runAgent({
       task: `${transcript(m.topic, seen, TURN_CHARS)}\n\nŞimdi söz sende.`,
-      system: `${this.d.withMemory(persona(c, [], null, [], { topic: m.topic, members: membersOf(m) }), owner)}\n\nBugün ${today()}.`,
-      tier: CHAT_TIER, model: this.d.model, tools: [], approve: () => Promise.resolve(false), ...this.d.limits(),
+      system: `${this.d.withMemory(persona(c, [], null, [], { topic: m.topic, members: membersOf(m) }), owner)}${data ? `\n\n${data.note}` : ''}\n\nBugün ${today()}.`,
+      tier: CHAT_TIER, model: this.d.model, tools: data?.tools ?? [], approve: () => Promise.resolve(false), ...this.d.limits(),
       onEvent: (e) => {
         if (e.type === 'delta') stream.push(e.text)
         if (e.type !== 'message' || e.role !== 'assistant') return
@@ -530,7 +534,8 @@ export class Messenger {
     const { state, histories } = store.box(owner)
     const notes = [...(state.notes[id] ?? [])]
     const previous = histories.get(id)
-    const system = this.system(owner, room, previous)
+    const data = await this.d.companyData?.(owner)
+    const system = this.system(owner, room, previous, data?.note)
     const history: ChatMessage[] = [
       { role: 'system', content: system },
       ...(previous?.slice(1) ?? []),
@@ -544,7 +549,7 @@ export class Messenger {
       task, system, history,
       tier: canPropose(c) ? CHAT_TIER : ROUTER_TIER,
       model: this.d.model,
-      tools: this.tools(owner, room, () => { said = true }),
+      tools: [...this.tools(owner, room, () => { said = true }), ...(data?.tools ?? [])],
       // Sohbet araçları yalnız kart gösterir ya da mesaj iletir; onay gerektiren iş kartla başlar.
       approve: () => Promise.resolve(false),
       compact: this.d.compact,
@@ -570,13 +575,13 @@ export class Messenger {
     if (hint) void this.d.learn?.(owner, waiting.filter((m) => m.from === 'user').map((m) => m.text)).catch((e) => console.warn('Hafıza güncellenemedi:', (e as Error).message))
   }
 
-  private system(owner: string, { id, chief: c, department }: Room, previous?: ChatMessage[]): string {
+  private system(owner: string, { id, chief: c, department }: Room, previous?: ChatMessage[], data?: string): string {
     const base = this.d.withMemory(persona(c, c.group ? this.d.skills(c.group) : [], department, this.d.specialists?.filter((s) => s.department === department)), owner)
     const old = previous?.[0]?.role === 'system' ? previous[0].content : ''
     const i = old.indexOf(SUMMARY_MARK)
     const mine = this.reminders(owner).filter((r) => r.chief === id)
     const reminders = mine.length ? `\n\nKurulu hatırlatmaların (iptal için cancel_reminder):\n${mine.map((r) => `- ${r.id}: ${reminderTime(r)}, ${r.text}`).join('\n')}` : ''
-    return `${base}${reminders}\n\nBugün ${today()}.${i === -1 ? '' : old.slice(i)}`
+    return `${base}${reminders}${data ? `\n\n${data}` : ''}\n\nBugün ${today()}.${i === -1 ? '' : old.slice(i)}`
   }
 
   private tools(owner: string, { id, chief: c }: Room, shown: () => void): Tool[] {
