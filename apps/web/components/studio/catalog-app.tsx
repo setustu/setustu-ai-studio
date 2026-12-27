@@ -11,7 +11,8 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '
 import { Skeleton } from '@/components/ui/skeleton'
 import { api } from '@/lib/api'
 import { cn } from '@/lib/utils'
-import { deptName } from './distribution'
+import { ChiefAvatar, ChiefCard } from './chief'
+import { chiefOf, deptName, HEAD_CHIEF } from './departments'
 import { Markdown } from './markdown'
 import { PageError, PageShell } from './page-shell'
 
@@ -51,6 +52,8 @@ export function CatalogApp() {
     return groups.filter((g) => m.has(g)).map((g) => ({ group: g, items: m.get(g)!.sort((a, b) => a.name.localeCompare(b.name)) }))
   }, [filtered, groups])
 
+  const chief = group === 'all' ? HEAD_CHIEF : chiefOf(group)
+
   return (
     <PageShell current="catalog" title="Skill kataloğu">
       <div className="mx-auto flex w-full max-w-6xl flex-col gap-6 px-4 py-8 md:px-8">
@@ -88,6 +91,10 @@ export function CatalogApp() {
 
         {error && <PageError>Skill listesi alınamadı: {error}</PageError>}
 
+        {chief && !query && groups.length > 0 && (
+          <ChiefCard chief={chief} role={group === 'all' ? 'Genel şef' : `${deptName(group)} şefi`} />
+        )}
+
         {skills === null ? (
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3" aria-hidden>
             {Array.from({ length: 9 }, (_, i) => <Skeleton key={i} className="h-28 rounded-xl" />)}
@@ -100,10 +107,13 @@ export function CatalogApp() {
           </div>
         ) : (
           <div className="flex flex-col gap-8" aria-live="polite">
-            {sections.map((sec) => (
+            {sections.map((sec) => {
+              const lead = chiefOf(sec.group)
+              return (
               <section key={sec.group} aria-labelledby={`dept-${sec.group}`} className="flex flex-col gap-3">
-                <h3 id={`dept-${sec.group}`} className="flex items-baseline gap-2 text-sm font-medium">
-                  {deptName(sec.group)}<span className="font-mono text-xs text-muted-foreground tabular-nums">{sec.items.length}</span>
+                <h3 id={`dept-${sec.group}`} className="flex items-center gap-2 text-sm font-medium">
+                  {lead && <ChiefAvatar chief={lead} />}
+                  {deptName(sec.group)}{lead && <span className="font-normal text-muted-foreground">{lead.name}</span>}<span className="font-mono text-xs text-muted-foreground tabular-nums">{sec.items.length}</span>
                 </h3>
                 <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
                   {sec.items.map((s) => (
@@ -117,7 +127,8 @@ export function CatalogApp() {
                   ))}
                 </ul>
               </section>
-            ))}
+              )
+            })}
           </div>
         )}
       </div>
@@ -144,7 +155,7 @@ function SkillSheet({ skill, onClose }: { skill: SkillSummary | null; onClose():
         {skill && (
           <>
             <SheetHeader className="gap-2 border-b pr-12">
-              <span className="text-xs text-muted-foreground">{deptName(skill.group)}</span>
+              <span className="text-xs text-muted-foreground">{[deptName(skill.group), chiefOf(skill.group)?.name].filter(Boolean).join(' · ')}</span>
               <SheetTitle className="font-mono text-lg">{skill.name}</SheetTitle>
               <SheetDescription>{skill.description}</SheetDescription>
               <div className="flex flex-wrap gap-2 pt-2">

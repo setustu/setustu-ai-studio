@@ -6,15 +6,10 @@ import type { SkillSummary } from '@setustu/shared'
 import { ArrowRight, Bot, Check, FileText, MessageSquare, ShieldAlert, Terminal, User, X, BookOpen, ListChecks, AlertTriangle } from 'lucide-react'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { cn } from '@/lib/utils'
+import { chiefOf, deptName } from './departments'
 import type { FeedItem } from './job-view'
 
-const DEPT: Record<string, string> = {
-  engineering: 'Mühendislik', design: 'Tasarım', content: 'İçerik', marketing: 'Pazarlama', business: 'İş ve operasyon',
-  research: 'Araştırma', agents: 'Ajan ekibi', game: 'Oyun',
-}
-export const deptName = (group: string) => DEPT[group.replace(/^setustu-ai-/, '')] ?? group.replace(/^setustu-ai-/, '')
-
-type Lane = { id: string; label: string; kind: 'human' | 'agent' | 'dept'; color: string }
+type Lane = { id: string; label: string; chief?: string; kind: 'human' | 'agent' | 'dept'; color: string }
 /** İki taraf arasındaki ilişki: kimden kime, ne türden kaç iş. */
 export type Link = { from: string; to: string; parts: Map<string, number> }
 const DEPT_COLORS = ['bg-dept-1', 'bg-dept-2', 'bg-dept-3', 'bg-dept-4', 'bg-dept-5']
@@ -39,7 +34,7 @@ export function buildDistribution(feed: FeedItem[], skills: SkillSummary[]) {
     const g = groupOf.get(skill)
     if (!g) return 'agent'
     const id = `dept:${g}`
-    if (!lanes.has(id)) lanes.set(id, { id, label: deptName(g), kind: 'dept', color: DEPT_COLORS[(lanes.size - 2) % DEPT_COLORS.length]! })
+    if (!lanes.has(id)) lanes.set(id, { id, label: deptName(g), chief: chiefOf(g)?.name, kind: 'dept', color: DEPT_COLORS[(lanes.size - 2) % DEPT_COLORS.length]! })
     if (!deptSkills.has(id)) deptSkills.set(id, new Set())
     deptSkills.get(id)!.add(skill)
     return id
@@ -118,7 +113,7 @@ export function Distribution({ feed, skills }: { feed: FeedItem[]; skills: Skill
           {lanes.map((l) => (
             <li key={l.id} className="flex items-center gap-2">
               <span className={cn('size-2.5 shrink-0 rounded-sm', l.color)} aria-hidden />
-              <span className="font-medium">{l.label}</span>
+              <span className="shrink-0 font-medium">{l.label}{l.chief && <span className="font-normal text-muted-foreground"> · {l.chief}</span>}</span>
               {l.kind === 'dept' && <span className="min-w-0 truncate font-mono text-xs text-muted-foreground">{[...(deptSkills.get(l.id) ?? [])].join(', ')}</span>}
               <span className="ml-auto shrink-0 font-mono text-xs tabular-nums text-muted-foreground">{count(l.id)} adım</span>
             </li>

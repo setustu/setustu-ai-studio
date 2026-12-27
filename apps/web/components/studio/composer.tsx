@@ -10,7 +10,7 @@ import { Kbd } from '@/components/ui/kbd'
 import { PermissionSelect } from './permission-select'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectSeparator, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Textarea } from '@/components/ui/textarea'
-import { deptName } from './distribution'
+import { chiefOf, deptName } from './departments'
 
 export const TIERS: { value: Tier; label: string; hint: string }[] = [
   { value: 'e', label: 'Ekonomik', hint: 'Hızlı ve ucuz' },
@@ -256,7 +256,7 @@ export function Composer({ mode, kind, initialSkill, skills, busy, canStop, onSu
               )}
               {[...groups].map(([g, list]) => (
                 <SelectGroup key={g}>
-                  <SelectLabel>{deptName(g)}</SelectLabel>
+                  <SelectLabel>{[deptName(g), chiefOf(g)?.name].filter(Boolean).join(' · ')}</SelectLabel>
                   {list.map((s) => <SelectItem key={s.name} value={s.name}>{s.name}</SelectItem>)}
                 </SelectGroup>
               ))}

@@ -6,11 +6,16 @@
 - Logo ve simge: `apps/web/public/brand/icon-128.png`, `apps/web/app/icon.png`, `apps/desktop/assets/icon.png`. Robotlu eski sürümler Git geçmişinde. `lamba-cini.webp` artık kullanılmıyor, silinmedi.
 - Doğrulama: web tsc temiz; giriş 1440 ve 375 açık, 1280x720 koyu temada yerelde görüldü. Commit öncesi: dört uygulamada tsc temiz; testler geçti (server 179, 5 atlandı; desktop 32, 1 atlandı; web 16, cli 5).
 - Yayın: 27 Aralık sabahı, kullanıcının isteğiyle; süren iş yoktu, canlıyla fark yalnız `web/` içindeydi. Sayfalar 200, oturumsuz API 401, canlıdaki görseller yereldekiyle aynı. Geri dönüş imajı `setustu-studio:onceki-tahttaki-cin`.
-- Masaüstü 0.2.5 (yalnız yeni simge): beş paket üretildi, 33 testten 32'si geçti (1 atlandı), Mac imzaları ve özetler doğru, arm64 uygulaması açılıp canlı giriş ekranını gösterdi. Windows ve Intel Mac'te açılmadı. Sunucuya yükleme başladı, sonucu henüz doğrulanmadı.
+- Masaüstü 0.2.5 (yalnız yeni simge): beş paket üretildi, 33 testten 32'si geçti (1 atlandı), Mac imzaları ve özetler doğru, arm64 uygulaması açılıp canlı giriş ekranını gösterdi. Windows ve Intel Mac'te açılmadı. 27 Aralık'ta yayımlandı; sunucudaki 12 dosyanın özeti yerelle aynı, `latest.yml` 0.2.5.
 - Mac paketlemesi klasör yolundaki "&" yüzünden durur; `electron-builder --mac -c.directories.output=<"&" içermeyen klasör>` ile üretilip `release/` içine kopyalandı. `pnpm dist:*` de `ERR_PNPM_IGNORED_BUILDS` ile duruyor, komutlar doğrudan çalıştırıldı.
 - Giriş ekranındaki "Claude ve ChatGPT'yi..." yazısının yerine Arthur C. Clarke'ın sözü kondu (kullanıcı isteği). tsc temiz, 1440 ve 1280 genişlikte görüldü. 27 Aralık 08.00 civarı kullanıcı onayıyla canlıya alındı; süren iş yoktu, sayfalar 200, oturumsuz API 401, söz canlı sayfada. Geri dönüş imajı `setustu-studio:onceki-clarke`.
 - Açık: e-postalardaki Setüstü amblemi değişmedi.
-- Sıradaki adım: 0.2.5 yüklemesini doğrula. Commit GitHub'a gönderilmedi.
+- Commit'ler GitHub'a gönderildi (`2f761a3`).
+- Departman şefleri eklendi (kullanıcı onayladı, 27 Aralık): `components/studio/departments.ts` (departman adları ve şefler), `chief.tsx` (baş harf ya da portre, tanıtım kartı). Katalogda, başlangıç ekranında, skill seçicide ve İş dağılımı özetinde görünür. Rol metinleri ve görsel istemleri `../.setustu/design-briefs/2026-12-27-departman-sefleri/`.
+- Şefler yalnız arayüzde: ajanın talimatı ve davranışı değişmedi. Portreler (kullanıcının görselleri) `public/brand/sefler/`, 320 px baş ve omuz kırpması; tam boy özgünler `../.setustu/design-briefs/2026-12-27-departman-sefleri/portreler/` (Hope ve Turin de orada, arayüzde görselleri yok). Portresi olmayan şefte baş harf görünür.
+- Doğrulama: tsc temiz, web testleri geçti (20), yayın derlemesi başarılı. Sahte API ve gerçek skill listesiyle katalog (1280 ve 375), başlangıç ekranı (koyu tema) görüldü. Skill seçici de görüldü. İş dağılımı ekranda görülmedi.
+- Yayın: 27 Aralık 09.08, kullanıcı onayıyla; süren iş bitene kadar beklendi. Sayfalar 200, oturumsuz API 401, dokuz portre canlıda yereldekiyle aynı. Giriş yapılmış canlı ekran görülmedi. Geri dönüş imajı `setustu-studio:onceki-sefler`.
+- Commit edildi, GitHub'a gönderilmedi. Sıradaki adım: gönderme onayı. Masaüstü uygulaması ekranı canlı siteden açtığı için şefler orada da görünür, yeni paket gerekmez.
 
 ## Maskot: lamba cini (2026-12-26) · canlıda, commit edildi
 - Kullanıcı kararı: maskot kendi çizimi (lambadan çıkan modern cin). Dosya değiştirilmeden kullanıldı: `apps/web/public/brand/lamba-cini.webp`.

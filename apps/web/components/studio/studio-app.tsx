@@ -23,7 +23,9 @@ import { TerminalPanel } from './terminal-panel'
 import { rememberedWorkspace, rememberWorkspace, useWorkspaces, WorkspacePicker } from './workspace-picker'
 import { chipClass, ProjectPicker } from './project-picker'
 import { desktopBridge } from '@/lib/desktop'
-import { buildDistribution, deptName, Distribution } from './distribution'
+import { ChiefAvatar } from './chief'
+import { chiefOf, deptName } from './departments'
+import { buildDistribution, Distribution } from './distribution'
 import { AgentMessage, Feed, PlanCard, UserMessage } from './feed'
 import { EMPTY, lastScript, pendingApproval, reduce, type JobView } from './job-view'
 import { OutputPanel } from './output-panel'
@@ -666,11 +668,15 @@ function Welcome({ skills, mode }: { skills: SkillSummary[]; mode: JobMode }) {
         <div className="grid gap-2">
           <span className="text-xs text-muted-foreground">Çalışabilen departmanlar · {skills.length} skill</span>
           <div className="flex flex-wrap gap-1.5">
-            {groups.map((g) => (
-              <Badge key={g} variant="outline" className="font-normal">
-                {deptName(g)} <span className="text-muted-foreground">{skills.filter((s) => s.group === g).length}</span>
-              </Badge>
-            ))}
+            {groups.map((g) => {
+              const chief = chiefOf(g)
+              return (
+                <Badge key={g} variant="outline" className={cn('gap-1.5 font-normal', chief && 'pl-1')}>
+                  {chief && <ChiefAvatar chief={chief} className="size-5 text-[10px]" />}
+                  {deptName(g)}{chief && <span className="text-muted-foreground">{chief.name}</span>}
+                </Badge>
+              )
+            })}
           </div>
         </div>
       )}
