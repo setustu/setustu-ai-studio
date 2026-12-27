@@ -1,6 +1,6 @@
 # Proje Durumu
 
-## Ajan mesajlaşma uygulaması (2026-12-27) · 1. aşama commit edildi, yayımlanıyor
+## Ajan mesajlaşma uygulaması (2026-12-27) · 1. aşama canlıda, commit edildi
 - Kullanıcı isteği: telefona kurulan uygulamada ajanlarla tek tek, departmanla ve toplantıda yazışmak; ajanlar da ona yazabilsin. Android ve iPhone birlikte. Plan: `.setustu/work/ajan-mesajlasma/plan.md`, karar: `docs/adr/0006-mesajlasma-uygulamasi.md`.
 - Çalışan: `/mesajlar` ekranı (Sohbetler, İşler, Ayarlar), 12 şefle ayrı ve kalıcı sohbet, Cin'in yönlendirmesi, iş önerisi kartı, onay ve raporun sohbete gelmesi, yarım kalan yanıtta yeniden deneme.
 - Dosyalar: `packages/shared/src/{chiefs,messenger,client}.ts`, `apps/server/src/messenger/`, `apps/server/src/{app,jobs,main,memory}.ts`, `apps/web/components/messenger/`, `apps/web/app/mesajlar/`, `departments.ts`, `sidebar.tsx`, `globals.css`; Hope, Turin ve Cin portreleri.
@@ -9,7 +9,9 @@
 - Gerçek modelle: 11 şefe aynı beş soru soruldu, hiçbiri bilmediği sayıyı uydurmadı. Son talimatla yalnız Hope, Turin ve Simo yeniden denendi. Cin 11 farklı isteğin 11'ini doğru yere yönlendirdi. Bir iş ekrandan başlatıldı, raporu ve dosyası sohbete geldi. Gerçek modelle onay isteği denenmedi (testlerde var).
 - Eski bir çakışma da düzeltildi: iş biter bitmez silinince sunucu ara sıra 500 dönüyordu (`ENOTEMPTY`). Silme artık yeniden deniyor; yük altında 60 denemede hata çıkmadı.
 - Bilinen eksikler: sohbette dosya eki yok; sohbetin model kullanımı Kullanım sayfasında görünmez; Hope alanı dışındaki işi bazen kendi üstleniyor. Gerçek telefonda denenmedi.
-- Sıradaki adım: kullanıcı onayıyla commit ve yayın. Sonra 2. aşama (telefona kurulum, bildirim, şeflerin kendiliğinden yazması).
+- Yayın: 27 Aralık 11.42, kullanıcı onayıyla; süren iş yoktu. Sayfalar 200, oturumsuz mesajlaşma uçları 401, yeni portreler yereldekiyle aynı. Giriş yapılmış canlı ekran ve canlıda gerçek yanıt görülmedi. Sohbetler `/data/messenger` içinde, gece yedeğine girer. Geri dönüş imajı `setustu-studio:onceki-mesajlar`.
+- Commit `f9eb575`; GitHub'a gönderilmedi.
+- Sıradaki adım: gönderme onayı. Sonra 2. aşama (telefona kurulum, bildirim, şeflerin kendiliğinden yazması).
 
 ## Tahttaki cin ve cinli logo (2026-12-27) · canlıda, commit edildi
 - Kullanıcı kararı: giriş ekranında tahtta oturan cin, uygulama simgesi ve logoda "A" önünde duran cin.
