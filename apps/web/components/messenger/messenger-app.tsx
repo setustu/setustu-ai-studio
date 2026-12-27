@@ -3,15 +3,15 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useSearchParams } from 'next/navigation'
 import { BriefcaseBusiness, MessageCircle, Search, Settings, WifiOff, X } from 'lucide-react'
-import { CHIEFS, chiefById, DEPARTMENTS, MESSENGER_NAME, type Chief, type MessengerThread } from '@setustu/shared'
+import { DEPARTMENTS, MESSENGER_NAME, roomById, ROOMS, type MessengerThread, type Room } from '@setustu/shared'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
-import { ChiefAvatar } from '@/components/studio/chief'
 import { StatusBadge, isBusy } from '@/components/studio/status'
 import { api } from '@/lib/api'
 import { cn } from '@/lib/utils'
 import { Chat, dayLabel, JobProgress } from './chat'
 import { registerWorker, showBadge, syncPush } from './push'
+import { RoomAvatar } from './room-avatar'
 import { InstallHelp, Prefs, useInstallWay } from './settings'
 import { preview } from './state'
 import { useMessenger, type MessengerApi } from './use-messenger'
@@ -20,7 +20,7 @@ type Tab = 'chats' | 'jobs' | 'settings'
 const PATH = '/mesajlar'
 
 export function MessengerApp() {
-  const open = chiefById(useSearchParams().get('sohbet') ?? '')
+  const open = roomById(useSearchParams().get('sohbet') ?? '')
   const m = useMessenger(open?.id ?? null)
   const [tab, setTab] = useState<Tab>('chats')
   // Telefonun geri tuşu sohbetten listeye döner; adresle doğrudan açılan sohbette geçmiş yoktur.
@@ -49,7 +49,7 @@ export function MessengerApp() {
   useEffect(() => {
     if (!('serviceWorker' in navigator)) return
     const onMessage = (e: MessageEvent<{ type?: string; chief?: string | null }>) => {
-      if (e.data?.type === 'open' && e.data.chief && chiefById(e.data.chief)) goRef.current(e.data.chief)
+      if (e.data?.type === 'open' && e.data.chief && roomById(e.data.chief)) goRef.current(e.data.chief)
     }
     navigator.serviceWorker.addEventListener('message', onMessage)
     return () => navigator.serviceWorker.removeEventListener('message', onMessage)
@@ -90,8 +90,8 @@ export function MessengerApp() {
         </div>
         <section aria-label="Sohbet" className={cn('flex min-h-0 min-w-0 flex-col', !open && 'max-md:hidden')}>
           {open
-            ? <Chat key={open.id} chief={open} m={m} onBack={back} onOpen={go} />
-            : <p className="m-auto text-muted-foreground">Yazışmak için soldan birini seç.</p>}
+            ? <Chat key={open.id} room={open} m={m} onBack={back} onOpen={go} />
+            : <p className="m-auto text-muted-foreground">Yazışmak için soldan bir sohbet seç.</p>}
         </section>
       </div>
     </div>
@@ -114,13 +114,18 @@ const fold = (s: string) => s.toLocaleLowerCase('tr')
 
 function Chats({ m, open, onOpen }: { m: MessengerApi; open?: string | undefined; onOpen(id: string): void }) {
   const [q, setQ] = useState('')
-  const cin = CHIEFS[0]!
+  // Departman sohbeti adresle ya da bildirimle açıldıysa liste de departmanları gösterir.
+  const [teams, setTeams] = useState(!!(open && roomById(open)?.department))
+  const cin = ROOMS[0]!
   const byChief = new Map(m.threads?.map((t) => [t.chief, t]))
   const needle = fold(q.trim())
   // Son yazışılan üstte; hiç yazışılmamış şefler kendi sırasıyla altta.
-  const list = CHIEFS.slice(1)
-    .filter((c) => !needle || fold(`${c.name} ${c.role} ${c.area} ${c.group ? DEPARTMENTS[c.group] : ''}`).includes(needle))
+  const list = ROOMS.slice(1)
+    .filter((r) => (needle
+      ? fold([r.name, r.chief.name, r.chief.role, r.chief.area, r.chief.group ? DEPARTMENTS[r.chief.group] : '', ...(r.department ? m.specialists.filter((s) => s.department === r.department).map((s) => s.name) : [])].join(' ')).includes(needle)
+      : teams === !!r.department))
     .sort((a, b) => (byChief.get(b.id)?.last?.at ?? '').localeCompare(byChief.get(a.id)?.last?.at ?? ''))
+  const unread = (team: boolean) => ROOMS.reduce((n, r) => n + (team === !!r.department ? byChief.get(r.id)?.unread ?? 0 : 0), 0)
   return (
     <>
       <Title>{MESSENGER_NAME}</Title>
@@ -131,9 +136,19 @@ function Chats({ m, open, onOpen }: { m: MessengerApi; open?: string | undefined
           className="h-11 w-full rounded-xl border border-transparent bg-secondary pr-3 pl-10 text-base outline-none placeholder:text-muted-foreground focus-visible:border-ring" />
       </div>
       {!needle && (
+        <div className="mt-3 grid grid-cols-2 gap-1 rounded-xl bg-secondary p-1" role="group" aria-label="Sohbet türü">
+          {([[false, 'Kişiler'], [true, 'Departmanlar']] as const).map(([v, label]) => (
+            <button key={label} type="button" aria-pressed={teams === v} onClick={() => setTeams(v)}
+              className={cn('flex min-h-11 items-center justify-center gap-2 rounded-lg text-sm outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50', teams === v ? 'bg-card font-semibold shadow-xs' : 'text-muted-foreground')}>
+              {label}{unread(v) > 0 && <Count n={unread(v)} label="okunmamış" />}
+            </button>
+          ))}
+        </div>
+      )}
+      {!needle && !teams && (
         <button type="button" onClick={() => onOpen(cin.id)} aria-current={open === cin.id || undefined}
           className="mt-4 mb-2 flex w-full items-center gap-4 rounded-2xl bg-messenger-cin p-3.5 text-left text-white outline-none focus-visible:ring-[3px] focus-visible:ring-ring">
-          <ChiefAvatar chief={cin} className="size-16 border-transparent" />
+          <RoomAvatar room={cin} className="size-16 border-transparent" />
           <span className="min-w-0 flex-1">
             <span className="block font-heading text-xl font-bold">{cin.name}</span>
             <span className="line-clamp-2 text-sm text-white/80">{line(byChief.get(cin.id), 'Ne istediğini söyle, doğru kişiye ileteyim.')}</span>
@@ -144,7 +159,7 @@ function Chats({ m, open, onOpen }: { m: MessengerApi; open?: string | undefined
       {!m.threads
         ? <div className="mt-4 grid gap-3" aria-label="Sohbetler yükleniyor">{[0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-14 rounded-xl" />)}</div>
         : (
-          <ul className="divide-y">
+          <ul className="mt-1 divide-y">
             {list.map((c) => <li key={c.id}><Row c={c} t={byChief.get(c.id)} active={open === c.id} onOpen={() => onOpen(c.id)} /></li>)}
           </ul>
         )}
@@ -173,19 +188,19 @@ function InstallCard() {
 
 const line = (t: MessengerThread | undefined, fallback: string) => (t?.typing ? 'yazıyor…' : t?.last ? preview(t.last) : fallback)
 
-function Row({ c, t, active, onOpen }: { c: Chief; t: MessengerThread | undefined; active: boolean; onOpen(): void }) {
+function Row({ c, t, active, onOpen }: { c: Room; t: MessengerThread | undefined; active: boolean; onOpen(): void }) {
   const unread = t?.unread ?? 0
   return (
     <button type="button" onClick={onOpen} aria-current={active || undefined}
       className={cn('-mx-2 flex w-[calc(100%+1rem)] items-center gap-3 rounded-xl px-2 py-3 text-left outline-none hover:bg-accent focus-visible:bg-accent', active && 'md:bg-accent')}>
-      <ChiefAvatar chief={c} className="size-13" />
+      <RoomAvatar room={c} className="size-13" />
       <span className="min-w-0 flex-1">
         <span className="flex items-baseline justify-between gap-2">
-          <span className="truncate text-base font-semibold">{c.name}<span className="font-normal text-muted-foreground"> · {c.role}</span></span>
+          <span className="truncate text-base font-semibold">{c.name}<span className="font-normal text-muted-foreground"> · {c.department ? c.chief.name : c.chief.role}</span></span>
           {t?.last && <time dateTime={t.last.at} className="shrink-0 text-xs text-muted-foreground">{when(t.last.at)}</time>}
         </span>
         <span className="flex items-center justify-between gap-2">
-          <span className={cn('truncate text-sm', unread ? 'font-medium' : 'text-muted-foreground')}>{line(t, c.about)}</span>
+          <span className={cn('truncate text-sm', unread ? 'font-medium' : 'text-muted-foreground')}>{line(t, c.department ? c.chief.area : c.chief.about)}</span>
           {unread > 0 && <Count n={unread} label="okunmamış" />}
         </span>
       </span>
@@ -200,19 +215,19 @@ function Jobs({ m, onOpen }: { m: MessengerApi; onOpen(id: string): void }) {
   return (
     <>
       <Title>İşler</Title>
-      {!jobs.length && <p className="text-muted-foreground">Henüz sohbetten başlattığın bir iş yok. Bir şefe ne istediğini yaz, sana bir iş kartı göndersin.</p>}
+      {!jobs.length && <p className="text-muted-foreground">Henüz sohbetten başlattığın bir iş yok. Bir ekip liderine ne istediğini yaz, sana bir iş kartı göndersin.</p>}
       <ul className="grid gap-3">
         {jobs.map((j) => {
-          const c = chiefById(j.chief)
+          const c = roomById(j.chief)
           return (
             <li key={j.id}>
               <button type="button" onClick={() => onOpen(j.chief)} className="grid w-full gap-3 rounded-2xl border bg-card p-4 text-left outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50">
                 <span className="flex items-center gap-3">
-                  {c && <ChiefAvatar chief={c} className="size-10" />}
+                  {c && <RoomAvatar room={c} className="size-10" />}
                   <span className="min-w-0 flex-1"><span className="line-clamp-2 font-medium">{j.title}</span><span className="text-sm text-muted-foreground">{c?.name}</span></span>
                 </span>
                 <StatusBadge status={j.status} />
-                {isBusy(j.status) && <JobProgress job={j} />}
+                {isBusy(j.status) && <JobProgress job={j} m={m} />}
               </button>
             </li>
           )

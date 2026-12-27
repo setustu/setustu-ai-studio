@@ -1,6 +1,6 @@
 # ADR 0006: Mesajlaşma uygulaması
 
-Durum: Kabul edildi (2026-12-27). Birinci ve ikinci aşama (kurulum, bildirim, kendiliğinden yazma) canlıda; bildirim Android telefonda çalıştı, iPhone'da denenmedi.
+Durum: Kabul edildi (2026-12-27). Birinci ve ikinci aşama (kurulum, bildirim, kendiliğinden yazma) canlıda; bildirim Android telefonda çalıştı, iPhone'da denenmedi. Üçüncü aşama (departman sohbetleri) 27 Aralık'ta canlıya alındı.
 
 ## Bağlam
 
@@ -20,6 +20,10 @@ Kullanıcı, Studio'nun şefleriyle telefonundan yazışmak istiyor: tek tek, de
 10. Şefler yalnız belirli olaylarda kendiliğinden yazar: zamanlanmış iş, duran akış, istenen hatırlatma, açılmışsa günlük özet. Bildirimden onay verilemez.
 11. Telefonda yalnız arayüz dosyaları saklanır, sohbet saklanmaz.
 12. Mesajlaşma ayrı adresten sunulur: `mesaj.setustu.com` (`MESSENGER_URL`; verilmezse yalnız Studio içinden açılır) ve arama motorlarına `noindex` gönderir. `noindex` erişimi korumaz, koruma giriştir.
+13. Her departmanın da tek ve kalıcı bir sohbeti vardır (`ekip-<departman>`, `chiefs.ts` içindeki `ROOMS`). Mesajı departmanın lideri yanıtlar, bir mesaj bir model çağrısıdır.
+14. Uzman ajan sohbette konuşturulmaz, işin alt adımı olarak çalışır (`ask_specialist`, `apps/server/src/specialists.ts`). Sohbetteki uzman mesajı yalnız iş kaydındaki `specialist` olayından yazılır. Tanımlar `setustu-ai-agents/src/agents` içinden okunur, araçlar tanımdaki izinlere göre verilir.
+15. Uzman işin onay kapısını ve harcama tavanını paylaşır. Bir çalıştırmada en çok 4 uzman çalışır. Bire bir sohbetten açılan iş uzman çalıştırmaz.
+16. Ekranda "şef" yerine "ekip lideri" denir (kullanıcı kararı, 27 Aralık). Koddaki `chief` adları aynı kalır.
 
 ## Sonuçlar
 

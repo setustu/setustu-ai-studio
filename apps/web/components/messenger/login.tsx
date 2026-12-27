@@ -1,26 +1,26 @@
-'use client'
-// Mesajlaşmanın giriş ekranı. Hesap Studio ile aynıdır; görünüm uygulama simgesinden gelir.
+// Mesajlaşmanın giriş ekranı. Hesap Studio ile aynıdır. Görsel koyu olduğu için ekran temadan bağımsız koyudur:
+// telefonda dikey görselin üstüne, geniş ekranda yatay görselin boş sağ yanına form gelir.
 import { MESSENGER_NAME } from '@setustu/shared'
 import { LoginFields } from '@/components/studio/login-fields'
 import { MESSENGER_PATH } from '@/lib/login-path'
 
 export function MessengerLogin() {
   return (
-    <main className="flex min-h-dvh flex-col bg-[radial-gradient(circle_at_50%_25%,#eafaf4,#8fd3bf)] lg:grid lg:grid-cols-2 dark:bg-[radial-gradient(circle_at_50%_25%,#1f6f60,#0b2b26)]">
-      <div className="flex min-h-56 flex-1 flex-col items-center justify-end px-6 pt-[max(1.5rem,env(safe-area-inset-top))] lg:h-dvh lg:px-12">
-        {/* Omuzlar görselin kenarında kesilir; yanlar yumuşayarak zemine karışır. */}
+    <main className="dark relative isolate flex min-h-dvh flex-col justify-end overflow-hidden bg-[#10141a] text-foreground lg:landscape:grid lg:landscape:grid-cols-[53%_1fr] lg:landscape:items-center">
+      <picture className="absolute inset-0 -z-10">
+        <source media="(min-width: 1024px) and (orientation: landscape)" srcSet="/brand/mesajlar/giris-yatay.webp" />
         {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src="/brand/mesajlar/cin.webp" alt="" draggable={false} className="h-auto max-h-[34dvh] w-auto max-w-full select-none object-contain [mask-image:linear-gradient(to_right,transparent,black_14%,black_88%,transparent)] lg:max-h-[78dvh]" />
-      </div>
+        <img src="/brand/mesajlar/giris-dikey.webp" alt="" draggable={false} className="-mt-[12vw] h-auto w-full select-none lg:landscape:mt-0 lg:landscape:h-full lg:landscape:object-cover lg:landscape:object-[25%_50%]" />
+      </picture>
 
-      <section className="rounded-t-3xl bg-background px-6 pt-8 pb-[max(2rem,env(safe-area-inset-bottom))] sm:px-10 lg:m-6 lg:flex lg:flex-col lg:justify-center lg:rounded-3xl">
+      <section className="bg-linear-to-t from-[#10141a] from-85% to-transparent px-6 pt-24 pb-[max(1.5rem,env(safe-area-inset-bottom))] lg:landscape:col-start-2 lg:landscape:bg-none lg:landscape:px-10 lg:landscape:py-10">
         <div className="mx-auto w-full max-w-sm">
-          <div className="mb-7 grid gap-1.5">
+          <div className="mb-6 grid gap-1.5">
             <h1 className="font-heading text-3xl font-semibold tracking-tight">{MESSENGER_NAME}</h1>
-            <p className="text-sm text-muted-foreground">Şeflerinle yazışmak için giriş yap.</p>
+            <p className="text-sm text-muted-foreground">Ekip liderlerinle yazışmak için giriş yap!</p>
           </div>
           <LoginFields home={MESSENGER_PATH} />
-          <p className="mt-6 text-sm text-muted-foreground">Setüstü AI Studio hesabınla girersin.</p>
+          <p className="mt-4 text-sm text-muted-foreground">Setüstü AI Studio hesabınla girersin.</p>
         </div>
       </section>
     </main>

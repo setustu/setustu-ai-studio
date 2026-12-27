@@ -121,6 +121,9 @@ export class Renderer {
       case 'error':
         this.note(red(`Hata: ${e.message}`))
         break
+      case 'specialist':
+        this.note(e.state === 'failed' ? red(`${e.name} işini bitiremedi: ${short(e.text, 100)}`) : dim(e.state === 'started' ? `${e.name} çalışıyor: ${short(e.text, 100)}` : `${e.name} raporunu verdi`))
+        break
       case 'compacted':
         this.note(dim(`(konuşma kısaltıldı: ${e.before} → ${e.after} token)`))
         break

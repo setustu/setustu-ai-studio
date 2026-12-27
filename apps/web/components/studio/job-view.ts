@@ -10,6 +10,7 @@ export type FeedItem =
   | { k: 'error'; id: number; message: string }
   | { k: 'ended'; id: number; status: 'failed' | 'cancelled' }
   | { k: 'memory'; id: number; added: string[]; removed: string[] }
+  | { k: 'specialist'; id: number; name: string; state: 'started' | 'done' | 'failed'; text: string }
   | { k: 'compacted'; id: number; mode: 'clipped' | 'summarized'; before: number; after: number }
 
 /** Mesaja eklenmiş dosya: iş klasöründeki yolu ve sürümü. */
@@ -41,8 +42,8 @@ export type TerminalCommand = Omit<Extract<JobEvent, { type: 'terminal' }>, 'typ
 export const EMPTY: JobView = { status: null, feed: [], plan: [], runs: [], fileTick: 0, lastFile: null, visits: [], commands: [], draft: '', attachVersions: {}, nextId: 0 }
 
 const TERMINAL: JobStatus[] = ['done', 'failed', 'cancelled']
-/** Akışta ayrıca gösterilen araçlar: plan kartı, dosya satırı ve onay kartı bunları zaten anlatır. */
-const HIDDEN_TOOLS = new Set(['update_plan', 'write_file', 'request_approval'])
+/** Akışta ayrıca gösterilen araçlar: plan kartı, dosya satırı, onay kartı ve uzman satırı bunları zaten anlatır. */
+const HIDDEN_TOOLS = new Set(['update_plan', 'write_file', 'request_approval', 'ask_specialist'])
 
 /** Akan taslağı bitiren olaylar: tam mesaj, araç çağrısı, durum, hata, onay. */
 const ENDS_DRAFT = new Set<JobEvent['type']>(['message', 'tool_call', 'status', 'error', 'approval'])
@@ -68,6 +69,8 @@ export function reduce(prev: JobView, e: JobEvent): JobView {
       return add({ k: 'memory', id, added: e.added, removed: e.removed })
     case 'compacted':
       return add({ k: 'compacted', id, mode: e.mode, before: e.before, after: e.after })
+    case 'specialist':
+      return add({ k: 'specialist', id, name: e.name, state: e.state, text: e.text })
     case 'plan':
       return { ...v, plan: e.items }
     case 'file':

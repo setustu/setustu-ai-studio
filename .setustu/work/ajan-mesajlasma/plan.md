@@ -90,6 +90,7 @@ Her aşama kendi başına kullanılabilir. Yayın her aşamada ayrıca onaya sun
 6. Android ve iPhone kurulum anlatımı → doğrulama: iki gerçek telefon.
 
 ### 3. Departmanlar
+> Canlıda (27 Aralık).
 1. Departman sohbeti: şef yanıtlar, işi departmanın becerileriyle açar → doğrulama: her departman için bir yönlendirme testi.
 2. Uzmanlar yalnız gerçekten çalıştıklarında konuşur. Bunun için `setustu-ai-agents` içindeki ajan tanımları okunur ve işin alt adımı olarak çalıştırılır → doğrulama: sohbette adı geçen her uzman için iş kaydında karşılığı var.
 

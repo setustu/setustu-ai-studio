@@ -153,6 +153,8 @@ export const Job = z.object({
   permission: Permission.default('auto'),
   /** İşi açan kullanıcı (e-posta). Eski kayıtlarda yok: yöneticinin sayılır. */
   ownerId: z.string().nullable().default(null),
+  /** Departman sohbetinden açıldıysa departman; iş o departmanın uzmanlarını çalıştırabilir. */
+  department: z.string().nullable().default(null),
   status: JobStatus,
   createdAt: z.string(),
   usage: Usage,
@@ -244,6 +246,8 @@ export const JobEvent = z.discriminatedUnion('type', [
     frameable: z.boolean().optional(),
   }),
   z.object({ type: z.literal('terminal'), command: z.string(), exitCode: z.number().int(), stdout: z.string(), stderr: z.string(), ms: z.number().nonnegative() }),
+  /** İşin alt adımında çalışan uzman ajan. text: başlarken verilen görev, bitince raporu, olmadıysa nedeni. */
+  z.object({ type: z.literal('specialist'), run: z.string(), id: z.string(), name: z.string(), state: z.enum(['started', 'done', 'failed']), text: z.string() }),
   /** Modelin yazmakta olduğu yanıtın yeni parçası. Geçicidir: kaydedilmez, ardından tam 'message' gelir. */
   z.object({ type: z.literal('delta'), text: z.string() }),
 ])

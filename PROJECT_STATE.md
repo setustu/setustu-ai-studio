@@ -1,5 +1,16 @@
 # Proje Durumu
 
+## Ajan mesajlaşma, 3. aşama ve yeni giriş ekranı (2026-12-27) · canlıda, commit edildi
+- Departman sohbeti: Sohbetler ekranında Kişiler / Departmanlar seçimi. 8 departmanın ortak sohbetini ekip lideri yanıtlar. Oradan açılan iş, departmanın uzman ajanlarını alt adım olarak çalıştırır; raporları sohbete ve Studio'daki iş akışına düşer.
+- Dosyalar: `apps/server/src/specialists.ts` (yeni), `apps/server/src/{app,jobs,main,persistence}.ts`, `apps/server/src/messenger/`, `packages/shared/src/{chiefs,messenger,schemas}.ts`, `packages/skills/src/index.ts`, `packages/agent/src/loop.ts` (araç kendi model kullanımını bildirebilir), `apps/web/components/messenger/`, `apps/web/components/studio/{job-view.ts,feed.tsx}`, `apps/cli/src/stream.ts`, `apps/desktop/scripts/bundle.mjs` (uzman tanımları pakete girer).
+- Kayıt: işe `department` alanı eklendi (dosyada isteğe bağlı, Postgres'te yeni boş kolon). Postgres testleri çalıştırılmadı.
+- Giriş ekranı kullanıcının iki görseliyle: `giris-dikey.webp` (telefon, dik tablet), `giris-yatay.webp` (geniş ekran). `cin.webp` kaldırıldı.
+- Ekrandaki "şef" sözü "ekip lideri" oldu (kullanıcı isteği); Studio kataloğundaki adlar da değişti.
+- Gerçek modelle: üç uydurma sloganlık iş iki uzmanla 75 saniye sürdü, yaklaşık 249 bin giriş tokenı harcadı. Lider, çalışmamış uzmanın ağzından söz uydurmadı.
+- Yayın: 27 Aralık, kullanıcı onayıyla; süren iş yoktu. Sağlık denetimi geçti, sunucu 91 skill ve 37 uzman yükledi. Yeni giriş ekranı ve görselleri 200, oturumsuz API 401, `noindex` duruyor. Canlıda gerçek hesapla departman sohbeti denenmedi. Geri dönüş imajı `setustu-studio:onceki-departman`.
+- Canlıda, commit edildi (27 Aralık, kullanıcı kararı; geri dönüş imajı `setustu-studio:onceki-setgenie`): "Cin" kişisinin görünen adı her yerde SetGenie. Kimliği (`cin`) ve dosya adları değişmedi, eski sohbetler korunur. Sunucu 222, shared 4, web 28 test ve tip denetimi geçti (5 Postgres testi atlandı).
+- Sıradaki adım: GitHub'a gönderme onayı, sonra 4. aşama (toplantılar).
+
 ## Ajan mesajlaşma, 2. aşama (2026-12-27) · canlıda, commit edildi
 - Kapsam: telefona kurulum (Android, iPhone), bildirim, şeflerin kendiliğinden yazması, açık cihazlar ve uzaktan çıkarma, isteğe bağlı ayrı adres, arama motorlarına kapalılık.
 - Dosyalar: `apps/server/src/messenger/{webpush,notify,engine,routes,store,persona}.ts`, `apps/server/src/{app,auth,main,static,watch}.ts`, `packages/shared/src/{messenger,client}.ts`, `apps/web/components/messenger/{push.ts,settings.tsx,messenger-app.tsx,use-messenger.ts}`, `apps/web/public/sw.js`, `apps/web/app/mesajlar.webmanifest/`, `apps/web/public/brand/mesajlar/`.

@@ -1,7 +1,7 @@
 // Bildirimler: kime, ne zaman ve nasıl gider. Mesaj her durumda sohbettedir; burası yalnız telefonu çaldırır.
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
-import { chiefById, MessengerPrefs, z, type PushSubscriptionInput } from '@setustu/shared'
+import { MessengerPrefs, roomById, z, type PushSubscriptionInput } from '@setustu/shared'
 import { sendPush, vapidKeys, type PushTarget } from './webpush.ts'
 
 export const TIME_ZONE = 'Europe/Istanbul'
@@ -117,7 +117,7 @@ export class Notifier {
   async test(owner: string, endpoint: string): Promise<boolean> {
     const s = this.subs(owner).find((x) => x.endpoint === endpoint)
     if (!s) return false
-    return this.push(s, { title: 'Bildirimler açık', body: 'Şefler sana yazınca buradan haber vereceğim.', tag: 'deneme', url: '/mesajlar' }, true)
+    return this.push(s, { title: 'Bildirimler açık', body: 'Ekip liderlerin sana yazınca buradan haber vereceğim.', tag: 'deneme', url: '/mesajlar' }, true)
   }
 
   /** Mesajı bildirir. Kısa süre beklenir: art arda gelenler tek bildirim olur, ekranda okunan hiç bildirilmez. */
@@ -151,11 +151,12 @@ export class Notifier {
       void this.d.store.save()
       if (p.count > p.prefs.limit) return this.bundle(owner, true)
     }
-    const name = chiefById(n.chief)?.name ?? 'Studio'
+    const room = roomById(n.chief)
+    const name = !room ? 'Studio' : room.department ? `${room.name}: ${room.chief.name}` : room.name
     const short = n.text.replace(/```[\s\S]*?```/g, ' ').replace(/[*_`#>]+/g, '').replace(/\s+/g, ' ').trim().slice(0, 160)
     await this.all(owner, {
       ...(p.prefs.preview && short ? { title: name, body: short } : { title: n.kind === 'approval' ? `${name} onayını bekliyor` : `${name} sana yazdı`, body: '' }),
-      tag: `sef-${n.chief}`, url: `/mesajlar?sohbet=${n.chief}`, icon: chiefById(n.chief)?.image,
+      tag: `sef-${n.chief}`, url: `/mesajlar?sohbet=${n.chief}`, icon: room?.chief.image,
     }, n.kind !== 'event')
   }
 

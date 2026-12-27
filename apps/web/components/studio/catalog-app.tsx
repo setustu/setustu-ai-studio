@@ -92,7 +92,7 @@ export function CatalogApp() {
         {error && <PageError>Skill listesi alınamadı: {error}</PageError>}
 
         {chief && !query && groups.length > 0 && (
-          <ChiefCard chief={chief} role={group === 'all' ? 'Genel şef' : `${deptName(group)} şefi`} />
+          <ChiefCard chief={chief} role={group === 'all' ? 'Genel lider' : `${deptName(group)} lideri`} />
         )}
 
         {skills === null ? (

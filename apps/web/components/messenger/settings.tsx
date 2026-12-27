@@ -2,10 +2,10 @@
 // Ayarlar: telefona kurulum, bildirimler, kendiliğinden yazma, açık cihazlar ve hesap.
 import { useCallback, useEffect, useId, useState, type ReactNode } from 'react'
 import { BellRing, ChevronDown, Download, ExternalLink, Loader2, LogOut, Share, SquarePlus, Trash2 } from 'lucide-react'
-import { CHIEFS, chiefById, MESSENGER_NAME, type AccountDevice, type MessengerPrefs, type MessengerReminder, type MessengerSettings } from '@setustu/shared'
+import { MESSENGER_NAME, type AccountDevice, type MessengerPrefs, type MessengerReminder, type MessengerSettings, roomById, ROOMS } from '@setustu/shared'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
-import { ChiefAvatar } from '@/components/studio/chief'
+import { RoomAvatar } from './room-avatar'
 import { api, logout, me } from '@/lib/api'
 import { getTheme, setTheme, type ThemeMode } from '@/lib/theme'
 import { cn } from '@/lib/utils'
@@ -144,10 +144,10 @@ export function Prefs() {
                 </select>
               </label>
               <details className="group">
-                <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-4 [&::-webkit-details-marker]:hidden">Bildirim gönderen şefler ({CHIEFS.length - p.muted.length}/{CHIEFS.length})<ChevronDown className="size-5 shrink-0 text-muted-foreground group-open:rotate-180" aria-hidden /></summary>
+                <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-4 [&::-webkit-details-marker]:hidden">Bildirim gönderen sohbetler ({ROOMS.length - p.muted.length}/{ROOMS.length})<ChevronDown className="size-5 shrink-0 text-muted-foreground group-open:rotate-180" aria-hidden /></summary>
                 <div className="grid gap-1 pt-1">
-                  {CHIEFS.map((c) => (
-                    <Toggle key={c.id} label={<span className="flex items-center gap-3"><ChiefAvatar chief={c} className="size-9" />{c.name}</span>} on={!p.muted.includes(c.id)}
+                  {ROOMS.map((c) => (
+                    <Toggle key={c.id} label={<span className="flex items-center gap-3"><RoomAvatar room={c} className="size-9" />{c.name}</span>} on={!p.muted.includes(c.id)}
                       onChange={(on) => save({ muted: on ? p.muted.filter((x) => x !== c.id) : [...p.muted, c.id] })} />
                   ))}
                 </div>
@@ -158,14 +158,14 @@ export function Prefs() {
 
         {p && data && (
           <Section title="Kendiliğinden yazma">
-            <Toggle label="Cin'den günlük özet" hint="Biten işler, bekleyen onaylar ve günün hatırlatmaları. Anlatacak bir şey yoksa yazmaz" on={p.digest.on} onChange={(on) => save({ digest: { ...p.digest, on } })} />
+            <Toggle label="SetGenie'den günlük özet" hint="Biten işler, bekleyen onaylar ve günün hatırlatmaları. Anlatacak bir şey yoksa yazmaz" on={p.digest.on} onChange={(on) => save({ digest: { ...p.digest, on } })} />
             {p.digest.on && <TimeField label="Saat" value={p.digest.time} onChange={(time) => save({ digest: { ...p.digest, time } })} />}
             <h3 className="mt-2 font-medium">Hatırlatmalar</h3>
-            {!data.reminders.length && <p className="text-sm text-muted-foreground">Kurulu hatırlatma yok. Bir şefe "yarın 10'da hatırlat" ya da "her pazartesi yaz" demen yeterli.</p>}
+            {!data.reminders.length && <p className="text-sm text-muted-foreground">Kurulu hatırlatma yok. Bir ekip liderine "yarın 10'da hatırlat" ya da "her pazartesi yaz" demen yeterli.</p>}
             <ul className="grid gap-1">
               {data.reminders.map((r) => (
                 <li key={r.id} className="flex items-center gap-3">
-                  <span className="min-w-0 flex-1"><span className="line-clamp-2">{r.text}</span><span className="block text-sm text-muted-foreground">{chiefById(r.chief)?.name}, {every(r)}</span></span>
+                  <span className="min-w-0 flex-1"><span className="line-clamp-2">{r.text}</span><span className="block text-sm text-muted-foreground">{roomById(r.chief)?.name}, {every(r)}</span></span>
                   <Button variant="ghost" className="size-11" disabled={busy} aria-label={`Hatırlatmayı sil: ${r.text}`}
                     onClick={() => void run(async () => { await api.messengerDropReminder(r.id); setData(await api.messengerSettings()) })}><Trash2 /></Button>
                 </li>

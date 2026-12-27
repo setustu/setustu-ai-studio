@@ -1,4 +1,5 @@
-// Mesajlaşma: kullanıcının şeflerle yazışması. Her kullanıcının her şefle tek ve kalıcı bir sohbeti vardır.
+// Mesajlaşma: kullanıcının şeflerle ve departmanlarla yazışması. Her kullanıcının her sohbeti tek ve kalıcıdır.
+// `chief` adlı sohbet alanları Room kimliği taşır: şefin kimliği ya da departman sohbeti (chiefs.ts).
 import { z } from 'zod'
 import { ApprovalRequest, JobStatus, Repeat } from './schemas.ts'
 
@@ -12,13 +13,14 @@ export const MessengerMessage = z.object({
   /** Sohbet içindeki sıra, 1'den başlar. */
   seq: z.number().int().positive(),
   at: z.string(),
-  /** 'user' ya da yazan şefin kimliği. */
+  /** 'user' ya da yazan şefin veya uzmanın kimliği. */
   from: z.string(),
   /**
-   * text: düz mesaj. proposal: "bu işi başlatayım mı" kartı. handoff: Cin ya da Set isteği başka şefe iletti.
+   * text: düz mesaj. proposal: "bu işi başlatayım mı" kartı. handoff: SetGenie ya da Set isteği başka şefe iletti.
    * job: iş bitti, yarıda kaldı ya da durduruldu. approval: iş onay bekliyor. error: yanıt gelemedi.
+   * specialist: işin alt adımında çalışan uzmanın raporu; iş kaydındaki 'specialist' olayından yazılır.
    */
-  kind: z.enum(['text', 'proposal', 'handoff', 'job', 'approval', 'error']).default('text'),
+  kind: z.enum(['text', 'proposal', 'handoff', 'job', 'approval', 'error', 'specialist']).default('text'),
   text: z.string(),
   /** handoff: isteğin iletildiği şef. */
   chief: z.string().optional(),
@@ -51,11 +53,18 @@ export const MessengerJob = z.object({
   at: z.string(),
   /** Zamanlanmış görevden açıldı. */
   scheduled: z.boolean().optional(),
+  /** Şu an çalışan uzmanın kimliği. */
+  working: z.string().optional(),
   progress: z.object({ done: z.number().int(), total: z.number().int(), current: z.string().nullable() }).nullable().default(null),
 })
 export type MessengerJob = z.infer<typeof MessengerJob>
 
-export const MessengerOverview = z.object({ threads: MessengerThread.array(), jobs: MessengerJob.array() })
+export const MessengerOverview = z.object({
+  threads: MessengerThread.array(),
+  jobs: MessengerJob.array(),
+  /** Departmanların uzmanları. */
+  specialists: z.object({ id: z.string(), name: z.string(), role: z.string(), department: z.string() }).array().default([]),
+})
 export type MessengerOverview = z.infer<typeof MessengerOverview>
 
 export const MessengerPage = z.object({ messages: MessengerMessage.array(), more: z.boolean() })
@@ -97,7 +106,7 @@ export const MessengerPrefs = z.object({
   quiet: z.object({ on: z.boolean(), from: Clock, to: Clock }).default({ on: true, from: '23:00', to: '08:00' }),
   /** Kendiliğinden gelen bildirimlerin günlük sınırı; onaylar ve yazdığın mesajın yanıtı sayılmaz. */
   limit: z.number().int().min(1).max(50).default(10),
-  /** Cin'in günlük özeti. */
+  /** SetGenie'nin günlük özeti. */
   digest: z.object({ on: z.boolean(), time: Clock }).default({ on: false, time: '09:00' }),
 })
 export type MessengerPrefs = z.infer<typeof MessengerPrefs>

@@ -1,8 +1,8 @@
 'use client'
-// Bir şefle sohbet: mesajlar, iş önerisi, onay ve iş sonucu kartları, yazma alanı.
+// Bir şefle ya da departmanla sohbet: mesajlar, iş önerisi, onay ve iş sonucu kartları, yazma alanı.
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { AlertCircle, ArrowLeft, ArrowRight, Check, ChevronDown, FileText, Loader2, RotateCcw, SendHorizontal, ShieldAlert, Trash2 } from 'lucide-react'
-import { chiefById, MESSENGER_MAX_TEXT, type Chief, type MessengerJob, type MessengerMessage } from '@setustu/shared'
+import { CHIEFS, chiefById, MESSENGER_MAX_TEXT, type Chief, type MessengerJob, type MessengerMessage, type Room, type Specialist } from '@setustu/shared'
 import { Button } from '@/components/ui/button'
 import { Progress } from '@/components/ui/progress'
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet'
@@ -11,6 +11,7 @@ import { Markdown } from '@/components/studio/markdown'
 import { StatusBadge } from '@/components/studio/status'
 import { api } from '@/lib/api'
 import { cn } from '@/lib/utils'
+import { RoomAvatar } from './room-avatar'
 import type { MessengerApi } from './use-messenger'
 
 const TIME = new Intl.DateTimeFormat('tr-TR', { hour: '2-digit', minute: '2-digit' })
@@ -27,11 +28,13 @@ export function dayLabel(at: string, now = new Date()): string {
 /** Taslaklar sohbet değişince kaybolmasın. */
 const drafts = new Map<string, string>()
 
-export function Chat({ chief, m, onBack, onOpen }: { chief: Chief; m: MessengerApi; onBack(): void; onOpen(chief: string): void }) {
-  const chat = m.chats[chief.id]
-  const outgoing = m.outgoing[chief.id] ?? []
-  const typing = m.threads?.find((t) => t.chief === chief.id)?.typing ?? false
-  const stream = m.streams[chief.id] ?? ''
+export function Chat({ room, m, onBack, onOpen }: { room: Room; m: MessengerApi; onBack(): void; onOpen(chief: string): void }) {
+  const { chief } = room
+  const team = m.specialists.filter((s) => s.department === room.department)
+  const chat = m.chats[room.id]
+  const outgoing = m.outgoing[room.id] ?? []
+  const typing = m.threads?.find((t) => t.chief === room.id)?.typing ?? false
+  const stream = m.streams[room.id] ?? ''
   const messages = chat?.messages ?? []
   const [profile, setProfile] = useState(false)
   const [loadingOlder, setLoadingOlder] = useState(false)
@@ -51,7 +54,7 @@ export function Chat({ chief, m, onBack, onOpen }: { chief: Chief; m: MessengerA
     if (!messages[0] || loadingOlder) return
     setLoadingOlder(true)
     height.current = log.current?.scrollHeight ?? null
-    await m.act(() => m.loadChat(chief.id, messages[0]!.seq))
+    await m.act(() => m.loadChat(room.id, messages[0]!.seq))
     setLoadingOlder(false)
   }
 
@@ -60,12 +63,12 @@ export function Chat({ chief, m, onBack, onOpen }: { chief: Chief; m: MessengerA
     <>
       <header className="flex shrink-0 items-center gap-1 border-b bg-card px-2 py-1.5 pt-[max(0.375rem,env(safe-area-inset-top))]">
         <Button variant="ghost" className="size-11 md:hidden" aria-label="Sohbetlere dön" onClick={onBack}><ArrowLeft className="size-5" /></Button>
-        <button type="button" onClick={() => setProfile(true)} aria-label={`${chief.name} hakkında`}
+        <button type="button" onClick={() => setProfile(true)} aria-label={`${room.name} hakkında`}
           className="flex min-h-11 min-w-0 flex-1 items-center gap-3 rounded-lg px-1.5 text-left outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50">
-          <ChiefAvatar chief={chief} className="size-10" />
+          <RoomAvatar room={room} className="size-10" />
           <span className="min-w-0">
-            <span className="block truncate font-heading text-lg leading-tight font-semibold">{chief.name}</span>
-            <span className="block truncate text-sm text-muted-foreground">{typing ? 'yazıyor…' : chief.role}</span>
+            <span className="block truncate font-heading text-lg leading-tight font-semibold">{room.name}</span>
+            <span className="block truncate text-sm text-muted-foreground">{typing ? (room.department ? `${chief.name} yazıyor…` : 'yazıyor…') : !room.department ? chief.role : team.length ? `${chief.name} ve ${team.length} uzman` : chief.name}</span>
           </span>
         </button>
       </header>
@@ -80,38 +83,40 @@ export function Chat({ chief, m, onBack, onOpen }: { chief: Chief; m: MessengerA
         {!chat && <p className="m-auto text-sm text-muted-foreground">Sohbet yükleniyor…</p>}
         {chat && !messages.length && !outgoing.length && (
           <div className="m-auto flex max-w-sm flex-col items-center gap-3 py-8 text-center">
-            <ChiefAvatar chief={chief} className="size-28" />
-            <h2 className="text-2xl font-semibold">{chief.name}</h2>
-            <p className="text-muted-foreground">{chief.about}</p>
-            <Button variant="outline" className="min-h-11" onClick={() => void m.send(chief.id, 'Selam, bana hangi konularda yardımcı olabilirsin?')}>Neler yapabildiğini sor</Button>
+            <RoomAvatar room={room} className="size-28" />
+            <h2 className="text-2xl font-semibold">{room.name}</h2>
+            <p className="text-muted-foreground">{room.department ? `Mesajını ${chief.name} yanıtlar. İş başlatınca uzmanlar çalışır ve raporlarını buraya yazar.` : chief.about}</p>
+            <Button variant="outline" className="min-h-11" onClick={() => void m.send(room.id, room.department ? 'Selam, bu ekip hangi işleri yapabilir?' : 'Selam, bana hangi konularda yardımcı olabilirsin?')}>Neler yapabildiğini sor</Button>
           </div>
         )}
-        <div role="log" aria-label={`${chief.name} ile mesajlar`} className="contents">
+        <div role="log" aria-label={`${room.name} ile mesajlar`} className="contents">
           {messages.map((x, i) => (
             <Fragment key={x.id}>
               {(i === 0 || dayLabel(messages[i - 1]!.at) !== dayLabel(x.at)) && <p className="self-center py-2 text-xs text-muted-foreground">{dayLabel(x.at)}</p>}
-              <Item x={x} chief={chief} m={m} onOpen={onOpen} retry={x === last && !typing && !outgoing.length} />
+              <Item x={x} room={room} m={m} onOpen={onOpen} retry={x === last && !typing && !outgoing.length} />
             </Fragment>
           ))}
         </div>
         {outgoing.map((o) => (
           <Bubble key={o.id} mine foot={o.failed
-            ? <button type="button" className="min-h-11 font-medium underline underline-offset-2" onClick={() => void m.send(chief.id, o.text, o.id)}>Gönderilemedi. Yeniden dene</button>
+            ? <button type="button" className="min-h-11 font-medium underline underline-offset-2" onClick={() => void m.send(room.id, o.text, o.id)}>Gönderilemedi. Yeniden dene</button>
             : 'Gönderiliyor'}>{o.text}</Bubble>
         ))}
-        {stream ? <Bubble><Markdown text={stream} className="gap-2 text-base" /></Bubble> : typing && <Dots name={chief.name} />}
+        {stream ? <Bubble by={room.department ? chief.name : undefined}><Markdown text={stream} className="gap-2 text-base" /></Bubble> : typing && <Dots name={chief.name} />}
       </div>
 
-      <Composer key={chief.id} chief={chief} onSend={(text) => { stick.current = true; void m.send(chief.id, text) }} />
-      <Profile chief={chief} open={profile} onOpenChange={setProfile} canClear={messages.length > 0} m={m} />
+      <Composer key={room.id} room={room} onSend={(text) => { stick.current = true; void m.send(room.id, text) }} />
+      <Profile room={room} team={team} open={profile} onOpenChange={setProfile} canClear={messages.length > 0} m={m} onOpen={onOpen} />
     </>
   )
 }
 
-function Bubble({ mine = false, foot, children }: { mine?: boolean; foot?: ReactNode; children: ReactNode }) {
+/** by: ortak sohbette yazanın adı. */
+function Bubble({ mine = false, by, foot, children }: { mine?: boolean; by?: string | undefined; foot?: ReactNode; children: ReactNode }) {
   return (
     <div className={cn('max-w-[85%] rounded-2xl px-4 py-2.5 text-base leading-relaxed [overflow-wrap:anywhere] md:max-w-[70%]',
       mine ? 'self-end rounded-br-md bg-messenger-me whitespace-pre-wrap text-white' : 'self-start rounded-bl-md bg-secondary')}>
+      {by && <p className="text-sm font-semibold text-primary">{by}</p>}
       {children}
       {foot && <div className={cn('mt-0.5 text-right text-xs', mine ? 'text-white/80' : 'text-muted-foreground')}>{foot}</div>}
     </div>
@@ -135,14 +140,29 @@ const JobLink = ({ id }: { id: string }) => (
   <a href={jobHref(id)} className="inline-flex min-h-11 items-center gap-1.5 text-sm font-medium text-primary underline-offset-4 hover:underline">Studio'da aç<ArrowRight className="size-4" aria-hidden /></a>
 )
 
-function Item({ x, chief, m, onOpen, retry }: { x: MessengerMessage; chief: Chief; m: MessengerApi; onOpen(chief: string): void; retry: boolean }) {
+function Item({ x, room, m, onOpen, retry }: { x: MessengerMessage; room: Room; m: MessengerApi; onOpen(chief: string): void; retry: boolean }) {
+  const { chief } = room
   const [busy, setBusy] = useState(false)
   const run = (f: () => Promise<unknown>) => { setBusy(true); void m.act(f).finally(() => setBusy(false)) }
   switch (x.kind) {
     case 'text':
       return x.from === 'user'
         ? <Bubble mine foot={clock(x.at)}>{x.text}</Bubble>
-        : <Bubble foot={clock(x.at)}><Markdown text={x.text} className="gap-2 text-base" /></Bubble>
+        : <Bubble by={room.department ? chief.name : undefined} foot={clock(x.at)}><Markdown text={x.text} className="gap-2 text-base" /></Bubble>
+    case 'specialist': {
+      const name = m.specialists.find((s) => s.id === x.from)?.name ?? 'Uzman'
+      return (
+        <div className="flex max-w-[92%] items-end gap-2 self-start md:max-w-[76%]">
+          <Initial name={name} className="size-8 text-xs" />
+          <div className="min-w-0 rounded-2xl rounded-bl-md border bg-card px-4 py-2.5 text-base leading-relaxed [overflow-wrap:anywhere]">
+            <p className="text-sm"><span className="font-semibold text-primary">{name}</span><span className="text-muted-foreground"> · {x.title}</span></p>
+            {x.jobStatus !== 'done' && <p className="flex items-center gap-1.5 text-sm font-medium"><AlertCircle className="size-4 shrink-0 text-destructive" aria-hidden />İşini bitiremedi</p>}
+            <Markdown text={x.text} className="gap-2 text-base" />
+            <div className="mt-0.5 text-right text-xs text-muted-foreground">{clock(x.at)}</div>
+          </div>
+        </div>
+      )
+    }
     case 'handoff': {
       const other = chiefById(x.from === chief.id ? x.chief ?? '' : x.from)
       if (!other) return null
@@ -157,7 +177,7 @@ function Item({ x, chief, m, onOpen, retry }: { x: MessengerMessage; chief: Chie
         )
         : <p className="max-w-[90%] self-center rounded-xl border border-dashed px-4 py-2 text-sm text-muted-foreground">{other.name} senin isteğini iletti: {x.text}</p>
     }
-    case 'proposal': return <Proposal x={x} m={m} chief={chief} busy={busy} run={run} />
+    case 'proposal': return <Proposal x={x} m={m} room={room} busy={busy} run={run} />
     case 'approval':
       return (
         <CardBox tone={x.state === 'open' ? 'warn' : undefined}>
@@ -205,23 +225,31 @@ function Item({ x, chief, m, onOpen, retry }: { x: MessengerMessage; chief: Chie
       return (
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 self-start text-sm text-muted-foreground">
           <span className="flex items-center gap-2"><AlertCircle className="size-4 shrink-0 text-destructive" aria-hidden />{x.text}</span>
-          {retry && <Button variant="outline" className="h-11" disabled={busy} onClick={() => run(() => api.messengerRetry(chief.id))}><RotateCcw />Yeniden dene</Button>}
+          {retry && <Button variant="outline" className="h-11" disabled={busy} onClick={() => run(() => api.messengerRetry(room.id))}><RotateCcw />Yeniden dene</Button>}
         </div>
       )
   }
 }
 
-export function JobProgress({ job }: { job: MessengerJob }) {
-  if (!job.progress?.total || job.status === 'done') return null
+/** Uzmanın baş harfi; ad her zaman yanında yazar. */
+const Initial = ({ name, className }: { name: string; className?: string }) =>
+  <span className={cn('grid size-10 shrink-0 place-items-center rounded-full bg-secondary text-sm font-semibold', className)} aria-hidden>{name[0]}</span>
+
+export function JobProgress({ job, m }: { job: MessengerJob; m: MessengerApi }) {
+  const working = job.working && m.specialists.find((s) => s.id === job.working)?.name
+  if (job.status === 'done' || !(job.progress?.total || working)) return null
   return (
     <div className="grid gap-1.5">
+      {working && <p className="flex items-center gap-2 text-sm"><Loader2 className="size-4 motion-safe:animate-spin" aria-hidden />{working} çalışıyor</p>}
+      {!!job.progress?.total && <>
       <Progress value={(job.progress.done / job.progress.total) * 100} className="h-1.5" aria-label="İlerleme" />
       <p className="text-sm text-muted-foreground">{job.progress.done}/{job.progress.total}{job.progress.current && ` · ${job.progress.current}`}</p>
+      </>}
     </div>
   )
 }
 
-function Proposal({ x, m, chief, busy, run }: { x: MessengerMessage; m: MessengerApi; chief: Chief; busy: boolean; run(f: () => Promise<unknown>): void }) {
+function Proposal({ x, m, room, busy, run }: { x: MessengerMessage; m: MessengerApi; room: Room; busy: boolean; run(f: () => Promise<unknown>): void }) {
   const job = x.state === 'accepted' ? m.jobs.find((j) => j.id === x.jobId) : undefined
   return (
     <CardBox>
@@ -235,35 +263,35 @@ function Proposal({ x, m, chief, busy, run }: { x: MessengerMessage; m: Messenge
       </details>
       {x.state === 'open' && (
         <div className="grid grid-cols-2 gap-2">
-          <Button className="h-11" disabled={busy} onClick={() => run(() => api.messengerDecide(chief.id, x.id, true))}>{busy ? <Loader2 className="motion-safe:animate-spin" /> : <Check />}Başlat</Button>
-          <Button className="h-11" variant="outline" disabled={busy} onClick={() => run(() => api.messengerDecide(chief.id, x.id, false))}>Vazgeç</Button>
+          <Button className="h-11" disabled={busy} onClick={() => run(() => api.messengerDecide(room.id, x.id, true))}>{busy ? <Loader2 className="motion-safe:animate-spin" /> : <Check />}Başlat</Button>
+          <Button className="h-11" variant="outline" disabled={busy} onClick={() => run(() => api.messengerDecide(room.id, x.id, false))}>Vazgeç</Button>
         </div>
       )}
       {x.state === 'declined' && <p className="text-sm text-muted-foreground">Vazgeçtin, iş başlamadı</p>}
       {x.state === 'expired' && <p className="text-sm text-muted-foreground">Yerine yeni bir öneri geldi</p>}
-      {job && <JobProgress job={job} />}
+      {job && <JobProgress job={job} m={m} />}
       {x.state === 'accepted' && x.jobId && (job ? <JobLink id={job.id} /> : <p className="text-sm text-muted-foreground">Bu iş silinmiş</p>)}
     </CardBox>
   )
 }
 
-function Composer({ chief, onSend }: { chief: Chief; onSend(text: string): void }) {
-  const [text, setText] = useState(drafts.get(chief.id) ?? '')
+function Composer({ room, onSend }: { room: Room; onSend(text: string): void }) {
+  const [text, setText] = useState(drafts.get(room.id) ?? '')
   const box = useRef<HTMLTextAreaElement>(null)
   useEffect(() => {
-    drafts.set(chief.id, text)
+    drafts.set(room.id, text)
     const el = box.current
     if (!el) return
     el.style.height = 'auto'
     el.style.height = `${Math.min(el.scrollHeight, 160)}px`
-  }, [text, chief.id])
+  }, [text, room.id])
   const send = () => { const t = text.trim(); if (t) { onSend(t); setText('') } }
   return (
     <form className="flex shrink-0 items-end gap-2 border-t bg-card px-3 py-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))] md:px-8"
       onSubmit={(e) => { e.preventDefault(); send(); box.current?.focus() }}>
       {/* 16 px altındaki yazıda iPhone ekranı kendiliğinden yakınlaştırır. */}
       <textarea ref={box} rows={1} value={text} maxLength={MESSENGER_MAX_TEXT} onChange={(e) => setText(e.target.value)}
-        aria-label={`${chief.name} için mesaj`} placeholder="Mesaj yaz" enterKeyHint="enter"
+        aria-label={`${room.name} için mesaj`} placeholder="Mesaj yaz" enterKeyHint="enter"
         onKeyDown={(e) => {
           // Dokunmatik klavyede Enter yeni satırdır, göndermek için düğme var.
           if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing || window.matchMedia('(pointer: coarse)').matches) return
@@ -275,7 +303,8 @@ function Composer({ chief, onSend }: { chief: Chief; onSend(text: string): void 
   )
 }
 
-function Profile({ chief, open, onOpenChange, canClear, m }: { chief: Chief; open: boolean; onOpenChange(o: boolean): void; canClear: boolean; m: MessengerApi }) {
+function Profile({ room, team, open, onOpenChange, canClear, m, onOpen }: { room: Room; team: Specialist[]; onOpen(id: string): void; open: boolean; onOpenChange(o: boolean): void; canClear: boolean; m: MessengerApi }) {
+  const { chief } = room
   const [sure, setSure] = useState(false)
   const rows: [string, string][] = [['Alanı', chief.area], ['Çalışma biçimi', chief.how], ['İlk sorusu', chief.asks], ['Sınırı', chief.limit]]
   if (chief.inspiredBy) rows.push(['Esin kaynağı', chief.inspiredBy])
@@ -283,22 +312,24 @@ function Profile({ chief, open, onOpenChange, canClear, m }: { chief: Chief; ope
     <Sheet open={open} onOpenChange={(o) => { setSure(false); onOpenChange(o) }}>
       <SheetContent className="w-full gap-0 overflow-y-auto sm:max-w-md">
         <SheetHeader className="items-center gap-2 px-6 pt-10 text-center">
-          <ChiefAvatar chief={chief} className="size-28" />
-          <SheetTitle className="text-2xl">{chief.name}</SheetTitle>
-          <SheetDescription className="text-base">{chief.role}</SheetDescription>
+          <RoomAvatar room={room} className="size-28" />
+          <SheetTitle className="text-2xl">{room.name}</SheetTitle>
+          <SheetDescription className="text-base">{room.department ? 'Departman sohbeti' : chief.role}</SheetDescription>
         </SheetHeader>
         <div className="grid gap-5 px-6 pb-8">
-          <p>{chief.about}</p>
-          <dl className="grid gap-4">
-            {rows.map(([k, v]) => <div key={k}><dt className="text-sm text-muted-foreground">{k}</dt><dd>{v}</dd></div>)}
-          </dl>
-          <p className="text-sm text-muted-foreground">Şefler kurgusal karakterlerdir. Yanıtları yapay zekâ yazar, kararı sen verirsin.</p>
+          {room.department ? <Team room={room} team={team} onOpen={(id) => { onOpenChange(false); onOpen(id) }} /> : <>
+            <p>{chief.about}</p>
+            <dl className="grid gap-4">
+              {rows.map(([k, v]) => <div key={k}><dt className="text-sm text-muted-foreground">{k}</dt><dd>{v}</dd></div>)}
+            </dl>
+          </>}
+          <p className="text-sm text-muted-foreground">Ekip liderleri kurgusal karakterlerdir. Yanıtları yapay zekâ yazar, kararı sen verirsin.</p>
           {canClear && (sure
             ? (
               <div className="grid gap-3 rounded-xl border border-destructive/40 p-4">
                 <p>Bu sohbetteki bütün mesajlar kalıcı olarak silinsin mi? Başlattığın işler Studio'da kalır.</p>
                 <div className="grid grid-cols-2 gap-2">
-                  <Button variant="destructive" className="h-11" onClick={() => void m.act(() => api.messengerClear(chief.id)).then(() => onOpenChange(false))}>Sil</Button>
+                  <Button variant="destructive" className="h-11" onClick={() => void m.act(() => api.messengerClear(room.id)).then(() => onOpenChange(false))}>Sil</Button>
                   <Button variant="outline" className="h-11" onClick={() => setSure(false)}>Vazgeç</Button>
                 </div>
               </div>
@@ -307,5 +338,39 @@ function Profile({ chief, open, onOpenChange, canClear, m }: { chief: Chief; ope
         </div>
       </SheetContent>
     </Sheet>
+  )
+}
+
+/** Departmanın kişileri: şefler kendi sohbetine gider, uzmanlar yalnız işte çalışır. */
+function Team({ room, team, onOpen }: { room: Room; team: Specialist[]; onOpen(id: string): void }) {
+  const chiefs: Chief[] = CHIEFS.filter((c) => c.group === room.department)
+  return (
+    <>
+      <p>{room.chief.area}. Buraya yazdığını {room.chief.name} yanıtlar.</p>
+      <section className="grid gap-1">
+        <h3 className="text-sm text-muted-foreground">{chiefs.length > 1 ? 'Ekip liderleri' : 'Ekip lideri'}</h3>
+        {chiefs.map((c) => (
+          <button key={c.id} type="button" onClick={() => onOpen(c.id)} className="-mx-2 flex min-h-14 items-center gap-3 rounded-xl px-2 text-left outline-none hover:bg-accent focus-visible:bg-accent">
+            <ChiefAvatar chief={c} className="size-10" />
+            <span className="min-w-0 flex-1"><span className="block font-medium">{c.name}</span><span className="block text-sm text-muted-foreground">{c.role}</span></span>
+            <ArrowRight className="size-5 text-muted-foreground" aria-hidden />
+          </button>
+        ))}
+      </section>
+      {team.length > 0 && (
+        <section className="grid gap-3">
+          <h3 className="text-sm text-muted-foreground">Uzmanlar</h3>
+          <ul className="grid gap-3">
+            {team.map((s) => (
+              <li key={s.id} className="flex items-center gap-3">
+                <Initial name={s.name} />
+                <span className="min-w-0"><span className="block font-medium">{s.name}</span><span className="block text-sm text-muted-foreground">{s.role}</span></span>
+              </li>
+            ))}
+          </ul>
+          <p className="text-sm text-muted-foreground">Uzmanlar yalnız sen bir iş başlatınca çalışır.</p>
+        </section>
+      )}
+    </>
   )
 }

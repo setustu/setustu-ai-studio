@@ -2,7 +2,7 @@
 //   web/     arayüzün statik dışa aktarımı (next export)
 //   server/  Studio sunucusu, tek dosya (esbuild)
 //   gateway/ Setüstü AI Gateway, tek dosya + giriş betikleri
-//   skills/  skill grupları (catalog/ ve skills/ klasörleri)
+//   skills/  skill grupları (catalog/, skills/ ve varsa uzman ajan tanımları: src/agents/)
 // Kullanım: node scripts/bundle.mjs   (apps/desktop içinden)
 import { execFileSync } from 'node:child_process'
 import { cpSync, existsSync, mkdirSync, readdirSync, realpathSync, rmSync, statSync } from 'node:fs'
@@ -56,7 +56,8 @@ let groups = 0
 for (const name of readdirSync(workspace)) {
   const dir = join(workspace, name)
   if (!statSync(dir).isDirectory() || !existsSync(join(dir, 'catalog', 'SKILLS.md')) || !existsSync(join(dir, 'skills'))) continue
-  for (const part of ['catalog', 'skills']) {
+  for (const part of ['catalog', 'skills', join('src', 'agents')]) {
+    if (!existsSync(join(dir, part))) continue
     cpSync(join(dir, part), join(out, 'skills', name, part), {
       recursive: true,
       filter: (src) => !/[\\/](node_modules|\.git|__pycache__|\.venv)([\\/]|$)|\.DS_Store$/.test(src),

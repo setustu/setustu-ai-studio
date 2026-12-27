@@ -1,9 +1,10 @@
-// Mesajlaşma deposu. Her kullanıcı kendi klasöründe: <dir>/<kullanıcı özeti>/state.json, <şef>.jsonl, <şef>.history.json.
+// Mesajlaşma deposu. Her kullanıcı kendi klasöründe: <dir>/<kullanıcı özeti>/state.json, <sohbet>.jsonl, <sohbet>.history.json.
+// Sohbet kimliği şefin kimliği ya da departman sohbetidir (Room, packages/shared/src/chiefs.ts).
 // Mesaj satırları yalnız eklenir; değişen mesaj aynı kimlikle yeniden yazılır, okurken sonuncusu geçerlidir.
 import { createHash, randomUUID } from 'node:crypto'
 import { appendFile, mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { chiefById, MessengerJob, MessengerMessage, MessengerReminder, z } from '@setustu/shared'
+import { MessengerJob, MessengerMessage, MessengerReminder, roomById, z } from '@setustu/shared'
 import type { ChatMessage } from '@setustu/agent'
 
 const State = z.object({
@@ -51,8 +52,8 @@ export class MessengerStore {
       }
       const box: Box = { state, messages: new Map(), histories: new Map() }
       for (const f of await readdir(at)) {
-        const chief = /^([a-z]+)\.jsonl$/.exec(f)?.[1]
-        if (!chief || !chiefById(chief)) continue
+        const chief = /^([a-z-]+)\.jsonl$/.exec(f)?.[1]
+        if (!chief || !roomById(chief)) continue
         box.messages.set(chief, parseLines(await readFile(join(at, f), 'utf8')))
         const raw = await readFile(join(at, `${chief}.history.json`), 'utf8').catch(() => null)
         if (raw) try { box.histories.set(chief, JSON.parse(raw) as ChatMessage[]) } catch { /* bozuk geçmiş: model konuşmaya baştan başlar */ }

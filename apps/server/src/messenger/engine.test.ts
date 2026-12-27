@@ -4,9 +4,9 @@ import { randomUUID } from 'node:crypto'
 import { appendFile, mkdtemp, readdir } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { CHIEFS, type Job, type MessengerEvent, type MessengerJob, type MessengerMessage, type MessengerOverview } from '@setustu/shared'
+import { CHIEFS, DEPARTMENTS, ROOMS, type Job, type JobEvent, type MessengerEvent, type MessengerJob, type MessengerMessage, type MessengerOverview } from '@setustu/shared'
 import type { ChatMessage, ChatResult, ModelClient } from '@setustu/agent'
-import type { Registry } from '@setustu/skills'
+import type { Registry, SpecialistEntry } from '@setustu/skills'
 import { createApp } from '../app.ts'
 import { filePersistence } from '../file-persistence.ts'
 import { MemoryStore } from '../memory.ts'
@@ -115,18 +115,18 @@ test('öneriden sonra "evet, başla" işi modele sormadan açar; başka söz aç
   assert.deepEqual(e.list('spark').filter((m) => m.kind === 'proposal').map((m) => m.state), ['expired', 'accepted'])
 })
 
-test('Cin isteği doğru şefe iletir, şef kendi sohbetinden yazar; Cin iş açamaz', async () => {
+test('SetGenie isteği doğru şefe iletir, şef kendi sohbetinden yazar; SetGenie iş açamaz', async () => {
   const tools: Record<string, string[]> = {}
   const e = engine((m, t) => {
     const who = /Sen (\S+)\./.exec(String(m[0]!.content))![1]!
     tools[who] = t
-    if (who !== 'Cin') return say('Ben bakıyorum.')
+    if (who !== 'SetGenie') return say('Ben bakıyorum.')
     return m.at(-1)!.role === 'tool' ? say('Feili\'ye ilettim.') : call('hand_over', { chief: 'feili', request: 'Logo istiyor' })
   })
   e.write('cin', 'logo lazım')
   await until(() => e.list('feili').length === 2)
   await e.quiet('cin')
-  assert.deepEqual(tools.Cin, ['set_reminder', 'cancel_reminder', 'hand_over'])
+  assert.deepEqual(tools.SetGenie, ['set_reminder', 'cancel_reminder', 'hand_over'])
   assert.deepEqual(tools.Feili, ['set_reminder', 'cancel_reminder', 'propose_job'])
   assert.deepEqual(e.list('feili').map((m) => [m.from, m.kind]), [['cin', 'handoff'], ['feili', 'text']])
   assert.equal(e.list('cin').some((m) => m.kind === 'handoff' && m.chief === 'feili'), true)
@@ -285,5 +285,123 @@ test('geçersiz istekler ve bilinmeyen şef reddedilir', async () => {
   assert.equal((await a.json('POST', '/api/messenger/chats/spark', { text: 'x', id: 'kısa' })).status, 400)
   assert.equal((await a.json('POST', '/api/messenger/chats/spark', { text: 'x'.repeat(8001), id: randomUUID() })).status, 400)
   const over = (await (await a.json('GET', '/api/messenger')).json()) as MessengerOverview
-  assert.equal(over.threads.length, CHIEFS.length)
+  assert.equal(over.threads.length, ROOMS.length)
+})
+
+test('departman sohbetini o departmanın şefi yanıtlar; bire bir sohbetine karışmaz', async () => {
+  for (const [department, name] of Object.entries(DEPARTMENTS)) {
+    const lead = CHIEFS.find((c) => c.group === department)!
+    const room = `ekip-${department}`
+    let system = '', group = ''
+    const e = engine((m) => { system = String(m[0]!.content); return m.at(-1)!.role === 'tool' ? say('Kart hazır.') : call('propose_job', { title: 'T', task: 'G' }) }, {
+      skills: (g) => { group = g; return [`beceri-${g}`] },
+      specialists: [{ id: 'u1', name: 'Uzman Bir', role: 'r', department }, { id: 'u2', name: 'Başka Uzman', role: 'r', department: 'yok' }],
+      startJob: (_o, _t, _task, d) => { assert.equal(d, department); return { id: 'is-1', status: 'queued', createdAt: '' } as Job },
+    })
+    e.write(room, 'merhaba')
+    await e.quiet(room)
+    assert.deepEqual(e.list(room).map((m) => m.from), ['user', lead.id, lead.id])
+    assert.equal(e.list(lead.id).length, 0)
+    assert.equal(group, department)
+    assert.ok(system.includes(`Sen ${lead.name}.`) && system.includes(`${name} departmanının ortak sohbetindesin`) && system.includes(`beceri-${department}`))
+    assert.ok(system.includes('Uzman Bir') && !system.includes('Başka Uzman'))
+    assert.equal(await e.m.decide('a', room, e.list(room).find((m) => m.kind === 'proposal')!.id, true), true)
+    assert.equal(e.m.overview('a').jobs[0]!.chief, room)
+  }
+})
+
+test('departman sohbeti yeniden başlatmadan sonra okunur', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'mesaj-'))
+  const store = await MessengerStore.load(dir)
+  const e = engine(() => say('yanıt'), { store })
+  e.write('ekip-design', 'selam')
+  await e.quiet('ekip-design')
+  await store.flush()
+  assert.deepEqual((await MessengerStore.load(dir)).messages('a', 'ekip-design').map((m) => m.text), ['selam', 'yanıt'])
+})
+
+const writer: SpecialistEntry = { id: 'yazar', name: 'Metin yazarı', role: 'Metin', department: 'content', skills: ['blog-writing'], write: true, shell: false, web: false, body: 'ROL-YAZAR' }
+const checker: SpecialistEntry = { ...writer, id: 'denetci', name: 'Denetçi', write: false, body: 'ROL-DENETCI' }
+const isExpert = (m: ChatMessage[]) => /ROL-/.test(String(m[0]!.content))
+
+/** Departman sohbetinden işi açar ve bitmesini bekler. */
+async function teamJob(job: Reply, extra: object = {}, room = 'ekip-content') {
+  const a = await api((m, t) => (isJob(m) ? job(m, t) : m.at(-1)!.role === 'tool' ? say('Kart hazır.') : call('propose_job', { title: 'Yazı', task: 'Yazı yaz' })), { specialists: [writer, checker], ...extra })
+  await a.json('POST', `/api/messenger/chats/${room}`, { text: 'yaz', id: randomUUID() })
+  await until(async () => (await a.chat(room)).at(-1)?.text === 'Kart hazır.')
+  await a.json('POST', `/api/messenger/chats/${room}`, { text: 'başla', id: randomUUID() })
+  await until(async () => (await a.chat(room)).some((m) => m.kind === 'job'))
+  const list = await a.chat(room)
+  const sub = (await a.store.subscribe(list.at(-1)!.jobId!, () => {}))!
+  sub.unsubscribe()
+  return { ...a, list, past: sub.past as JobEvent[], job: (await a.store.get(list.at(-1)!.jobId!))! }
+}
+
+test('uzman yalnız işin alt adımı olarak konuşur; sohbetteki her uzmanın iş kaydında karşılığı var', async () => {
+  const tools: Record<string, string[]> = {}
+  const r = await teamJob((m, t) => {
+    if (isExpert(m)) {
+      tools[String(m[0]!.content).match(/ROL-\w+/)![0]] = t
+      if (/ROL-YAZAR/.test(String(m[0]!.content)) && m.at(-1)!.role !== 'tool') return call('write_file', { path: 'yazi.md', content: 'metin' })
+      return say(/ROL-YAZAR/.test(String(m[0]!.content)) ? 'Yazdım: yazi.md' : 'Denetledim')
+    }
+    const done = m.filter((x) => x.role === 'tool').length
+    return done === 0 ? call('ask_specialist', { specialist: 'yazar', task: 'Metni yaz' }) : done === 1 ? call('ask_specialist', { specialist: 'denetci', task: 'Denetle' }) : say('Şefin raporu')
+  })
+  assert.deepEqual(r.list.filter((m) => m.kind === 'specialist' || m.kind === 'job').map((m) => [m.from, m.text]), [['yazar', 'Yazdım: yazi.md'], ['denetci', 'Denetledim'], ['spark', 'Şefin raporu']])
+  assert.deepEqual(r.list.at(-1)!.files, ['yazi.md'])
+  const events = r.past.filter((e) => e.type === 'specialist')
+  assert.deepEqual(events.map((e) => [e.id, e.state]), [['yazar', 'started'], ['yazar', 'done'], ['denetci', 'started'], ['denetci', 'done']])
+  for (const m of r.list.filter((x) => x.kind === 'specialist')) assert.ok(events.some((e) => e.id === m.from && e.state === 'done' && e.text === m.text))
+  assert.ok(tools['ROL-YAZAR']!.includes('write_file') && !tools['ROL-DENETCI']!.includes('write_file'))
+  for (const t of Object.values(tools)) for (const no of ['ask_specialist', 'update_plan', 'run_script', 'open_url']) assert.ok(!t.includes(no), no)
+  // Uzmanların model çağrıları işin toplamına girer: şef 3, yazar 2, denetçi 1.
+  assert.equal(r.job.usage.promptTokens, 6)
+  assert.equal(r.job.department, 'content')
+  const over = (await (await r.json('GET', '/api/messenger')).json()) as MessengerOverview
+  assert.equal(over.jobs[0]!.working, undefined)
+  assert.deepEqual(over.specialists.map((s) => Object.keys(s).sort()), [['department', 'id', 'name', 'role'], ['department', 'id', 'name', 'role']])
+})
+
+test('bitiremeyen uzman bitirdi görünmez; onay isteği uzmandan da kullanıcıya gelir', async () => {
+  const r = await teamJob((m) => {
+    if (isExpert(m)) return { ...say(''), content: null }
+    return m.at(-1)!.role === 'tool' ? say(String(m.at(-1)!.content).startsWith('HATA') ? 'Uzman bitiremedi' : 'yanlış') : call('ask_specialist', { specialist: 'yazar', task: 'x' })
+  })
+  assert.deepEqual(r.list.filter((m) => m.kind === 'specialist').map((m) => m.jobStatus), ['failed'])
+  assert.equal(r.list.at(-1)!.text, 'Uzman bitiremedi')
+
+  const a = await api((m) => {
+    if (isExpert(m)) return m.at(-1)!.role === 'tool' ? say(String(m.at(-1)!.content).slice(0, 10)) : call('request_approval', { action: 'Yayınla', reason: 'hazır' })
+    if (isJob(m)) return m.at(-1)!.role === 'tool' ? say('bitti') : call('ask_specialist', { specialist: 'yazar', task: 'x' })
+    return m.at(-1)!.role === 'tool' ? say('Kart hazır.') : call('propose_job', { title: 'Y', task: 'Y' })
+  }, { specialists: [writer] })
+  const room = 'ekip-content'
+  await a.json('POST', `/api/messenger/chats/${room}`, { text: 'yaz', id: randomUUID() })
+  await until(async () => (await a.chat(room)).at(-1)?.text === 'Kart hazır.')
+  await a.json('POST', `/api/messenger/chats/${room}`, { text: 'başla', id: randomUUID() })
+  await until(async () => (await a.chat(room)).some((m) => m.kind === 'approval'))
+  const over = (await (await a.json('GET', '/api/messenger')).json()) as MessengerOverview
+  assert.equal(over.jobs[0]!.working, 'yazar')
+  await a.json('POST', `/api/approvals/${(await a.chat(room)).find((m) => m.kind === 'approval')!.approval!.id}`, { approved: false })
+  await until(async () => (await a.chat(room)).some((m) => m.kind === 'job'))
+  assert.match((await a.chat(room)).find((m) => m.kind === 'specialist')!.text, /^REDDEDİLDİ/)
+})
+
+test('uzman işin harcama tavanını aşamaz', async () => {
+  let expert = 0
+  const r = await teamJob((m) => {
+    if (isExpert(m)) { expert++; return { ...call('read_file', { path: 'yok.md' }), promptTokens: 40 } }
+    return m.at(-1)!.role === 'tool' ? { ...call('read_file', { path: 'yok.md' }), promptTokens: 10 } : { ...call('ask_specialist', { specialist: 'yazar', task: 'x' }), promptTokens: 10 }
+  }, { tokenBudget: 100 })
+  assert.equal(expert, 3)
+  assert.equal(r.list.at(-1)!.jobStatus, 'failed')
+  assert.equal(r.list.find((m) => m.kind === 'specialist')!.jobStatus, 'failed')
+})
+
+test('bire bir sohbetten açılan iş uzman çalıştırmaz', async () => {
+  let tools: string[] = []
+  const r = await teamJob((_m, t) => { tools = t; return say('bitti') }, {}, 'spark')
+  assert.ok(!tools.includes('ask_specialist'))
+  assert.equal(r.job.department, null)
 })

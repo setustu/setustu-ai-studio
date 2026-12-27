@@ -1,5 +1,5 @@
 // Şefin sohbetteki sistem metni. Değişmeyen kısım önce gelir (istem önbelleği); her yanıtta güncel hâliyle yenilenir.
-import { CHIEFS, type Chief } from '@setustu/shared'
+import { CHIEFS, DEPARTMENTS, type Chief, type Specialist } from '@setustu/shared'
 import { HONESTY, WRITING } from '@setustu/agent'
 
 const RULES = `Setüstü AI Studio'nun mesajlaşma uygulamasında, kullanıcının telefonunda onunla yazışıyorsun.
@@ -38,7 +38,14 @@ const line = (c: Chief) => `- ${c.name} (${c.id}): ${c.role}. ${c.area}.`
 export const canHandOver = (c: Chief): boolean => c.group === null
 export const canPropose = (c: Chief): boolean => c.id !== 'cin'
 
-export function persona(c: Chief, skills: string[]): string {
+const TEAM = (department: string, team: Specialist[]) => `Şu an ${DEPARTMENTS[department]} departmanının ortak sohbetindesin ve departman adına sen yanıtlıyorsun.
+${team.length ? `Uzmanların:
+${team.map((s) => `- ${s.name}: ${s.role}`).join('\n')}
+- Uzmanlar yalnız iş başlayınca çalışır ve raporlarını bu sohbete kendileri yazar. Onların yerine konuşma, söz ya da sonuç uydurma, "bakıyor" deme.
+- Kullanıcı bir uzmana seslenirse ya da iş onun alanıysa propose_job ile öner; task alanında hangi uzmanın hangi parçayı yapacağını yaz.` : ''}`
+
+/** department: yanıt bire bir sohbette değil, departmanın ortak sohbetinde yazılıyor. */
+export function persona(c: Chief, skills: string[], department: string | null = null, team: Specialist[] = []): string {
   return [
     `Sen ${c.name}. Görevin: ${c.role}.`,
     RULES,
@@ -46,6 +53,7 @@ export function persona(c: Chief, skills: string[]): string {
     ...(canHandOver(c) ? [HAND_OVER] : []),
     ...(canPropose(c) ? [JOB] : []),
     REMIND,
+    ...(department ? [TEAM(department, team)] : []),
     `Ekip arkadaşların:\n${CHIEFS.filter((x) => x.id !== c.id).map(line).join('\n')}${canHandOver(c) ? '' : '\nİstek senin alanında değilse iş önerme. Kendi gözünden bir iki cümle fikir ver, sonra bu işin kimin alanı olduğunu adıyla söyle ve ona yazmasını öner. Kullanıcı yine de senden isterse yap.'}`,
     ...(skills.length ? [`Açtığın işlerde kullanılabilen departman becerileri: ${skills.join(', ')}.`] : []),
     HONESTY,

@@ -10,7 +10,7 @@ export function GET() {
     id: '/mesajlar',
     name: MESSENGER_NAME,
     short_name: MESSENGER_NAME,
-    description: 'Setüstü AI Studio şefleriyle yazışma',
+    description: 'Setüstü AI Studio ekip liderleriyle yazışma',
     lang: 'tr',
     start_url: '/mesajlar',
     scope: '/',

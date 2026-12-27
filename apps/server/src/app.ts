@@ -10,8 +10,8 @@ import { extname, join } from 'node:path'
 import { Hono, type Context } from 'hono'
 import { cors } from 'hono/cors'
 import { streamSSE } from 'hono/streaming'
-import { CHIEFS, BlogTopicInput, BlogUpdate, MailAlerts, MailTest, MailUpdate, NewsRunRequest, NewsUpdate, SocialAccountInput, SocialAccountUpdate, SOCIAL_PLATFORM_LABEL, VIDEO_PLATFORMS, type SocialAccountRecord, ApprovalDecision, BilgeFeedbackInput, BilgeTranslateRequest, BrowserAction, BrowseRequest, CreateJobRequest, RegisterWorkspaces, SetPermission, CreateProject, SendMessageRequest, SettingsUpdate, UpdateJobRequest, UpdateProject, UpdateSchedule, ScheduleInput, ModelName, type Schedule, type ModelList, type OpenrouterModel, type JobEvent, type JobMode, type Tier } from '@setustu/shared'
-import type { Registry } from '@setustu/skills'
+import { CHIEFS, BlogTopicInput, BlogUpdate, MailAlerts, MailTest, MailUpdate, NewsRunRequest, NewsUpdate, SocialAccountInput, SocialAccountUpdate, SOCIAL_PLATFORM_LABEL, VIDEO_PLATFORMS, type SocialAccountRecord, ApprovalDecision, BilgeFeedbackInput, BilgeTranslateRequest, BrowserAction, BrowseRequest, CreateJobRequest, RegisterWorkspaces, SetPermission, CreateProject, SendMessageRequest, SettingsUpdate, UpdateJobRequest, UpdateProject, UpdateSchedule, ScheduleInput, ModelName, type Schedule, type ModelList, type OpenrouterModel, type JobEvent, type JobMode, type Tier, type Usage } from '@setustu/shared'
+import type { Registry, SpecialistEntry } from '@setustu/skills'
 import { getConnInfo } from '@hono/node-server/conninfo'
 import type { DesktopBrowsers } from './desktop.ts'
 import { browserSession, browserTools } from './browser-tools.ts'
@@ -46,6 +46,7 @@ import { LOCAL_PREFIX, localModelFetch, workspacePrompt, workspaceTools, type Lo
 import { indexJob, recallBlock, type SearchIndex } from './recall.ts'
 import { JobStore, TERMINAL } from './jobs.ts'
 import { Messenger } from './messenger/engine.ts'
+import { departmentPrompt, specialistTool } from './specialists.ts'
 import { messengerRoutes } from './messenger/routes.ts'
 import { MessengerStore } from './messenger/store.ts'
 import { Notifier, NotifyStore } from './messenger/notify.ts'
@@ -87,6 +88,8 @@ export interface Deps {
   social?: SocialStore
   /** Şeflerle yazışmalar; verilmezse bellekte. */
   messenger?: MessengerStore
+  /** Departmanların uzman ajanları; departman sohbetinden açılan işte çalışır. */
+  specialists?: SpecialistEntry[]
   /** Bildirim abonelikleri ve tercihler; verilmezse bellekte. */
   notify?: NotifyStore
   /** Mesajlaşmanın ayrı adresi, ör. https://mesaj.ornek.com. Yalnız mesajlaşma ve giriş sayfasını açar. */
@@ -486,21 +489,38 @@ const ASK_TOOLS = new Set(['write_file', 'generate_image', 'upscale_image', 'run
         const history = s.history ?? (await d.persistence?.loadHistory(id))
         const owner = jobOwner(id)
         if (history?.[0]?.role === 'system') history[0] = { role: 'system', content: withMemory(history[0].content, owner) }
+        const requiresApproval = (t: { name: string; needsApproval?: boolean }) => needsAsk(id, t)
+        const approve = (a: Parameters<typeof describeAsk>[0]) => {
+          const { action, reason } = describeAsk(a, id)
+          return store.askApproval(id, action, reason)
+        }
+        const tools = toolsFor(id, mode, dir)
+        const department = mode === 'work' ? store.peek(id)?.department : null
+        const team = department ? (d.specialists ?? []).filter((x) => x.department === department) : []
+        let used: Usage = { promptTokens: 0, completionTokens: 0, costUsd: 0 }
+        if (team.length) {
+          tools.push(specialistTool({
+            team, registry: d.registry, tools: [...tools], emit: (e) => store.emit(id, e),
+            run: { model: modelFor(id), tier, requiresApproval, approve, signal: s.controller!.signal, compact: d.compact ?? COMPACT, ...(budget().maxSteps ? { maxSteps: budget().maxSteps! } : {}) },
+            left: () => {
+              const b = budget()
+              return { tokenBudget: b.tokenBudget - used.promptTokens - used.completionTokens, ...(b.budgetUsd !== undefined && used.costUsd !== null ? { budgetUsd: b.budgetUsd - used.costUsd } : {}) }
+            },
+          }))
+        }
         const r = await runAgent({
           task,
           ...(images.length ? { images } : {}),
           tier,
-          system: withMemory(system ?? (mode === 'chat' ? chatPrompt() : systemPrompt(d.registry.list())), owner),
+          system: withMemory(system ?? (mode === 'chat' ? chatPrompt() : department ? departmentPrompt(d.registry, department, team) : systemPrompt(d.registry.list())), owner),
           ...(recall ? { recall: (q: string) => recall(q, id) } : {}),
           ...(history?.length ? { history } : {}),
           model: modelFor(id),
-          tools: toolsFor(id, mode, dir),
-          requiresApproval: (t) => needsAsk(id, t),
-          approve: (a) => {
-            const { action, reason } = describeAsk(a, id)
-            return store.askApproval(id, action, reason)
+          tools, requiresApproval, approve,
+          onEvent: (e) => {
+            if (e.type === 'usage') used = e.usage
+            emitWithMemory(id, e)
           },
-          onEvent: (e) => emitWithMemory(id, e),
           drainInbox: () => s.inbox.splice(0),
           signal: s.controller!.signal,
           compact: d.compact ?? COMPACT,
@@ -560,8 +580,9 @@ const ASK_TOOLS = new Set(['write_file', 'generate_image', 'upscale_image', 'run
     store: d.messenger ?? MessengerStore.memory(),
     model: d.model,
     skills: (group) => d.registry.list().filter((s) => s.group.replace(/^setustu-ai-/, '') === group).map((s) => s.name),
-    startJob: (owner, title, task) => {
-      const job = store.create(task, 'd', 'work', null, 'auto', null, owner)
+    specialists: (d.specialists ?? []).map(({ id, name, role, department }) => ({ id, name, role, department })),
+    startJob: (owner, title, task, department) => {
+      const job = store.create(task, 'd', 'work', null, 'auto', null, owner, null, department)
       store.update(job.id, { title: title.slice(0, 200) })
       store.emit(job.id, { type: 'user_message', content: task })
       run(job.id, task, 'd', 'work')

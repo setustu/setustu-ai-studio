@@ -60,6 +60,7 @@ alter table jobs add column if not exists workspace_id text;
 alter table jobs add column if not exists owner_id text;
 alter table jobs add column if not exists title text;
 alter table jobs add column if not exists model text;
+alter table jobs add column if not exists department text;
 create index if not exists jobs_owner on jobs (owner_id, created_at desc);
 `
 
@@ -78,6 +79,7 @@ interface JobRow {
   owner_id?: string | null
   title?: string | null
   model?: string | null
+  department?: string | null
   status: Job['status']
   created_at: Date
   prompt_tokens: number
@@ -89,8 +91,8 @@ export function pgPersistence(sql: postgres.Sql): Persistence {
   return {
     async saveJob(j) {
       await sql`
-        insert into jobs (id, task, title, tier, model, mode, permission, project_id, workspace_id, owner_id, status, created_at, prompt_tokens, completion_tokens, cost_usd)
-        values (${j.id}, ${j.task}, ${j.title}, ${j.tier}, ${j.model}, ${j.mode}, ${j.permission}, ${j.projectId}, ${j.workspaceId}, ${j.ownerId}, ${j.status}, ${j.createdAt},
+        insert into jobs (id, task, title, tier, model, mode, permission, project_id, workspace_id, owner_id, department, status, created_at, prompt_tokens, completion_tokens, cost_usd)
+        values (${j.id}, ${j.task}, ${j.title}, ${j.tier}, ${j.model}, ${j.mode}, ${j.permission}, ${j.projectId}, ${j.workspaceId}, ${j.ownerId}, ${j.department}, ${j.status}, ${j.createdAt},
                 ${j.usage.promptTokens}, ${j.usage.completionTokens}, ${j.usage.costUsd})
         on conflict (id) do update set
           title = excluded.title, tier = excluded.tier, model = excluded.model,
@@ -158,6 +160,7 @@ function toJob(r: JobRow): Job {
     projectId: r.project_id ?? null,
     workspaceId: r.workspace_id ?? null,
     ownerId: r.owner_id ?? null,
+    department: r.department ?? null,
     status: r.status,
     createdAt: r.created_at.toISOString(),
     usage: { promptTokens: r.prompt_tokens, completionTokens: r.completion_tokens, costUsd: r.cost_usd === null ? null : Number(r.cost_usd) },

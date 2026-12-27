@@ -2,7 +2,7 @@
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { serve } from '@hono/node-server'
-import { loadRegistry } from '@setustu/skills'
+import { loadRegistry, loadSpecialists } from '@setustu/skills'
 import { dockerSandbox, socketSandbox } from '@setustu/agent'
 import postgres from 'postgres'
 import { createApp } from './app.ts'
@@ -45,7 +45,8 @@ if (!settings.get().gatewayKey) {
   console.warn('Ağ geçidi anahtarı yok: işler çalışmaz. Arayüzde Ayarlar > Model bağlantısı ya da apps/server/.env içindeki GATEWAY_KEY.')
 }
 
-const registry = await loadRegistry(env.SKILLS_ROOT ?? here('../../../../'))
+const skillsRoot = env.SKILLS_ROOT ?? here('../../../../')
+const [registry, specialists] = await Promise.all([loadRegistry(skillsRoot), loadSpecialists(skillsRoot)])
 
 // DATABASE_URL verilirse işler Postgres'te kalıcı; verilmezse bellek içi (yalnız geliştirme).
 let persistence: Persistence | undefined
@@ -140,6 +141,7 @@ const { app, scheduler, newsRunner, blogRunner, watcher, messengerTick } = creat
   desktop,
   ...(persistence ? { persistence } : {}),
   registry,
+  specialists,
   model: settingsModel(settings),
   settings,
   sandbox: env.SANDBOX_SOCKET
@@ -168,7 +170,7 @@ const port = Number(env.PORT ?? 8787)
 // Konteynerde 0.0.0.0 (yalnız iç Docker ağına açık, dışarıya kapı yayımlanmaz); başka her yerde yerel.
 const host = env.HOST ?? '127.0.0.1'
 serve({ fetch: app.fetch, hostname: host, port }, () => {
-  console.log(`Setüstü AI Studio sunucusu http://${host}:${port} (${registry.list().length} skill)`)
+  console.log(`Setüstü AI Studio sunucusu http://${host}:${port} (${registry.list().length} skill, ${specialists.length} uzman)`)
 })
 
 // Zamanlanmış görevler: vadesi gelenler en çok 20 saniye gecikmeyle başlar.

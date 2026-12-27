@@ -29,7 +29,7 @@ export function ChiefCard({ chief, role }: { chief: Chief; role: string }) {
             </div>
           ))}
         </dl>
-        <p className="text-xs text-muted-foreground">Şefler kurgusal karakterlerdir. İşi ajan yapar, kararı siz verirsiniz.</p>
+        <p className="text-xs text-muted-foreground">Ekip liderleri kurgusal karakterlerdir. İşi ajan yapar, kararı siz verirsiniz.</p>
       </div>
     </section>
   )

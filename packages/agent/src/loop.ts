@@ -4,8 +4,8 @@ import type { JobEvent, Tier, Usage } from '@setustu/shared'
 import { ModelError, type ChatMessage, type ImagePart, type ModelClient, type ToolSpec } from './model.ts'
 import { compactHistory, type CompactOptions } from './compact.ts'
 
-/** Araç sonucu: düz metin ya da modelin göreceği görsellerle metin. */
-export interface ToolOutput { text: string; images?: ImagePart[] }
+/** Araç sonucu: düz metin ya da modelin göreceği görsellerle metin. usage: aracın kendi model çağrıları, işin toplamına ve tavanına eklenir. */
+export interface ToolOutput { text: string; images?: ImagePart[]; usage?: Usage }
 
 export interface Tool extends ToolSpec {
   /** true ise araç çalışmadan önce kullanıcı onayı istenir. */
@@ -169,7 +169,14 @@ export async function runAgent(o: RunOptions): Promise<RunResult> {
       const out = o.signal?.aborted
         ? 'DURDURULDU: kullanıcı işi durdurdu.'
         : await runTool(o, byName.get(call.name), call.name, call.arguments)
-      const { text: content, images } = typeof out === 'string' ? { text: out, images: undefined } : out
+      const { text: content, images, usage: extra } = typeof out === 'string' ? { text: out, images: undefined, usage: undefined } : out
+      if (extra) {
+        usage.promptTokens += extra.promptTokens
+        usage.completionTokens += extra.completionTokens
+        if (extra.costUsd === null) costKnown = false
+        else usage.costUsd = (usage.costUsd ?? 0) + extra.costUsd
+        o.onEvent({ type: 'usage', usage: report() })
+      }
       messages.push({ role: 'tool', tool_call_id: call.id, content, ...(images?.length ? { images } : {}) })
       o.onEvent({ type: 'message', role: 'tool', content: content.slice(0, 4000) })
     }

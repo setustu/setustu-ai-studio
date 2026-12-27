@@ -46,7 +46,7 @@ export class JobStore {
     r.writes = r.writes.then(() => write(p)).catch(this.onWriteError)
   }
 
-  create(task: string, tier: Job['tier'], mode: Job['mode'] = 'work', projectId: string | null = null, permission: Job['permission'] = 'auto', workspaceId: string | null = null, ownerId: string | null = null, model: string | null = null): Job {
+  create(task: string, tier: Job['tier'], mode: Job['mode'] = 'work', projectId: string | null = null, permission: Job['permission'] = 'auto', workspaceId: string | null = null, ownerId: string | null = null, model: string | null = null, department: string | null = null): Job {
     const job: Job = {
       id: randomUUID(),
       task,
@@ -58,6 +58,7 @@ export class JobStore {
       workspaceId,
       permission,
       ownerId,
+      department,
       status: 'queued',
       createdAt: new Date().toISOString(),
       usage: { promptTokens: 0, completionTokens: 0, costUsd: 0 },

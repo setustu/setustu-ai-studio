@@ -4,7 +4,7 @@ import { Markdown } from './markdown'
 import { useState } from 'react'
 import {
   AlertTriangle, BookOpen, Brain, Check, CheckCircle2, ChevronRight, Circle, Copy, FileText, Loader2, Pencil, ShieldAlert, ShieldCheck,
-  Sparkles, Terminal, X,
+  Sparkles, Terminal, UserRound, X,
 } from 'lucide-react'
 import type { ApprovalRequest, PlanItem } from '@setustu/shared'
 import { Badge } from '@/components/ui/badge'
@@ -254,6 +254,18 @@ export function Feed({ feed, onOpenFile, onDecide, deciding, onEdit, fileUrl }: 
               {it.removed.length > 0 && <>Hafızadan silindi: {it.removed.join(' · ')}</>}
             </span>
           </a>
+        ) })
+        break
+      case 'specialist':
+        blocks.push({ key: it.id, node: (
+          <details className="group ml-9 rounded-lg border px-3 py-2 text-sm">
+            <summary className="flex cursor-pointer list-none items-center gap-2 [&::-webkit-details-marker]:hidden">
+              <UserRound className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+              <span className="min-w-0 flex-1"><span className="font-medium">{it.name}</span> {it.state === 'started' ? 'görevi aldı' : it.state === 'done' ? 'raporunu verdi' : 'işini bitiremedi'}</span>
+              <ChevronRight className="size-4 shrink-0 text-muted-foreground group-open:rotate-90" aria-hidden />
+            </summary>
+            <Markdown text={it.text} className="mt-2 text-sm" />
+          </details>
         ) })
         break
       case 'compacted':
