@@ -8,9 +8,9 @@ import { Input } from '@/components/ui/input'
 import { api } from '@/lib/api'
 import { cn } from '@/lib/utils'
 
-type Msg = { ok: boolean; text: string } | null
-const Status = ({ msg }: { msg: Msg }) => msg && <span role="status" className={cn('text-xs', msg.ok ? 'text-success' : 'text-destructive')}>{msg.text}</span>
-const Field = ({ id, label, hint, children }: { id: string; label: string; hint?: string; children: ReactNode }) => (
+export type Msg = { ok: boolean; text: string } | null
+export const Status = ({ msg }: { msg: Msg }) => msg && <span role="status" className={cn('text-xs', msg.ok ? 'text-success' : 'text-destructive')}>{msg.text}</span>
+export const Field = ({ id, label, hint, children }: { id: string; label: string; hint?: string; children: ReactNode }) => (
   <div className="grid content-start gap-1.5"><label htmlFor={id} className="text-sm font-medium">{label}</label>{children}{hint && <p className="text-xs text-muted-foreground">{hint}</p>}</div>
 )
 

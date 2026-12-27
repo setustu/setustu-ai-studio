@@ -25,6 +25,7 @@ import { MemoryPanel } from './memory-panel'
 import { AppUpdatePanel } from './app-update'
 import { AccountsPanel } from './accounts-panel'
 import { LocalModelsPanel } from './local-models'
+import { InboxPanel } from './inbox-panel'
 import { MailPanel } from './mail-panel'
 import { OpenrouterPanel } from './openrouter-panel'
 import { forgetModels } from './composer'
@@ -34,7 +35,7 @@ import { ResizableSidebarProvider } from './resize'
 import { AppSidebar } from './sidebar'
 
 /** Tüm kullanıcıları etkileyen bölümler: yalnız yönetici görür. */
-const ADMIN_SECTIONS = new Set(['hesaplar', 'baglanti', 'openrouter', 'eposta', 'katmanlar', 'sinirlar', 'kullanicilar', 'yedekler'])
+const ADMIN_SECTIONS = new Set(['hesaplar', 'baglanti', 'openrouter', 'eposta', 'kutular', 'katmanlar', 'sinirlar', 'kullanicilar', 'yedekler'])
 
 const SECTIONS = [
   { id: 'hesabim', label: 'Hesabım' },
@@ -44,6 +45,7 @@ const SECTIONS = [
   { id: 'baglanti', label: 'Model bağlantısı' },
   { id: 'openrouter', label: 'OpenRouter' },
   { id: 'eposta', label: 'E-posta' },
+  { id: 'kutular', label: 'Posta kutuları' },
   { id: 'katmanlar', label: 'Model katmanları' },
   { id: 'sinirlar', label: 'Çalışma sınırları' },
   { id: 'yerel-modeller', label: 'Yerel modeller' },
@@ -367,6 +369,10 @@ export function SettingsApp() {
 
                 <Section id="eposta" title="E-posta" description="Studio’nun e-postaları bu SMTP hesabından gönderilir. Haftalık blog konuları da buradan gider.">
                   <MailPanel />
+                </Section>
+
+                <Section id="kutular" title="Posta kutuları" description="Set bu kutulara gelen mailleri okur ve SetMessenger’da yalnız size yazar. Her sabah 09.00’da kalanların özeti gelir.">
+                  <InboxPanel />
                 </Section>
 
                 <Section id="katmanlar" title="Model katmanları" description="İş başlatırken seçilen katmanın ağ geçidinde hangi modele gideceği.">

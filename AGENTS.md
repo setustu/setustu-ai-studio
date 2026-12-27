@@ -33,4 +33,6 @@ pnpm test
 
 ## E-posta
 - Studio'nun bütün e-postaları tek hesaptan gider: Ayarlar > E-posta. Göndermek için yalnız `sendMail` (`apps/server/src/mail/mailer.ts`) kullanılır; ayrı SMTP ayarı, ortam değişkeni ya da ikinci gönderim yolu eklenmez.
+- Tek istisna Set'in posta kutusudur (Ayarlar > Posta kutuları, ADR 0008): `sendReply` yalnız kullanıcının kartta onayladığı yanıtı, o kutunun hesabıyla ve mailin yanıt adresine gönderir. İzlenen kutudan hiçbir şey gönderilmez.
+- Gelen kutusu salt okunur açılır (`EXAMINE`, `BODY.PEEK`). Mailin ham metni araçlı bir model çağrısına girmez; sohbete temizlenmiş özet geçer.
 - Yeni e-posta: `mail/templates/<ad>.hbs` ve `<ad>.txt.hbs`, `mailer.ts` içinde `Templates` ile `META` satırı. Logolu ortak düzen kendiliğinden eklenir.

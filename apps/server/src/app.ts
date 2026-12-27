@@ -38,6 +38,9 @@ import {
 import { imageFinisher, imagePreview, logoKind } from './finish-image.ts'
 import { extractMemory, memoryPrompt, type MemoryStore, type NewFact } from './memory.ts'
 import { CompanyStore } from './company.ts'
+import { Inbox, type MailLink } from './inbox/inbox.ts'
+import { inboxRoutes } from './inbox/routes.ts'
+import { InboxStore } from './inbox/store.ts'
 import { SetprojectData } from './setproject-data.ts'
 import { memoryFromWords } from './memory-check.ts'
 import { authRoutes, isHost, requireAuth, type AuthOptions } from './auth.ts'
@@ -47,7 +50,7 @@ import { upscaleTool } from './upscale-tool.ts'
 import { LOCAL_PREFIX, localModelFetch, workspacePrompt, workspaceTools, type LocalWorkspaces } from './workspaces.ts'
 import { indexJob, recallBlock, type SearchIndex } from './recall.ts'
 import { JobStore, TERMINAL } from './jobs.ts'
-import { Messenger } from './messenger/engine.ts'
+import { MAIL_CHIEF, Messenger } from './messenger/engine.ts'
 import { departmentPrompt, specialistTool } from './specialists.ts'
 import { messengerRoutes } from './messenger/routes.ts'
 import { MessengerStore } from './messenger/store.ts'
@@ -92,6 +95,10 @@ export interface Deps {
   messenger?: MessengerStore
   /** Kullanıcının yazdığı şirket bilgileri; verilmezse bellekte. */
   company?: CompanyStore
+  /** Set'in okuduğu posta kutuları; verilmezse bellekte. */
+  inbox?: InboxStore
+  /** Posta sunucusu bağlantısı; yalnız denemede değiştirilir. */
+  mailLink?: Partial<MailLink>
   /** Departmanların uzman ajanları; departman sohbetinden açılan işte çalışır. */
   specialists?: SpecialistEntry[]
   /** Bildirim abonelikleri ve tercihler; verilmezse bellekte. */
@@ -581,7 +588,18 @@ const ASK_TOOLS = new Set(['write_file', 'generate_image', 'upscale_image', 'run
   })
   /** Kullanıcı yazmadan olanlar: hatırlatma, günlük özet, sessiz saatin bitişi. */
   const messengerTick = async () => { messenger.tick(exists); await notifier.tick() }
+  const inboxTick = () => inbox.tick(exists)
+  const inbox: Inbox = new Inbox({
+    store: d.inbox ?? InboxStore.memory(),
+    model: d.model,
+    company: (owner) => company.get(owner),
+    post: (owner, mail, unasked) => messenger.postMail(owner, mail, unasked),
+    previous: (owner, item) => messenger.mailBody(owner, item),
+    say: (owner, text) => messenger.say(owner, MAIL_CHIEF, text),
+    ...(d.mailLink ? { link: d.mailLink } : {}),
+  })
   const messenger: Messenger = new Messenger({
+    mail: inbox,
     notifier,
     store: d.messenger ?? MessengerStore.memory(),
     model: d.model,
@@ -635,6 +653,8 @@ const ASK_TOOLS = new Set(['write_file', 'generate_image', 'upscale_image', 'run
   })
 
   messengerRoutes(app, messenger, (c) => me(c).id, { notifier, auth: d.auth?.store, studioUrl: d.publicUrl ?? null, pingMs: PING_MS })
+
+  inboxRoutes(app, inbox, (c) => me(c).id, async (c, next) => (isAdmin(c) ? next() : adminOnly(c)))
 
   app.get('/api/health', (c) => c.json({ ok: true, skills: d.registry.list().length }))
 
@@ -1646,5 +1666,5 @@ const ASK_TOOLS = new Set(['write_file', 'generate_image', 'upscale_image', 'run
     return c.body(md, 200, { 'content-type': 'text/markdown; charset=utf-8', 'content-disposition': 'attachment; filename="bilge-geri-bildirim.md"' })
   })
 
-  return { app, store, scheduler, newsRunner, blogRunner, watcher, messengerTick }
+  return { app, store, scheduler, newsRunner, blogRunner, watcher, messengerTick, inboxTick }
 }

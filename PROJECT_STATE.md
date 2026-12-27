@@ -1,6 +1,16 @@
 # Proje Durumu
 
-## proje.setustu.com bağlantısı: ekip liderleri şirket verisini okur (2026-12-27) · commit edildi, yayımlanmadı
+## Set'in posta kutuları (2026-12-27) · yazıldı, commit edilmedi, yayımlanmadı
+- Kullanıcı isteği: Set `set@setustu.com` adresine gelen mailleri onayla yanıtlasın, `hello@setustu.com` kutusundaki önemli mailleri haber versin. Karar ve kurallar: `docs/adr/0008-posta-kutulari.md`.
+- Yeni: `apps/server/src/inbox/` (süzgeç, IMAP, kayıt, akış, uçlar ve testleri), `apps/web/components/messenger/mail-card.tsx`, `apps/web/components/studio/inbox-panel.tsx`. Değişen: `mail/mailer.ts` (`sendReply`), `messenger/{engine,store}.ts`, `app.ts`, `main.ts`, `packages/shared/src/{messenger,client}.ts`, `chat.tsx`, `state.ts`, `settings-app.tsx`, `mail-panel.tsx`, `AGENTS.md`. Yeni paketler: `imapflow`, `mailparser`.
+- Doğrulamalar: tsc (shared, server, web, cli, desktop) temiz; sunucu 259 geçti (5 Postgres testi atlandı), web 29, shared 4. Dışa aktarım derlendi, sunucu paketi derlenip açıldı ve kutu bağladı.
+- Yerelde uydurma maillerle, sahte IMAP ve yerel SMTP yakalayıcısıyla denendi: kutu ekleme, yanlış şifre, yanıt kartı, düzeltme, gönderme, haber kartı, taslak, özet; 390 ve 1235 genişlikte. İzlenen kutuya yalnız okuma komutları gitti.
+- Gerçek modelle uydurma mailler: 15 çağrı, yaklaşık 25 bin giriş tokenı. Yönlendirme maili karta düşmedi. İlk taslaklarda "ekibe ilettik" ve addan cinsiyet tahmini görüldü; talimat düzeltilince üç mailde yinelenmedi.
+- Denenmedi: gerçek Hostinger kutusu, canlı ortam, gerçek telefon, bildirim, Postgres.
+- Bilinen riskler: `pnpm audit`, `mailparser` üzerinden gelen `domutils` için 6 bulgu gösterir; açıklı HTML çevirisi kullanılmıyor. Süzgeç her gizli maili yakalayamayabilir.
+- Sıradaki adım: commit ve yayın onayı. Sonra kullanıcı `set@` kutusunu açar, iki kutunun şifresini Ayarlar > Posta kutuları'nda kendisi yazar. Sitenin gizlilik metnine mailin yapay zekâ servisine gittiği eklenmeli.
+
+## proje.setustu.com bağlantısı: ekip liderleri şirket verisini okur (2026-12-27) · canlıda, commit edildi
 - Kullanıcı isteği: ekip liderleri müşteri sayısı gibi bilgileri SETPROJECT'ten bilsin. Karar ve kurallar: `docs/adr/0007-uygulamalar-arasi-bilgi.md`.
 - Studio: `apps/server/src/setproject-data.ts` (yeni; anahtar, MCP istemcisi) ve testi, `auth.ts` (`?baglan=1`, `/api/setproject`), `app.ts`, `messenger/engine.ts`, `packages/shared/src/{schemas,client}.ts`, `apps/web/components/studio/setproject-field.tsx` (Studio Ayarlar > Hafıza ve Mesajlar > Ayarlar).
 - SETPROJECT tarafı ayrı depoda: `setustu-project`, dal `claude/studio-mcp`, `.claude/worktrees/studio-mcp`.
@@ -8,7 +18,8 @@
 - İki uygulama yerelde yan yana, uydurma verilerle denendi: bağlama, MFA, izin, dönüş, telefon genişliğinde ayar ve soru, bağlantıyı kaldırma (SETPROJECT'teki anahtar da silindi).
 - Gerçek modelle üç soru (5 çağrı, yaklaşık 41 bin giriş tokenı): müşteri sayısı ve proje durumları doğru geldi. Görev açma ve telefon isteğini yapamayacağını söyledi.
 - Denenmedi: canlı ortam, gerçek hesap, gerçek veri, toplantıda gerçek modelle okuma (sahte modelle test edildi).
-- Sıradaki adım: gönderme ve yayın onayı. Önce SETPROJECT yayımlanır; sonra kullanıcı bir kez "Bağla"ya basar.
+- Yayın: 27 Aralık, kullanıcı onayıyla; SETPROJECT `503046a`, Studio `6f9e567`. Geri dönüş imajı `setustu-studio:onceki-setproject-veri`.
+- Sıradaki adım: kullanıcı Studio > Ayarlar > Hafıza'da bir kez "Bağla"ya basar.
 
 ## Ajan mesajlaşma, 4. aşama: toplantılar, hafıza kartı, şirket bilgileri (2026-12-27) · canlıda, commit edildi
 - Toplantı: konu ve 2-5 ekip lideri. Açılışta herkes sırayla konuşur; sonra adı anılan, ad yoksa konuya en yakın kişi yanıtlar. "Herkes söz alsın" ve "Bitir" düğmeleri var. Bitince SetGenie özeti ve iş kartlarını yazar; iş yalnız "Başlat" ile açılır.

@@ -1,6 +1,6 @@
 # ADR 0007: Setüstü uygulamaları arasında bilgi alışverişi
 
-Durum: Kabul edildi (2026-12-27, kullanıcı kararı). Okuma bölümü yazıldı, yayımlanmadı.
+Durum: Kabul edildi (2026-12-27, kullanıcı kararı). Okuma bölümü 27 Aralık 2026'da yayımlandı (SETPROJECT 503046a, Studio 6f9e567).
 
 ## Bağlam
 

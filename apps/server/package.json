@@ -15,6 +15,8 @@
     "@setustu/skills": "workspace:*",
     "handlebars": "^4.7.10",
     "hono": "^5.0.3",
+    "imapflow": "2.15.2",
+    "mailparser": "3.15.10",
     "nodemailer": "^11.1.0",
     "playwright-core": "^1.66.0",
     "postgres": "^4.3.0"

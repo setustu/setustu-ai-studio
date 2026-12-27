@@ -49,19 +49,52 @@ function reason(e: unknown): string {
   return `E-posta gönderilemedi${responseCode ? ` (${responseCode})` : ''}.`
 }
 
-export async function sendMail<K extends keyof Templates>(s: SmtpSettings | undefined, to: string, name: K, data: Templates[K]): Promise<void> {
-  if (!s) throw new Error('E-posta ayarları girilmedi: Ayarlar > E-posta.')
-  const transport = nodemailer.createTransport({
+function connect(s: SmtpSettings) {
+  return nodemailer.createTransport({
     host: s.host, port: s.port, secure: s.port === 465,
     // 465 dışında STARTTLS zorunludur: şifre açık bağlantıdan gönderilmez.
     requireTLS: s.port !== 465 && !loopback(s.host),
     ...(s.user ? { auth: { user: s.user, pass: s.pass } } : {}),
     connectionTimeout: 15_000, greetingTimeout: 15_000, socketTimeout: 30_000,
   })
+}
+
+export async function sendMail<K extends keyof Templates>(s: SmtpSettings | undefined, to: string, name: K, data: Templates[K]): Promise<void> {
+  if (!s) throw new Error('E-posta ayarları girilmedi: Ayarlar > E-posta.')
+  const transport = connect(s)
   try {
     await transport.sendMail({
       from: { name: s.fromName, address: s.fromAddress }, to, ...renderMail(name, data),
       attachments: [{ filename: 'setustu.png', content: file('amblem.png'), contentType: 'image/png', cid: 'amblem', contentDisposition: 'inline' }],
     })
   } catch (e) { throw new Error(reason(e)) } finally { transport.close() }
+}
+
+/** Gönderim sırasında bağlantı koptu: ileti gitmiş de olabilir. Yeniden denenirse alıcıya iki kez ulaşabilir. */
+export class DeliveryUnsure extends Error {}
+
+export interface Reply { to: string; subject: string; text: string; inReplyTo: string; references: string[] }
+
+/** Set'in kendi kutusundan, kullanıcının kartta onayladığı yanıt (ADR 0008). Gönderilen iletinin kaynağını döndürür. */
+export async function sendReply(s: SmtpSettings, r: Reply): Promise<Buffer> {
+  const built = await nodemailer.createTransport({ streamTransport: true, buffer: true, newline: 'windows' }).sendMail({
+    from: { name: s.fromName, address: s.fromAddress }, to: { name: '', address: r.to }, subject: r.subject, text: r.text,
+    ...(r.inReplyTo ? { inReplyTo: r.inReplyTo, references: [...r.references, r.inReplyTo] } : {}),
+  })
+  const raw = built.message as Buffer
+  // Bağlantı ve şifre önce denenir: bundan sonraki kopukluk gönderim sırasındadır.
+  await verifySmtp(s)
+  const transport = connect(s)
+  try {
+    await transport.sendMail({ envelope: { from: s.fromAddress, to: [r.to] }, raw })
+    return raw
+  } catch (e) {
+    throw (e as { responseCode?: number }).responseCode ? new Error(reason(e)) : new DeliveryUnsure(reason(e))
+  } finally { transport.close() }
+}
+
+/** Gönderim hesabını iletisiz dener. */
+export async function verifySmtp(s: SmtpSettings): Promise<void> {
+  const transport = connect(s)
+  try { await transport.verify() } catch (e) { throw new Error(reason(e)) } finally { transport.close() }
 }

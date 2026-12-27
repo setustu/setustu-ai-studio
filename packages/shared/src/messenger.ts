@@ -9,6 +9,49 @@ export const MESSENGER_NAME = 'SetMessenger'
 
 export const MESSENGER_MAX_TEXT = 8_000
 
+/** reply: Set'in kendi kutusu, onayla yanıtlar. watch: yalnız izlenir, hiçbir şey gönderilmez. */
+export const InboxMode = z.enum(['reply', 'watch'])
+export type InboxMode = z.infer<typeof InboxMode>
+
+/** Sohbetteki mail kartı. alert: gelen önemli mail. reply: onaylanınca gidecek yanıt. draft: kullanıcının kendisinin göndereceği taslak. */
+export const MessengerMail = z.object({
+  type: z.enum(['alert', 'reply', 'draft']),
+  /** Mailin Studio'daki kaydı. */
+  item: z.string(),
+  /** Mailin geldiği kutu. */
+  box: z.string(),
+  from: z.string(),
+  address: z.string(),
+  subject: z.string(),
+  summary: z.string(),
+  canReply: z.boolean(),
+  /** reply ve draft: alıcı ve gidecek metin, imzasıyla birlikte. */
+  to: z.string().optional(),
+  body: z.string().optional(),
+  /** reply onaylandıktan sonra. unsure: bağlantı gönderim sırasında koptu, gidip gitmediği bilinmiyor. */
+  result: z.enum(['sent', 'unsure']).optional(),
+})
+export type MessengerMail = z.infer<typeof MessengerMail>
+
+/** Ayarlardaki posta kutusu. Şifre yalnız yazılır, geri okunmaz. */
+export const InboxAccount = z.object({
+  id: z.string(), address: z.string(), mode: InboxMode, on: z.boolean(),
+  imapHost: z.string(), imapPort: z.number(), smtpHost: z.string(), smtpPort: z.number(), user: z.string(),
+  checkedAt: z.string().nullable(), error: z.string().nullable(),
+})
+export type InboxAccount = z.infer<typeof InboxAccount>
+
+const MailHost = z.string().trim().toLowerCase().max(200).regex(/^[a-z0-9.-]+$/, 'Sunucu adı geçersiz (örnek: imap.ornek.com)')
+const MailPort = z.number().int().min(1, 'Bağlantı noktası geçersiz').max(65535, 'Bağlantı noktası geçersiz')
+export const InboxInput = z.object({
+  address: z.email('E-posta adresi geçersiz').max(200).transform((a) => a.toLowerCase()), mode: InboxMode,
+  imapHost: MailHost, imapPort: MailPort, smtpHost: MailHost, smtpPort: MailPort,
+  user: z.string().trim().min(1, 'Kullanıcı adı boş').max(200),
+  /** Boşsa kayıtlı şifre korunur; sunucu ya da kullanıcı değiştiyse yeniden yazılmalıdır. */
+  pass: z.string().max(500).optional(),
+}).strict()
+export type InboxInput = z.input<typeof InboxInput>
+
 export const MessengerMessage = z.object({
   id: z.string(),
   /** Sohbet içindeki sıra, 1'den başlar. */
@@ -20,9 +63,10 @@ export const MessengerMessage = z.object({
    * text: düz mesaj. proposal: "bu işi başlatayım mı" kartı. handoff: SetGenie ya da Set isteği başka şefe iletti.
    * job: iş bitti, yarıda kaldı ya da durduruldu. approval: iş onay bekliyor. error: yanıt gelemedi.
    * memory: "bunları hafızaya kaydedeyim mi" kartı; yalnız kullanıcı onaylayınca kaydedilir.
+   * mail: gelen mailin haberi ya da yanıt taslağı; yanıt yalnız kullanıcı onaylayınca gönderilir.
    * specialist: işin alt adımında çalışan uzmanın raporu; iş kaydındaki 'specialist' olayından yazılır.
    */
-  kind: z.enum(['text', 'proposal', 'handoff', 'job', 'approval', 'error', 'specialist', 'memory']).default('text'),
+  kind: z.enum(['text', 'proposal', 'handoff', 'job', 'approval', 'error', 'specialist', 'memory', 'mail']).default('text'),
   text: z.string(),
   /** handoff: isteğin iletildiği şef. */
   chief: z.string().optional(),
@@ -30,7 +74,8 @@ export const MessengerMessage = z.object({
   title: z.string().optional(),
   /** memory: kaydedilecek bilgiler, kullanıcının gördüğü hâliyle. */
   facts: z.array(z.object({ text: z.string(), category: z.enum(MEMORY_CATEGORIES) })).optional(),
-  /** proposal, memory ve approval. expired: artık geçerli değil. */
+  mail: MessengerMail.optional(),
+  /** proposal, memory, approval ve mail. Mail haberinde accepted: önemli, declined: önemsiz. expired: artık geçerli değil. */
   state: z.enum(['open', 'accepted', 'declined', 'expired']).optional(),
   /** proposal: önceki iş sürdürülecekse onun kimliği, başlatılınca açılan iş. job, approval: ilgili iş. */
   jobId: z.string().optional(),

@@ -86,7 +86,7 @@ export class MessengerStore {
     return full
   }
 
-  patch(owner: string, chief: string, id: string, p: Partial<Pick<MessengerMessage, 'state' | 'jobId'>>): MessengerMessage | undefined {
+  patch(owner: string, chief: string, id: string, p: Partial<Pick<MessengerMessage, 'state' | 'jobId' | 'mail'>>): MessengerMessage | undefined {
     const list = this.messages(owner, chief)
     const old = list.find((m) => m.id === id)
     if (!old) return undefined

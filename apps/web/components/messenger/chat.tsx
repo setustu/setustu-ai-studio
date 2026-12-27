@@ -11,6 +11,7 @@ import { Markdown } from '@/components/studio/markdown'
 import { StatusBadge } from '@/components/studio/status'
 import { api } from '@/lib/api'
 import { cn } from '@/lib/utils'
+import { MailCard } from './mail-card'
 import { RoomAvatar } from './room-avatar'
 import type { MessengerApi } from './use-messenger'
 
@@ -214,6 +215,7 @@ function Item({ x, room, m, onOpen, retry }: { x: MessengerMessage; room: Room; 
           {x.state === 'expired' && <p className="text-sm text-muted-foreground">Yerine yeni bir öneri geldi</p>}
         </CardBox>
       )
+    case 'mail': return <MailCard x={x} room={room.id} busy={busy} run={run} />
     case 'approval':
       return (
         <CardBox tone={x.state === 'open' ? 'warn' : undefined}>

@@ -112,6 +112,7 @@ export function preview(m: MessengerMessage): string {
   switch (m.kind) {
     case 'proposal': return `İş önerisi: ${m.title ?? text}`
     case 'memory': return `Hafızaya kaydedilsin mi: ${text}`
+    case 'mail': return `${m.mail?.type === 'alert' ? 'Mail' : 'Yanıt taslağı'}: ${m.mail?.from ?? ''}, ${m.mail?.subject ?? ''}`
     case 'approval': return `Onayın gerekiyor: ${m.approval?.action ?? m.title ?? ''}`
     case 'specialist': return m.jobStatus === 'done' ? text : `İşini bitiremedi: ${text}`
     case 'handoff': return `İletilen istek: ${text}`

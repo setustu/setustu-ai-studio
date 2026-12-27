@@ -2,7 +2,7 @@
 // ve sohbetten başlatılan işin olaylarının sohbete dönmesi. Durum mesajları iş kaydından yazılır, model çağrısı harcamaz.
 import {
   CHIEFS, chiefById, findRoom, MEETING_PREFIX, ROOMS, type Chief, type MeetingInput, type Job, type JobEvent, type JobStatus, type MessengerEvent, type MessengerJob, type MessengerMeeting,
-  MessengerReminder, type MessengerMessage, type MessengerOverview, type MessengerPage, type Room, type Specialist, type Tier,
+  MessengerReminder, type MessengerMail, type MessengerMessage, type MessengerOverview, type MessengerPage, type Room, type Specialist, type Tier,
 } from '@setustu/shared'
 import { runAgent, SUMMARY_MARK, type ChatMessage, type CompactOptions, type ModelClient, type Tool } from '@setustu/agent'
 import { extractMemory, MEMORY_CATEGORIES, type NewFact } from '../memory.ts'
@@ -31,6 +31,13 @@ export interface MessengerDeps {
   withMemory(system: string, owner: string): string
   /** SETPROJECT'ten okuma araçları ve bağlantı durumu (ADR 0007). Yalnız sohbet ve toplantıda; işlerin web erişimi olduğu için onlara verilmez. */
   companyData?(owner: string): Promise<CompanyData>
+  /** Posta kutuları (ADR 0008). Yalnız Set'in bire bir sohbetinde. */
+  mail?: {
+    forChat(owner: string, shown: () => void): CompanyData | undefined
+    send(owner: string, mail: MessengerMail): Promise<'sent' | 'unsure'>
+    mark(owner: string, item: string, important: boolean): void
+    dismiss(owner: string, item: string): boolean
+  }
   /** Kullanıcının yazdıklarından hafızayı günceller. */
   learn?(owner: string, words: string[]): Promise<void>
   /** Kullanıcının kartta onayladığı bilgileri hafızaya yazar; verilmezse kart önerilmez. */
@@ -57,6 +64,10 @@ const CHAIR_MS = 120_000
 /** Önerinin hemen ardından gelen bu yanıtlar karttaki Başlat ile aynıdır; modele sorulmaz. */
 const YES = /^(evet|olur|tamam|başla|başlat|hadi|onay|onaylıyorum)([ ,]+(evet|olur|tamam|başla|başlat|başlayalım|yap|hadi|lütfen))*[ .!]*$/
 const SAVE = /^((evet|olur|tamam|lütfen)[ ,]+)*(kaydet|hafızana kaydet|hafızaya kaydet)[ .!]*$/
+/** Mail geri alınamaz: düz "evet" yetmez, kullanıcı göndermeyi açıkça söylemeli. */
+const SEND = /^((evet|olur|tamam|onaylıyorum)[ ,]+)*(bunu |maili |yanıtı )?gönder(ebilirsin)?[ .!]*$/
+/** Posta kutularını yöneten ekip lideri. */
+export const MAIL_CHIEF = 'set'
 const CHAT_TIER: Tier = 'd'
 /** SetGenie yalnız yönlendirir: en ucuz katman yeter. */
 const ROUTER_TIER: Tier = 'e'
@@ -162,10 +173,16 @@ export class Messenger {
     if (same) return { message: same, duplicate: true }
     // Toplantıda birkaç açık kart olabilir, "evet" hangisi için belli değildir.
     const proposal = this.meeting(owner, chief) ? undefined : openProposal(list)
+    // Tek ve kullanıcının gördüğü yanıt kartı varsa "gönder" onun düğmesiyle aynıdır.
+    const seen = this.d.store.box(owner).state.read[chief] ?? 0
+    const mails = list.filter((m) => m.kind === 'mail' && m.mail?.type === 'reply' && m.state === 'open')
     const message = this.append(owner, chief, { id, from: 'user', kind: 'text', text })
     this.read(owner, chief, message.seq)
     const words = text.toLocaleLowerCase('tr').trim()
-    if (proposal && (YES.test(words) || (proposal.kind === 'memory' && SAVE.test(words)))) {
+    if (mails.length === 1 && mails[0]!.seq <= seen && SEND.test(words)) {
+      this.answered(owner, chief, message.seq)
+      void this.decide(owner, chief, mails[0]!.id, true)
+    } else if (proposal && (YES.test(words) || (proposal.kind === 'memory' && SAVE.test(words)))) {
       this.answered(owner, chief, message.seq)
       void this.decide(owner, chief, proposal.id, true)
     } else void this.reply(owner, chief)
@@ -185,6 +202,7 @@ export class Messenger {
   async decide(owner: string, chief: string, id: string, accept: boolean): Promise<boolean> {
     const m = this.d.store.messages(owner, chief).find((x) => x.id === id)
     if (m?.kind === 'memory' && m.state === 'open') return this.decideMemory(owner, chief, m, accept)
+    if (m?.kind === 'mail' && m.state === 'open') return this.decideMail(owner, chief, m, accept)
     if (m?.kind !== 'proposal' || m.state !== 'open') return false
     const title = m.title ?? 'İş'
     // Durum, ilk beklemeden önce değişir: art arda iki basış iki iş açamaz.
@@ -222,6 +240,47 @@ export class Messenger {
     } catch (e) {
       this.patch(owner, chief, m.id, { state: 'open' })
       this.append(owner, chief, { from: m.from, kind: 'error', text: `Hafızaya kaydedilemedi: ${(e as Error).message}` })
+    }
+    return true
+  }
+
+  /** Gelen maili ya da yanıt taslağını kart olarak yazar. Aynı mailin önceki açık yanıtı geçersiz olur. */
+  postMail(owner: string, mail: MessengerMail, unasked: boolean): void {
+    if (mail.type === 'reply') for (const m of this.d.store.messages(owner, MAIL_CHIEF)) {
+      if (m.kind === 'mail' && m.mail?.type === 'reply' && m.mail.item === mail.item && m.state === 'open') this.patch(owner, MAIL_CHIEF, m.id, { state: 'expired' })
+    }
+    this.append(owner, MAIL_CHIEF, { from: MAIL_CHIEF, kind: 'mail', text: mail.summary, mail, ...(mail.type === 'draft' ? {} : { state: 'open' }) }, unasked)
+    this.note(owner, MAIL_CHIEF, `${mail.from}, "${mail.subject}" maili için kullanıcıya ${mail.type === 'alert' ? 'haber kartı' : 'taslak kartı'} gösterildi.${mail.body ? ` Taslak:\n<taslak>\n${mail.body}\n</taslak>` : ''}`)
+  }
+
+  /** Bu mail için gösterilen son taslak. */
+  mailBody(owner: string, item: string): string | undefined {
+    return this.d.store.messages(owner, MAIL_CHIEF).findLast((m) => m.mail?.item === item && m.mail.body)?.mail?.body
+  }
+
+  private async decideMail(owner: string, chief: string, m: MessengerMessage, accept: boolean): Promise<boolean> {
+    const { mail } = m
+    if (!mail || !this.d.mail) return false
+    const what = `${mail.from}, "${mail.subject}"`
+    // Durum, ilk beklemeden önce değişir: art arda iki basış iki yanıt gönderemez.
+    this.patch(owner, chief, m.id, { state: accept ? 'accepted' : 'declined' })
+    if (mail.type === 'alert') {
+      this.d.mail.mark(owner, mail.item, accept)
+      this.note(owner, chief, `Kullanıcı şu maili ${accept ? 'önemli' : 'önemsiz'} işaretledi: ${what}.`)
+      return true
+    }
+    if (!accept) {
+      this.d.mail.dismiss(owner, mail.item)
+      this.note(owner, chief, `Kullanıcı şu maile yanıt göndermekten vazgeçti: ${what}.`)
+      return true
+    }
+    try {
+      const result = await this.d.mail.send(owner, mail)
+      this.patch(owner, chief, m.id, { mail: { ...mail, result } })
+      this.note(owner, chief, result === 'sent' ? `Yanıt gönderildi: ${what}.` : `Yanıt gönderilirken bağlantı koptu, gidip gitmediği bilinmiyor: ${what}. Kullanıcı Gönderilmiş klasörüne bakmalı.`)
+    } catch (e) {
+      this.patch(owner, chief, m.id, { state: 'open' })
+      this.append(owner, chief, { from: m.from, kind: 'error', text: `Yanıt gönderilemedi: ${(e as Error).message}` })
     }
     return true
   }
@@ -437,6 +496,10 @@ export class Messenger {
   /** Sunucu açılınca: kapanışta yarım kalan yanıt ve işleri sohbete yazar. */
   async recover(): Promise<void> {
     for (const { state } of this.d.store.all()) {
+      // Gönderim sırasında kapandıysa yanıtın gidip gitmediği bilinmez; yeniden gönderilmez.
+      for (const m of this.d.store.messages(state.owner, MAIL_CHIEF)) {
+        if (m.mail?.type === 'reply' && m.state === 'accepted' && !m.mail.result) this.patch(state.owner, MAIL_CHIEF, m.id, { mail: { ...m.mail, result: 'unsure' } })
+      }
       for (const c of this.rooms(state.owner)) {
         const last = this.d.store.messages(state.owner, c.id).at(-1)
         const m = this.meeting(state.owner, c.id)
@@ -535,21 +598,22 @@ export class Messenger {
     const notes = [...(state.notes[id] ?? [])]
     const previous = histories.get(id)
     const data = await this.d.companyData?.(owner)
-    const system = this.system(owner, room, previous, data?.note)
+    let said = false
+    const mail = id === MAIL_CHIEF ? this.d.mail?.forChat(owner, () => { said = true }) : undefined
+    const system = this.system(owner, room, previous, [data?.note, mail?.note].filter(Boolean).join('\n\n'))
     const history: ChatMessage[] = [
       { role: 'system', content: system },
       ...(previous?.slice(1) ?? []),
       ...notes.map((n): ChatMessage => ({ role: 'system', content: `(Studio kaydı) ${n}` })),
     ]
     const task = due ? `(Studio kaydı) Kullanıcının senden istediği düzenli mesajın zamanı geldi: "${due.text}". Kullanıcı şu an yazmıyor. Mesajı şimdi yaz, soru sorup bekleme, hatırlatmayı yeniden kurma.` : waiting.map((m) => (m.kind === 'handoff' ? `(${chiefById(m.from)?.name ?? m.from} kullanıcının şu isteğini sana iletti. Doğrudan kullanıcıya yanıt ver.)\n${m.text}` : m.text)).join('\n\n')
-    let said = false
     let hint = false
     const stream = hideTags((text) => this.emit(owner, { type: 'delta', chief: id, text }))
     const r = await runAgent({
       task, system, history,
       tier: canPropose(c) ? CHAT_TIER : ROUTER_TIER,
       model: this.d.model,
-      tools: [...this.tools(owner, room, () => { said = true }), ...(data?.tools ?? [])],
+      tools: [...this.tools(owner, room, () => { said = true }), ...(data?.tools ?? []), ...(mail?.tools ?? [])],
       // Sohbet araçları yalnız kart gösterir ya da mesaj iletir; onay gerektiren iş kartla başlar.
       approve: () => Promise.resolve(false),
       compact: this.d.compact,
@@ -759,7 +823,7 @@ export class Messenger {
     if (!silent && full.from !== 'user' && full.kind !== 'handoff' && full.kind !== 'specialist') {
       const kind: NoticeKind = full.kind === 'approval' ? 'approval' : full.kind === 'job' || unasked ? 'event' : 'reply'
       this.d.notifier?.notify(owner, {
-        chief, kind, ...(meeting ? { meeting: { topic: meeting.topic, from: full.from } } : {}), text: full.kind === 'memory' ? `Hafızaya kaydedilsin mi: ${full.text}` : full.kind === 'proposal' ? `İş önerisi: ${full.title ?? ''}` : full.kind === 'job' ? `${full.title ?? 'İş'}: ${full.text}` : full.text,
+        chief, kind, ...(meeting ? { meeting: { topic: meeting.topic, from: full.from } } : {}), text: full.kind === 'memory' ? `Hafızaya kaydedilsin mi: ${full.text}` : full.kind === 'proposal' ? `İş önerisi: ${full.title ?? ''}` : full.kind === 'mail' ? `${full.mail?.type === 'alert' ? 'Mail' : 'Yanıt taslağı'}: ${full.mail?.from}, ${full.mail?.subject}` : full.kind === 'job' ? `${full.title ?? 'İş'}: ${full.text}` : full.text,
         read: () => (this.d.store.box(owner).state.read[chief] ?? 0) >= full.seq || !this.d.store.messages(owner, chief).some((x) => x.id === full.id),
       })
     }
@@ -780,10 +844,10 @@ const today = () => new Intl.DateTimeFormat('tr-TR', { dateStyle: 'full', timeZo
 
 const key = (owner: string, chief: string) => `${chief}:${owner}`
 
-/** Kullanıcının üstüne başka bir şey yazmadığı açık öneri. */
+/** Kullanıcının üstüne başka bir şey yazmadığı açık öneri. Araya mail kartı girdiyse "evet"in hangisi için olduğu belli değildir. */
 function openProposal(list: MessengerMessage[]): MessengerMessage | undefined {
   const i = list.findLastIndex((m) => m.kind === 'proposal' || m.kind === 'memory')
-  return i !== -1 && list[i]!.state === 'open' && !list.slice(i).some((m) => m.from === 'user') ? list[i] : undefined
+  return i !== -1 && list[i]!.state === 'open' && !list.slice(i).some((m) => m.from === 'user' || (m.kind === 'mail' && m.state === 'open')) ? list[i] : undefined
 }
 
 /** Akan yanıttaki hafıza etiketleri kullanıcıya hiç görünmesin; yarım gelen "<haf" da bekletilir. */

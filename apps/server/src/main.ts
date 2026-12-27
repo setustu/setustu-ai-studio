@@ -18,6 +18,7 @@ import { NewsStore } from './news/store.ts'
 import { SocialStore } from './social/store.ts'
 import { FeedbackStore } from './bilge.ts'
 import { CompanyStore } from './company.ts'
+import { InboxStore } from './inbox/store.ts'
 import { MemoryStore } from './memory.ts'
 import { backfill, SearchIndex } from './recall.ts'
 import { RemoteBrowsers } from './browser.ts'
@@ -122,7 +123,7 @@ const accounts = env.ACCOUNTS !== 'off' && (auth || loopback) ? new Accounts() :
 
 // Ayar dosyasının yanında durur; yayında veri biriminin içindedir ve gece yedeğine girer.
 const messengerDir = env.MESSENGER_DIR ?? join(dirname(settingsFile), 'messenger')
-const { app, scheduler, newsRunner, blogRunner, watcher, messengerTick } = createApp({
+const { app, scheduler, newsRunner, blogRunner, watcher, messengerTick, inboxTick } = createApp({
   watchFile: join(dirname(settingsFile), 'gozcu.json'),
   ...(accounts ? { accounts } : {}),
   workspaces: new LocalWorkspaces(),
@@ -130,6 +131,7 @@ const { app, scheduler, newsRunner, blogRunner, watcher, messengerTick } = creat
   ...(compactMax ? { compact: { maxTokens: compactMax, keepTokens: compactKeep ?? Math.floor(compactMax / 4), keepToolOutputs: 6, clipChars: 2_000 } } : {}),
   messenger: await MessengerStore.load(messengerDir),
   company,
+  inbox: await InboxStore.load(join(dirname(settingsFile), 'posta.json')),
   notify: await NotifyStore.load(join(messengerDir, 'bildirim.json')),
   ...(messengerUrl ? { messengerUrl } : {}),
   projects,
@@ -183,6 +185,7 @@ const tick = () => {
   void newsRunner.tick().catch((e) => console.error('Haber akışı:', e))
   void blogRunner.tick().catch((e) => console.error('Blog akışı:', e))
   void watcher.tick().catch((e) => console.error('Gözcü:', e))
+  void inboxTick().catch((e) => console.error('Posta kutuları:', e))
   void messengerTick().catch((e) => console.error('Mesajlaşma:', e))
 }
 await watcher.load()

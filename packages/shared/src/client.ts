@@ -4,7 +4,7 @@ import {
   ApprovalDecision, CompanyInfo, SetprojectLink, BilgeFeedback, BilgeFeedbackInput, BilgeStatus, BilgeTranslateRequest, BilgeTranslation, type BilgeTarget, MemoryFact, OpenrouterModel, BrowsePage, type Permission, BrowseRequest, ConnectionTest, CreateJobRequest, CreateProject, ModelList, UpdateJobRequest, FileEntry, Job, Project, SendMessageRequest, SendMessageResult, Schedule, ScheduleInput, type UpdateSchedule, Settings, Upload, SettingsUpdate, SkillDetail, SkillSummary, UpdateProject, MailSettings, type MailUpdate,
 } from './schemas.ts'
 import { BlogState, type BlogTopicInput, type BlogUpdate } from './blog.ts'
-import { AccountDevice, MessengerMeeting, MessengerMessage, MessengerOverview, MessengerPage, MessengerSettings, type MeetingInput, type MessengerPrefs, type MessengerSend, type PushSubscriptionInput } from './messenger.ts'
+import { AccountDevice, InboxAccount, type InboxInput, MessengerMeeting, MessengerMessage, MessengerOverview, MessengerPage, MessengerSettings, type MeetingInput, type MessengerPrefs, type MessengerSend, type PushSubscriptionInput } from './messenger.ts'
 import { NewsState, type NewsUpdate } from './news.ts'
 import { SocialState, type SocialAccountInput, type SocialAccountUpdate } from './social.ts'
 
@@ -57,6 +57,13 @@ export interface StudioClient {
   messengerDecide(chief: string, messageId: string, accept: boolean): Promise<void>
   /** Sohbeti kalıcı siler; başlatılmış işler kalır. */
   messengerClear(chief: string): Promise<void>
+  /** Mail kartındaki "Taslak yaz": taslak yeni kart olarak gelir. */
+  mailDraft(item: string): Promise<void>
+  /** Set'in okuduğu posta kutuları; kişiye özeldir. */
+  inboxes(): Promise<InboxAccount[]>
+  saveInbox(i: InboxInput): Promise<InboxAccount[]>
+  switchInbox(id: string, on: boolean): Promise<InboxAccount[]>
+  removeInbox(id: string): Promise<InboxAccount[]>
   messengerMeet(m: MeetingInput): Promise<MessengerMeeting>
   /** round: herkes bir kez söz alır. end: özet ve iş dağılımı yazılır. */
   messengerMeeting(id: string, action: 'round' | 'end'): Promise<void>
@@ -188,6 +195,11 @@ export function createClient(baseUrl: string, fetchImpl: typeof fetch = fetch): 
     messengerRetry: async (chief) => { await say(`${chat(chief)}/retry`, Ok, post({})) },
     messengerDecide: async (chief, id, accept) => { await say(`${chat(chief)}/proposals/${encodeURIComponent(id)}`, Ok, post({ accept })) },
     messengerClear: async (chief) => { await say(chat(chief), Ok, { method: 'DELETE' }) },
+    mailDraft: async (item) => { await say(`/api/inboxes/mails/${encodeURIComponent(item)}/draft`, Ok, post({})) },
+    inboxes: () => say('/api/inboxes', InboxAccount.array()),
+    saveInbox: (i) => say('/api/inboxes', InboxAccount.array(), { method: 'PUT', body: JSON.stringify(i) }),
+    switchInbox: (id, on) => say(`/api/inboxes/${encodeURIComponent(id)}/power`, InboxAccount.array(), post({ on })),
+    removeInbox: (id) => say(`/api/inboxes/${encodeURIComponent(id)}`, InboxAccount.array(), { method: 'DELETE' }),
     messengerMeet: (m) => say('/api/messenger/meetings', MessengerMeeting, post(m)),
     messengerMeeting: async (id, action) => { await say(`/api/messenger/meetings/${encodeURIComponent(id)}/${action}`, Ok, post({})) },
     messengerEventsUrl: () => `${base}/api/messenger/events`,
