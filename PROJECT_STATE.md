@@ -1,5 +1,38 @@
 # Proje Durumu
 
+## Tahttaki cin ve cinli logo (2026-12-27) · canlıda, commit edildi
+- Kullanıcı kararı: giriş ekranında tahtta oturan cin, uygulama simgesi ve logoda "A" önünde duran cin.
+- Giriş ekranı: `apps/web/public/brand/tahttaki-cin.webp`, `login-form.tsx`. Işık telleri kenarda kesilmesin diye görselin yanları yumuşatıldı.
+- Logo ve simge: `apps/web/public/brand/icon-128.png`, `apps/web/app/icon.png`, `apps/desktop/assets/icon.png`. Robotlu eski sürümler Git geçmişinde. `lamba-cini.webp` artık kullanılmıyor, silinmedi.
+- Doğrulama: web tsc temiz; giriş 1440 ve 375 açık, 1280x720 koyu temada yerelde görüldü. Commit öncesi: dört uygulamada tsc temiz; testler geçti (server 179, 5 atlandı; desktop 32, 1 atlandı; web 16, cli 5).
+- Yayın: 27 Aralık sabahı, kullanıcının isteğiyle; süren iş yoktu, canlıyla fark yalnız `web/` içindeydi. Sayfalar 200, oturumsuz API 401, canlıdaki görseller yereldekiyle aynı. Geri dönüş imajı `setustu-studio:onceki-tahttaki-cin`.
+- Masaüstü 0.2.5 (yalnız yeni simge): beş paket üretildi, 33 testten 32'si geçti (1 atlandı), Mac imzaları ve özetler doğru, arm64 uygulaması açılıp canlı giriş ekranını gösterdi. Windows ve Intel Mac'te açılmadı. Sunucuya yükleme başladı, sonucu henüz doğrulanmadı.
+- Mac paketlemesi klasör yolundaki "&" yüzünden durur; `electron-builder --mac -c.directories.output=<"&" içermeyen klasör>` ile üretilip `release/` içine kopyalandı. `pnpm dist:*` de `ERR_PNPM_IGNORED_BUILDS` ile duruyor, komutlar doğrudan çalıştırıldı.
+- Giriş ekranındaki "Claude ve ChatGPT'yi..." yazısının yerine Arthur C. Clarke'ın sözü kondu (kullanıcı isteği). tsc temiz, 1440 ve 1280 genişlikte görüldü. 27 Aralık 08.00 civarı kullanıcı onayıyla canlıya alındı; süren iş yoktu, sayfalar 200, oturumsuz API 401, söz canlı sayfada. Geri dönüş imajı `setustu-studio:onceki-clarke`.
+- Açık: e-postalardaki Setüstü amblemi değişmedi.
+- Sıradaki adım: 0.2.5 yüklemesini doğrula. Commit GitHub'a gönderilmedi.
+
+## Maskot: lamba cini (2026-12-26) · canlıda, commit edildi
+- Kullanıcı kararı: maskot kendi çizimi (lambadan çıkan modern cin). Dosya değiştirilmeden kullanıldı: `apps/web/public/brand/lamba-cini.webp`.
+- Giriş ekranında robotun yerine geçti; salınma hareketi kaldırıldı. Uygulama simgesi robotlu logo olarak kaldı. `maskot.webp` artık kullanılmıyor, silinmedi.
+- Doğrulama: web tsc temiz; giriş ekranı 1440 açık, 1280x720 koyu ve 375 genişlikte tarayıcıda görüldü, taşma yok.
+- Bırakılan taslaklar ve istemler: `../.setustu/design-briefs/2026-12-26-studio-maskotu/`.
+- Yayın: 26 Aralık öğleden sonra, kullanıcı onayıyla; çalışan iş yoktu. Canlıdaki görsel yereldekiyle aynı, sayfalar 200, oturumsuz API 401. Geri dönüş imajı `setustu-studio:onceki-maskot`.
+- Sonra: kullanıcının verdiği kaidesiz çizim aynı dosya adına kondu, alt maske kaldırıldı; tsc temiz, açık/koyu ve 375 genişlikte görüldü. Kullanıcı onayıyla, 15.00 haber turu bittikten sonra canlıya alındı; canlıdaki görsel yereldekiyle aynı. Geri dönüş imajı `setustu-studio:onceki-kaide`.
+- Sıradaki adım: adres taşımayla birlikte commit.
+
+## Adres taşıma: studio.setustu.com (2026-12-26) · CANLIDA, eski adres kapatıldı, commit edildi
+- Kullanıcı kararı: Studio `studio.setustu.com` adresinde; `studio.esensogutma.com` ve Esen Soğutma izleri tamamen kalkacak. Sunucu değişmedi.
+- Yapıldı: Cloudflare `studio` kaydı (kullanıcı), Nginx Proxy Manager'da yeni adres ve Let's Encrypt sertifikası, Studio deploy, SETPROJECT sunucusunda `STUDIO_OAUTH_REDIRECT_URI` (yalnız api ve worker yenilendi, ayar dosyasının yedeği yanında).
+- Denetlendi: sayfalar 200, oturumsuz API 401, yabancı köken 403, http'den https'ye 301, ortak giriş yeni adrese dönüyor, SETPROJECT sağlıklı. Gerçek hesapla giriş denenmedi.
+- Koddan eski adres, örnek metinler ve geçici eski adres desteği kaldırıldı. `social.test.ts` müşteri adı süzgecini sınadığı için adı içerir. Doğrulama: tsc temiz (altı paket); server 179 (5 Postgres testi atlandı), desktop 33, web 16, cli 5 geçti.
+- 26 Aralık öğleden sonra, kullanıcı onayıyla: temizlenmiş Studio deploy edildi (çalışan iş yoktu), masaüstü 0.2.4 yayımlandı (sunucudaki üç paketin boyutu yereldekiyle aynı), eski adresin NPM kaydı (#24) ve sertifikası silindi, sunucudaki `compose.yaml.onceki-adres` kaldırıldı.
+- Denetlendi: eski adres https'de bağlantı kurmuyor, http'de Studio açılmıyor; NPM'de adı kalmadı; `studio.setustu.com`, SETPROJECT ve sunucudaki diğer sekiz site 200.
+- 0.2.3 ve öncesi artık çalışmaz; 0.2.4 `/indir` sayfasından elle kurulur. Kurulu uygulamada denenmedi.
+- SETPROJECT yorumlarındaki olası eski Studio bağlantıları denetlenmedi; varsa açılmaz.
+- Geri dönüş imajı `setustu-studio:onceki-tasima`.
+- Sıradaki adım: kullanıcı `esensogutma.com` Cloudflare DNS'indeki `studio` kaydını siler ve 0.2.4'ü kurar; sonra commit.
+
 ## Dürüst ve gerçekçi yanıt kuralı (2026-12-26) · canlıda, commit edildi
 - Yayın: 26 Aralık 09.30 civarı, kullanıcı onayıyla; çalışan iş yoktu. Sunucu paketi canlıyla aynı, sayfalar 200, oturumsuz API 401. Yayından önceki farkta yalnız bu kural ve `honest-answers` skill'i vardı. Geri dönüş imajı `setustu-studio:onceki-durust`.
 - Kullanıcı isteği: modeller doğru bulduğunu söylesin, olumsuz yanı yumuşak anlatsın, fikri geliştirsin, gerçek dışı hayali desteklemesin; kendiliğinden çalışsın.
