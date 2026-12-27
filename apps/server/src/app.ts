@@ -45,6 +45,9 @@ import { upscaleTool } from './upscale-tool.ts'
 import { LOCAL_PREFIX, localModelFetch, workspacePrompt, workspaceTools, type LocalWorkspaces } from './workspaces.ts'
 import { indexJob, recallBlock, type SearchIndex } from './recall.ts'
 import { JobStore, TERMINAL } from './jobs.ts'
+import { Messenger } from './messenger/engine.ts'
+import { messengerRoutes } from './messenger/routes.ts'
+import { MessengerStore } from './messenger/store.ts'
 import { canSee, LOCAL, type Viewer } from './owner.ts'
 import type { Persistence } from './persistence.ts'
 import { DEFAULT_TOKEN_BUDGET, merge, openrouterCatalog, settingsImages, testConnection, type SettingsStore } from './settings.ts'
@@ -81,6 +84,8 @@ export interface Deps {
   publicUrl?: string
   /** Sosyal medya hesapları ve gönderi geçmişi. */
   social?: SocialStore
+  /** Şeflerle yazışmalar; verilmezse bellekte. */
+  messenger?: MessengerStore
   /** Canlı tarayıcı; verilmezse panel yalnız okuma görünümünü kullanır. */
   browsers?: RemoteBrowsers
   /** Masaüstü uygulamasının gömülü tarayıcısı; bağlıyken ajan onu kullanır. */
@@ -523,6 +528,45 @@ const ASK_TOOLS = new Set(['write_file', 'generate_image', 'upscale_image', 'run
     })()
   }
 
+  /** Var olan işe kullanıcı adına yazar: çalışıyorsa yön verir, bitmişse sürdürür. */
+  async function continueJob(id: string, content: string): Promise<boolean> {
+    const job = await store.get(id)
+    if (!job || !(await store.revive(id))) return false
+    store.emit(id, { type: 'user_message', content })
+    const s = state(id)
+    if (s.running) s.inbox.push(content)
+    else run(id, content, job.tier, job.mode)
+    return true
+  }
+
+  const mem = d.memory
+  const messenger = new Messenger({
+    store: d.messenger ?? MessengerStore.memory(),
+    model: d.model,
+    skills: (group) => d.registry.list().filter((s) => s.group.replace(/^setustu-ai-/, '') === group).map((s) => s.name),
+    startJob: (owner, title, task) => {
+      const job = store.create(task, 'd', 'work', null, 'auto', null, owner)
+      store.update(job.id, { title: title.slice(0, 200) })
+      store.emit(job.id, { type: 'user_message', content: task })
+      run(job.id, task, 'd', 'work')
+      return job
+    },
+    continueJob: async (owner, id, content) => canSee((await store.get(id))?.ownerId, ownerOf(owner)) && continueJob(id, content),
+    jobStatus: async (id) => (await store.get(id))?.status,
+    withMemory: (system, owner) => withMemory(system, ownerOf(owner)),
+    ...(mem ? { learn: async (owner: string, words: string[]) => {
+      const v = ownerOf(owner)
+      const known = mem.list(v)
+      const change = await memoryFromWords(d.model, words, known, AbortSignal.timeout(30_000))
+      for (const id of change.removeIds) await mem.remove(id, v)
+      if (change.add.length) await mem.add(change.add, null, v)
+    } } : {}),
+    limits: budget,
+    compact: d.compact ?? COMPACT,
+  })
+  store.watch((job, e) => messenger.onJobEvent(job, e), (id, approved) => messenger.onDecide(id, approved))
+  void messenger.recover().catch((e) => console.error('Mesajlaşma:', e))
+
   const app = new Hono()
   app.use('/api/*', cors({ origin: d.allowedOrigins, credentials: true }))
   if (d.auth) {
@@ -531,6 +575,8 @@ const ASK_TOOLS = new Set(['write_file', 'generate_image', 'upscale_image', 'run
   } else {
     app.get('/api/auth/me', (c) => c.json({ auth: false, email: null }))
   }
+
+  messengerRoutes(app, messenger, (c) => me(c).id, PING_MS)
 
   app.get('/api/health', (c) => c.json({ ok: true, skills: d.registry.list().length }))
 
@@ -1189,7 +1235,8 @@ const ASK_TOOLS = new Set(['write_file', 'generate_image', 'upscale_image', 'run
     await store.forget(id)
     await d.persistence?.deleteJob(id)
     index?.remove(id)
-    await rm(jobDir(id), { recursive: true, force: true })
+    messenger.jobRemoved(id)
+    await rm(jobDir(id), { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
     states.delete(id)
     return c.json({ ok: true as const })
   })

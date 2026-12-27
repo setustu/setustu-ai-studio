@@ -47,7 +47,8 @@ export async function filePersistence(dir: string): Promise<Persistence> {
       if (!ID.test(id)) return
       await historyWrites.get(id)?.catch(() => {})
       historyWrites.delete(id)
-      await rm(jobDir(id), { recursive: true, force: true })
+      // Yeni biten işin son satırı hâlâ yazılıyor olabilir; klasör o anda dolarsa silme yeniden denenir.
+      await rm(jobDir(id), { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
     },
     async listJobs(limit, viewer) {
       const names = (await readdir(dir, { withFileTypes: true })).filter((d) => d.isDirectory() && ID.test(d.name)).map((d) => d.name)

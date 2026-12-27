@@ -1,6 +1,7 @@
 // Kullanıcı yalıtımı: iş, proje, hafıza ve yönetici işlemleri sahibine göre.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
 import { mkdtemp } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -116,4 +117,17 @@ test('akan yanıt parçası (delta) dinleyiciye gider ama geçmişe ve kayda gir
   const again = await store.subscribe(job.id, () => {})
   assert.ok(again && !again.past.some((e) => e.type === 'delta'))
   sub?.unsubscribe(); again?.unsubscribe()
+})
+
+test('mesajlaşma oturum ister; yönetici bile başkasının sohbetini göremez', async () => {
+  const { app, a, b, req } = await setup()
+  for (const [method, path] of [['GET', ''], ['GET', '/events'], ['GET', '/chats/spark'], ['POST', '/chats/spark'], ['DELETE', '/chats/spark'], ['POST', '/chats/spark/retry'], ['POST', '/chats/spark/proposals/x']] as const) {
+    assert.equal((await app.request(`/api/messenger${path}`, { method })).status, 401, `${method} ${path}`)
+  }
+  const sent = await req(b, '/api/messenger/chats/spark', { method: 'POST', body: JSON.stringify({ text: 'gizli mesaj', id: randomUUID() }) })
+  assert.equal(sent.status, 201)
+  const page = async (who: string) => ((await (await req(who, '/api/messenger/chats/spark')).json()) as { messages: { text: string }[] }).messages
+  assert.equal((await page(b))[0]!.text, 'gizli mesaj')
+  assert.deepEqual(await page(a), [])
+  assert.doesNotMatch(await (await req(a, '/api/messenger')).text(), /gizli mesaj/)
 })

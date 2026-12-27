@@ -1,5 +1,16 @@
 # Proje Durumu
 
+## Ajan mesajlaşma uygulaması (2026-12-27) · 1. aşama commit edildi, yayımlanıyor
+- Kullanıcı isteği: telefona kurulan uygulamada ajanlarla tek tek, departmanla ve toplantıda yazışmak; ajanlar da ona yazabilsin. Android ve iPhone birlikte. Plan: `.setustu/work/ajan-mesajlasma/plan.md`, karar: `docs/adr/0006-mesajlasma-uygulamasi.md`.
+- Çalışan: `/mesajlar` ekranı (Sohbetler, İşler, Ayarlar), 12 şefle ayrı ve kalıcı sohbet, Cin'in yönlendirmesi, iş önerisi kartı, onay ve raporun sohbete gelmesi, yarım kalan yanıtta yeniden deneme.
+- Dosyalar: `packages/shared/src/{chiefs,messenger,client}.ts`, `apps/server/src/messenger/`, `apps/server/src/{app,jobs,main,memory}.ts`, `apps/web/components/messenger/`, `apps/web/app/mesajlar/`, `departments.ts`, `sidebar.tsx`, `globals.css`; Hope, Turin ve Cin portreleri.
+- Bulunan eski hata: `memory.ts` içindeki örnek satır ("Kullanıcının adı Koray") modele gerçek bilgi gibi geçiyordu; yer tutucuyla değiştirildi.
+- Doğrulama: sekiz pakette tsc temiz; testler server 195 (5 Postgres testi atlandı), agent 55, web 24, shared 4. Web derlemesi başarılı; masaüstü için statik derleme son küçük arayüz düzeltmesinden önce başarılıydı. Ekran 360, 390, 768 ve 1440 genişlikte görüldü, koyu tema dahil.
+- Gerçek modelle: 11 şefe aynı beş soru soruldu, hiçbiri bilmediği sayıyı uydurmadı. Son talimatla yalnız Hope, Turin ve Simo yeniden denendi. Cin 11 farklı isteğin 11'ini doğru yere yönlendirdi. Bir iş ekrandan başlatıldı, raporu ve dosyası sohbete geldi. Gerçek modelle onay isteği denenmedi (testlerde var).
+- Eski bir çakışma da düzeltildi: iş biter bitmez silinince sunucu ara sıra 500 dönüyordu (`ENOTEMPTY`). Silme artık yeniden deniyor; yük altında 60 denemede hata çıkmadı.
+- Bilinen eksikler: sohbette dosya eki yok; sohbetin model kullanımı Kullanım sayfasında görünmez; Hope alanı dışındaki işi bazen kendi üstleniyor. Gerçek telefonda denenmedi.
+- Sıradaki adım: kullanıcı onayıyla commit ve yayın. Sonra 2. aşama (telefona kurulum, bildirim, şeflerin kendiliğinden yazması).
+
 ## Tahttaki cin ve cinli logo (2026-12-27) · canlıda, commit edildi
 - Kullanıcı kararı: giriş ekranında tahtta oturan cin, uygulama simgesi ve logoda "A" önünde duran cin.
 - Giriş ekranı: `apps/web/public/brand/tahttaki-cin.webp`, `login-form.tsx`. Işık telleri kenarda kesilmesin diye görselin yanları yumuşatıldı.
@@ -15,7 +26,7 @@
 - Şefler yalnız arayüzde: ajanın talimatı ve davranışı değişmedi. Portreler (kullanıcının görselleri) `public/brand/sefler/`, 320 px baş ve omuz kırpması; tam boy özgünler `../.setustu/design-briefs/2026-12-27-departman-sefleri/portreler/` (Hope ve Turin de orada, arayüzde görselleri yok). Portresi olmayan şefte baş harf görünür.
 - Doğrulama: tsc temiz, web testleri geçti (20), yayın derlemesi başarılı. Sahte API ve gerçek skill listesiyle katalog (1280 ve 375), başlangıç ekranı (koyu tema) görüldü. Skill seçici de görüldü. İş dağılımı ekranda görülmedi.
 - Yayın: 27 Aralık 09.08, kullanıcı onayıyla; süren iş bitene kadar beklendi. Sayfalar 200, oturumsuz API 401, dokuz portre canlıda yereldekiyle aynı. Giriş yapılmış canlı ekran görülmedi. Geri dönüş imajı `setustu-studio:onceki-sefler`.
-- Commit edildi, GitHub'a gönderilmedi. Sıradaki adım: gönderme onayı. Masaüstü uygulaması ekranı canlı siteden açtığı için şefler orada da görünür, yeni paket gerekmez.
+- Commit edildi ve GitHub'a gönderildi (`0805d12`). Sıradaki adım: setustu.com'daki karakterlerin yeni görev ve portrelerle güncellenmesi (kullanıcı onayı gerekir). Masaüstü uygulaması ekranı canlı siteden açtığı için şefler orada da görünür, yeni paket gerekmez.
 
 ## Maskot: lamba cini (2026-12-26) · canlıda, commit edildi
 - Kullanıcı kararı: maskot kendi çizimi (lambadan çıkan modern cin). Dosya değiştirilmeden kullanıldı: `apps/web/public/brand/lamba-cini.webp`.

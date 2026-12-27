@@ -1,0 +1,49 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import type { MessengerMessage } from '@setustu/shared'
+import { EMPTY, preview, reduce, type MessengerState } from './state.ts'
+
+const msg = (seq: number, from = 'spark', over: Partial<MessengerMessage> = {}): MessengerMessage => ({ id: `m${seq}`, seq, at: '', from, kind: 'text', text: `t${seq}`, ...over })
+const base = (): MessengerState => reduce(EMPTY, { type: 'overview', data: { threads: [{ chief: 'spark', last: null, unread: 0, typing: false }], jobs: [] } })
+const ids = (s: MessengerState) => s.chats.spark!.messages.map((m) => m.seq)
+
+test('gönderilen mesaj sunucudan dönünce ikilenmez', () => {
+  let s = reduce(base(), { type: 'page', chief: 'spark', data: { messages: [], more: false }, older: false })
+  s = reduce(s, { type: 'sending', chief: 'spark', id: 'm1', text: 't1' })
+  assert.equal(s.outgoing.spark!.length, 1)
+  s = reduce(s, { type: 'event', event: { type: 'message', chief: 'spark', message: msg(1, 'user') } })
+  assert.equal(s.outgoing.spark!.length, 0)
+  assert.deepEqual(ids(s), [1])
+  assert.equal(s.threads![0]!.unread, 0)
+})
+
+test('şefin mesajı akan metnin yerine geçer ve okunmamış sayılır; kart güncellemesi sayıyı artırmaz', () => {
+  let s = reduce(base(), { type: 'event', event: { type: 'delta', chief: 'spark', text: 'mer' } })
+  s = reduce(s, { type: 'event', event: { type: 'delta', chief: 'spark', text: 'haba' } })
+  assert.equal(s.streams.spark, 'merhaba')
+  s = reduce(s, { type: 'event', event: { type: 'message', chief: 'spark', message: msg(1) } })
+  assert.equal(s.streams.spark, '')
+  s = reduce(s, { type: 'event', event: { type: 'message', chief: 'spark', message: msg(1, 'spark', { state: 'accepted' }) } })
+  assert.equal(s.threads![0]!.unread, 1)
+  assert.equal(s.threads![0]!.last!.state, 'accepted')
+  s = reduce(s, { type: 'event', event: { type: 'read', chief: 'spark', seq: 1 } })
+  assert.equal(s.threads![0]!.unread, 0)
+})
+
+test('bağlantı uzun süre koptuysa arada boşluk bırakılmaz', () => {
+  let s = reduce(base(), { type: 'page', chief: 'spark', data: { messages: [msg(1), msg(2)], more: false }, older: false })
+  s = reduce(s, { type: 'page', chief: 'spark', data: { messages: [msg(3), msg(4)], more: true }, older: false })
+  assert.deepEqual(ids(s), [1, 2, 3, 4])
+  assert.equal(s.chats.spark!.more, false)
+  s = reduce(s, { type: 'page', chief: 'spark', data: { messages: [msg(60), msg(61)], more: true }, older: false })
+  assert.deepEqual(ids(s), [60, 61])
+  assert.equal(s.chats.spark!.more, true)
+  s = reduce(s, { type: 'page', chief: 'spark', data: { messages: [msg(58), msg(59)], more: true }, older: true })
+  assert.deepEqual(ids(s), [58, 59, 60, 61])
+})
+
+test('liste özeti biçim işaretlerini göstermez', () => {
+  assert.equal(preview(msg(1, 'spark', { text: '**Merhaba**\n\n# Koray' })), 'Merhaba Koray')
+  assert.equal(preview(msg(1, 'user')), 'Sen: t1')
+  assert.equal(preview(msg(1, 'spark', { kind: 'job', jobStatus: 'failed', title: 'Blog' })), 'İş yarıda kaldı: Blog')
+})

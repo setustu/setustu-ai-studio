@@ -1,0 +1,289 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import { appendFile, mkdtemp, readdir } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { CHIEFS, type Job, type MessengerEvent, type MessengerJob, type MessengerMessage, type MessengerOverview } from '@setustu/shared'
+import type { ChatMessage, ChatResult, ModelClient } from '@setustu/agent'
+import type { Registry } from '@setustu/skills'
+import { createApp } from '../app.ts'
+import { filePersistence } from '../file-persistence.ts'
+import { MemoryStore } from '../memory.ts'
+import { hideTags, Messenger, type MessengerDeps } from './engine.ts'
+import { MessengerStore } from './store.ts'
+
+const until = async (f: () => boolean | Promise<boolean>) => {
+  for (let i = 0; i < 400; i++) { if (await f()) return; await new Promise((r) => setTimeout(r, 5)) }
+  assert.fail('beklenen durum oluşmadı')
+}
+const say = (content: string): ChatResult => ({ content, toolCalls: [], promptTokens: 1, completionTokens: 1, costUsd: 0 })
+const call = (name: string, args: object): ChatResult => ({ content: null, toolCalls: [{ id: randomUUID(), name, arguments: JSON.stringify(args) }], promptTokens: 1, completionTokens: 1, costUsd: 0 })
+type Reply = (m: ChatMessage[], tools: string[]) => ChatResult | Promise<ChatResult>
+const model = (reply: Reply): ModelClient => ({ chat: async ({ messages, tools }) => reply(messages, tools.map((t) => t.name)) })
+const lastUser = (m: ChatMessage[]) => String(m.findLast((x) => x.role === 'user')?.content)
+
+const registry: Registry = {
+  list: () => [{ name: 'blog-writing', group: 'setustu-ai-content', description: 'd', dir: '/nope' }],
+  get: () => undefined, body: async () => '',
+}
+
+function engine(reply: Reply, over: Partial<MessengerDeps> = {}) {
+  const store = over.store ?? MessengerStore.memory()
+  const jobs: { owner: string; title: string; task: string }[] = []
+  const m = new Messenger({
+    store, model: model(reply), skills: () => [],
+    startJob: (owner, title, task) => { jobs.push({ owner, title, task }); return { id: `is-${jobs.length}`, status: 'queued', createdAt: new Date().toISOString() } as Job },
+    continueJob: async () => true, jobStatus: async () => 'running', withMemory: (s) => s,
+    limits: () => ({ tokenBudget: 1_000_000 }), compact: { maxTokens: 48_000, keepTokens: 12_000 }, ...over,
+  })
+  const events: MessengerEvent[] = []
+  m.subscribe('a', (e) => events.push(e))
+  const list = (chief: string, owner = 'a') => store.messages(owner, chief)
+  const quiet = (chief: string) => until(() => !m.overview('a').threads.find((t) => t.chief === chief)!.typing)
+  return { m, store, jobs, events, list, quiet, write: (chief: string, text: string) => m.send('a', chief, text, randomUUID()) }
+}
+
+test('şef kendi kişiliğiyle yanıtlar, konuşma sonraki mesaja taşınır', async () => {
+  const seen: ChatMessage[][] = []
+  const e = engine((m) => { seen.push(structuredClone(m)); return say(`yanıt ${seen.length}`) })
+  e.write('spark', 'selam')
+  await e.quiet('spark')
+  e.write('spark', 'devam')
+  await e.quiet('spark')
+  assert.deepEqual(e.list('spark').map((m) => [m.from, m.text]), [['user', 'selam'], ['spark', 'yanıt 1'], ['user', 'devam'], ['spark', 'yanıt 2']])
+  assert.match(String(seen[0]![0]!.content), /Sen Spark\./)
+  assert.ok(seen[1]!.some((m) => m.content === 'yanıt 1'))
+  assert.equal(seen[1]!.filter((m) => m.role === 'system').length, 1)
+})
+
+test('aynı kimlikle yeniden gönderilen mesaj ikinci kez yazılmaz', async () => {
+  let calls = 0
+  const e = engine(() => { calls++; return say('ok') })
+  const id = randomUUID()
+  assert.equal(e.m.send('a', 'mins', 'x', id).duplicate, false)
+  assert.equal(e.m.send('a', 'mins', 'x', id).duplicate, true)
+  await e.quiet('mins')
+  assert.equal(e.list('mins').length, 2)
+  assert.equal(calls, 1)
+})
+
+test('yanıt yazılırken gelen mesaj da yanıtlanır, aynı anda tek yanıt yazılır', async () => {
+  let open = 0, most = 0
+  const e = engine(async (m) => { most = Math.max(most, ++open); await new Promise((r) => setTimeout(r, 15)); open--; return say(`>${lastUser(m)}`) })
+  e.write('simo', 'bir')
+  e.write('simo', 'iki')
+  await e.quiet('simo')
+  assert.equal(most, 1)
+  assert.deepEqual(e.list('simo').filter((m) => m.from === 'simo').map((m) => m.text), ['>bir', '>iki'])
+})
+
+test('iş yalnız kullanıcı Başlat deyince açılır, iki basış tek iş açar', async () => {
+  const e = engine((m) => (m.at(-1)!.role === 'tool' ? say('Kart hazır.') : call('propose_job', { title: 'Blog', task: 'Yazı yaz' })))
+  e.write('spark', 'blog yaz')
+  await e.quiet('spark')
+  const p = e.list('spark').find((m) => m.kind === 'proposal')!
+  assert.equal(p.state, 'open')
+  assert.equal(e.jobs.length, 0)
+  const r = await Promise.all([e.m.decide('a', 'spark', p.id, true), e.m.decide('a', 'spark', p.id, true)])
+  assert.deepEqual(r, [true, false])
+  assert.equal(e.jobs.length, 1)
+  assert.match(e.jobs[0]!.task, /^Yazı yaz/)
+  assert.equal(await e.m.decide('b', 'spark', p.id, true), false)
+})
+
+test('öneriden sonra "evet, başla" işi modele sormadan açar; başka söz açmaz', async () => {
+  let calls = 0
+  const e = engine((m) => { calls++; return lastUser(m) === 'blog yaz' && m.at(-1)!.role !== 'tool' ? call('propose_job', { title: 'Blog', task: 'Yaz' }) : say('tamam') })
+  e.write('spark', 'blog yaz')
+  await e.quiet('spark')
+  e.write('spark', 'evet ama başlık kısa olsun')
+  await e.quiet('spark')
+  assert.equal(e.jobs.length, 0)
+  const before = calls
+  e.write('spark', 'Evet')
+  await e.quiet('spark')
+  // Araya başka söz girdi: "Evet" artık karta değil şefe gider.
+  assert.equal(e.jobs.length, 0)
+  assert.equal(calls, before + 1)
+  e.write('spark', 'blog yaz')
+  await e.quiet('spark')
+  const mid = calls
+  e.write('spark', 'Evet, başla')
+  await until(() => e.jobs.length === 1)
+  assert.equal(calls, mid)
+  assert.deepEqual(e.list('spark').filter((m) => m.kind === 'proposal').map((m) => m.state), ['expired', 'accepted'])
+})
+
+test('Cin isteği doğru şefe iletir, şef kendi sohbetinden yazar; Cin iş açamaz', async () => {
+  const tools: Record<string, string[]> = {}
+  const e = engine((m, t) => {
+    const who = /Sen (\S+)\./.exec(String(m[0]!.content))![1]!
+    tools[who] = t
+    if (who !== 'Cin') return say('Ben bakıyorum.')
+    return m.at(-1)!.role === 'tool' ? say('Feili\'ye ilettim.') : call('hand_over', { chief: 'feili', request: 'Logo istiyor' })
+  })
+  e.write('cin', 'logo lazım')
+  await until(() => e.list('feili').length === 2)
+  await e.quiet('cin')
+  assert.deepEqual(tools.Cin, ['hand_over'])
+  assert.deepEqual(tools.Feili, ['propose_job'])
+  assert.deepEqual(e.list('feili').map((m) => [m.from, m.kind]), [['cin', 'handoff'], ['feili', 'text']])
+  assert.equal(e.list('cin').some((m) => m.kind === 'handoff' && m.chief === 'feili'), true)
+  assert.equal(e.m.overview('a').threads.find((t) => t.chief === 'feili')!.unread, 2)
+})
+
+test('model hata verince sohbet kilitlenmez, yeniden deneme aynı mesajı yanıtlar', async (t) => {
+  t.mock.method(console, 'warn', () => {})
+  let fail = true
+  const e = engine((m) => { if (fail) throw new Error('bağlantı yok'); return say(`>${lastUser(m)}`) })
+  e.write('shann', 'kaç kişi')
+  await e.quiet('shann')
+  assert.equal(e.list('shann').at(-1)!.kind, 'error')
+  assert.doesNotMatch(e.list('shann').at(-1)!.text, /bağlantı yok/)
+  fail = false
+  await e.m.reply('a', 'shann')
+  assert.equal(e.list('shann').at(-1)!.text, '>kaç kişi')
+})
+
+test('kullanıcılar birbirinin sohbetini ve olaylarını görmez', async () => {
+  const e = engine(() => say('gizli'))
+  const other: MessengerEvent[] = []
+  e.m.subscribe('b', (x) => other.push(x))
+  e.write('turin', 'selam')
+  await e.quiet('turin')
+  assert.equal(other.length, 0)
+  assert.equal(e.list('turin', 'b').length, 0)
+  assert.equal(e.m.overview('b').threads.every((t) => t.last === null), true)
+})
+
+test('okunmamış sayısı okuyunca sıfırlanır', async () => {
+  const e = engine(() => say('merhaba'))
+  e.write('hope', 'selam')
+  await e.quiet('hope')
+  const unread = () => e.m.overview('a').threads.find((t) => t.chief === 'hope')!.unread
+  assert.equal(unread(), 1)
+  e.m.read('a', 'hope', 99)
+  assert.equal(unread(), 0)
+})
+
+test('sohbetler diskten geri gelir, yarım satır okumayı bozmaz', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'mesaj-'))
+  const store = await MessengerStore.load(dir)
+  const e = engine((m) => (m.at(-1)!.role === 'tool' ? say('kart') : call('propose_job', { title: 'T', task: 'G' })), { store })
+  e.write('samu', 'oyun')
+  await e.quiet('samu')
+  await e.m.decide('a', 'samu', e.list('samu').find((m) => m.kind === 'proposal')!.id, false)
+  await store.flush()
+  const [name] = await readdir(dir)
+  assert.doesNotMatch(name!, /^a$/)
+  await appendFile(join(dir, name!, 'samu.jsonl'), '{"id":"yarım')
+  const back = await MessengerStore.load(dir)
+  assert.deepEqual(back.messages('a', 'samu'), e.list('samu'))
+  assert.equal(back.messages('a', 'samu').find((m) => m.kind === 'proposal')!.state, 'declined')
+})
+
+test('sunucu yeniden başlayınca yarım yanıt ve yarım iş sohbete yazılır', async () => {
+  const store = MessengerStore.memory()
+  store.append('a', 'mins', { from: 'user', kind: 'text', text: 'araştır' })
+  store.box('a').state.jobs.push({ id: 'j1', chief: 'spark', title: 'Blog', status: 'running', at: '', progress: null } satisfies MessengerJob)
+  store.append('a', 'spark', { from: 'spark', kind: 'approval', text: 'onay', jobId: 'j1', state: 'open', approval: { id: 'o1', jobId: 'j1', action: 'x', reason: 'y' } })
+  const e = engine(() => say('x'), { store, jobStatus: async () => 'failed' })
+  await e.m.recover()
+  assert.equal(e.list('mins').at(-1)!.kind, 'error')
+  const spark = e.list('spark')
+  assert.equal(spark[0]!.state, 'expired')
+  assert.deepEqual([spark[1]!.kind, spark[1]!.jobStatus], ['job', 'failed'])
+  assert.equal(e.m.overview('a').jobs[0]!.status, 'failed')
+})
+
+test('hafıza etiketi akan yanıtta görünmez', () => {
+  let out = ''
+  const s = hideTags((t) => { out += t })
+  for (const p of ['Not ald', 'ım. <ha', 'fiza>- [kimlik/3] x</hafiza>']) s.push(p)
+  assert.equal(out, 'Not aldım. ')
+  s.reset()
+  s.push('a < b ve <b>')
+  assert.equal(out, 'Not aldım. a < b ve <b>')
+})
+
+async function api(reply: Reply, extra: object = {}) {
+  const r = createApp({
+    registry, model: model(reply), sandbox: { run: async () => ({ exitCode: 0, stdout: '', stderr: '' }) },
+    jobsDir: await mkdtemp(join(tmpdir(), 'jobs-')), allowedOrigins: [], ...extra,
+  })
+  const json = (method: string, path: string, body?: object) => r.app.request(path, { method, ...(body ? { body: JSON.stringify(body) } : {}) })
+  const chat = async (chief: string) => ((await (await json('GET', `/api/messenger/chats/${chief}`)).json()) as { messages: MessengerMessage[] }).messages
+  return { ...r, json, chat }
+}
+const isJob = (m: ChatMessage[]) => /Setüstü AI Studio'da çalışan bir ajansın/.test(String(m[0]!.content))
+
+test('uçtan uca: öneri, iş, sohbetten onay, rapor ve sürdürme', async () => {
+  const prompts: ChatMessage[][] = []
+  const a = await api((m) => {
+    prompts.push(structuredClone(m))
+    const tool = m.at(-1)!.role === 'tool'
+    if (isJob(m)) return tool || lastUser(m) === 'Kısalt' ? say('RAPOR: bitti') : call('request_approval', { action: 'Yayınla', reason: 'hazır' })
+    if (tool) return say('Kart hazır.')
+    if (lastUser(m) === 'kısalt') return call('propose_job', { title: 'Kısaltma', task: 'Kısalt', continue_job: true })
+    return lastUser(m) === 'nasıl oldu' ? say('İyi.') : call('propose_job', { title: 'Yazı', task: 'Yazı yaz' })
+  }, { persistence: await filePersistence(await mkdtemp(join(tmpdir(), 'state-'))), memory: MemoryStore.memory() })
+  const send = (text: string) => a.json('POST', '/api/messenger/chats/spark', { text, id: randomUUID() })
+  assert.equal((await send('yazı yaz')).status, 201)
+  await until(async () => (await a.chat('spark')).at(-1)?.text === 'Kart hazır.')
+  const p = (await a.chat('spark')).find((m) => m.kind === 'proposal')!
+  assert.equal((await a.json('POST', `/api/messenger/chats/spark/proposals/${p.id}`, { accept: true })).status, 200)
+  assert.equal((await a.json('POST', `/api/messenger/chats/spark/proposals/${p.id}`, { accept: true })).status, 409)
+  await until(async () => (await a.chat('spark')).some((m) => m.kind === 'approval'))
+  const ask = (await a.chat('spark')).find((m) => m.kind === 'approval')!
+  assert.equal(ask.approval!.action, 'Yayınla')
+  assert.equal((await a.json('POST', `/api/approvals/${ask.approval!.id}`, { approved: true })).status, 200)
+  await until(async () => (await a.chat('spark')).some((m) => m.kind === 'job'))
+  const list = await a.chat('spark')
+  assert.equal(list.find((m) => m.kind === 'approval')!.state, 'accepted')
+  assert.deepEqual([list.at(-1)!.text, list.at(-1)!.jobStatus], ['RAPOR: bitti', 'done'])
+  const over = async () => (await (await a.json('GET', '/api/messenger')).json()) as MessengerOverview
+  assert.equal((await over()).jobs[0]!.status, 'done')
+  const job = (await a.store.get(list.at(-1)!.jobId!))!
+  assert.equal(job.permission, 'auto')
+
+  await send('nasıl oldu')
+  await until(async () => (await a.chat('spark')).at(-1)?.text === 'İyi.')
+  assert.ok(prompts.at(-1)!.some((m) => m.role === 'system' && String(m.content).includes('RAPOR: bitti')))
+
+  await send('kısalt')
+  await until(async () => (await a.chat('spark')).filter((m) => m.kind === 'proposal').length === 2)
+  await until(async () => !(await over()).threads.find((t) => t.chief === 'spark')!.typing)
+  await send('evet')
+  await until(async () => (await a.chat('spark')).filter((m) => m.kind === 'job').length === 2)
+  assert.equal((await over()).jobs.length, 1)
+  assert.equal((await a.store.list(10)).length, 1)
+
+  assert.equal((await a.json('DELETE', `/api/jobs/${job.id}`)).status, 200)
+  assert.equal((await over()).jobs.length, 0)
+  assert.equal((await a.json('DELETE', '/api/messenger/chats/spark')).status, 200)
+  assert.equal((await a.chat('spark')).length, 0)
+})
+
+test('durdurulan iş sohbette durduruldu görünür', async () => {
+  const a = await api((m) => (isJob(m) ? call('request_approval', { action: 'x', reason: 'y' }) : m.at(-1)!.role === 'tool' ? say('kart') : call('propose_job', { title: 'T', task: 'G' })))
+  await a.json('POST', '/api/messenger/chats/mins', { text: 'x', id: randomUUID() })
+  await until(async () => (await a.chat('mins')).at(-1)?.text === 'kart')
+  await a.json('POST', '/api/messenger/chats/mins', { text: 'başla', id: randomUUID() })
+  await until(async () => (await a.chat('mins')).some((m) => m.kind === 'approval'))
+  const id = (await a.chat('mins')).find((m) => m.kind === 'approval')!.jobId!
+  await a.json('POST', `/api/jobs/${id}/stop`)
+  await until(async () => (await a.chat('mins')).at(-1)?.jobStatus === 'cancelled')
+  assert.equal((await a.chat('mins')).find((m) => m.kind === 'approval')!.state, 'declined')
+})
+
+test('geçersiz istekler ve bilinmeyen şef reddedilir', async () => {
+  const a = await api(() => say('x'))
+  assert.equal((await a.json('GET', '/api/messenger/chats/yok')).status, 404)
+  assert.equal((await a.json('POST', '/api/messenger/chats/yok/retry')).status, 404)
+  assert.equal((await a.json('POST', '/api/messenger/chats/spark', { text: '  ', id: randomUUID() })).status, 400)
+  assert.equal((await a.json('POST', '/api/messenger/chats/spark', { text: 'x', id: 'kısa' })).status, 400)
+  assert.equal((await a.json('POST', '/api/messenger/chats/spark', { text: 'x'.repeat(8001), id: randomUUID() })).status, 400)
+  const over = (await (await a.json('GET', '/api/messenger')).json()) as MessengerOverview
+  assert.equal(over.threads.length, CHIEFS.length)
+})

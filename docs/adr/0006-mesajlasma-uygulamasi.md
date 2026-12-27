@@ -1,0 +1,23 @@
+# ADR 0006: Mesajlaşma uygulaması
+
+Durum: Kabul edildi (2026-12-27). Birinci aşamanın kodu yazıldı; telefona kurulum ve sonrası yapılmadı.
+
+## Bağlam
+
+Kullanıcı, Studio'nun şefleriyle telefonundan yazışmak istiyor: tek tek, departmanla ve açtığı toplantıda. Şefler de ona kendiliğinden yazabilmeli. Android ve iPhone birlikte planlanır. ADR 0001 mobil için Expo öngörüyordu.
+
+## Kararlar
+
+1. Uygulama Studio'nun içinde `/mesajlar` sayfasıdır; aynı hesap ve aynı sunucu kullanılır. Telefona PWA olarak kurulur. Expo bu iş için kullanılmaz.
+2. Her kullanıcının her şefle tek ve kalıcı bir sohbeti vardır. Şeflerin bilgisi `packages/shared/src/chiefs.ts` içindedir; Studio arayüzü ve sohbet aynı kaynaktan okur.
+3. Şef sohbette iş yapmaz, iş önerir. Kullanıcı kartta "Başlat"a basınca ya da açıkça "evet" yazınca Studio'da gerçek bir iş açılır. Model kendi başına iş başlatamaz.
+4. İşin onay isteği, raporu ve hatası iş kaydından sohbete yazılır. Bunun için model çağrılmaz.
+5. Cin yalnız yönlendirir: isteği uygun şefe iletir, şef kendi sohbetinden yanıt verir.
+6. Sohbetler ayar dosyasının yanındaki `messenger/` klasöründe, kullanıcı başına ayrı tutulur. Yönetici de başkasının sohbetini göremez.
+7. Görünen ad `MESSENGER_NAME` sabitindedir. "SetMessenger" çalışma adıdır; marka ve alan adı uygunluğu araştırılmadı.
+
+## Sonuçlar
+
+- Mağaza hesabı ve incelemesi gerekmez. iPhone'da bildirim için uygulamanın ana ekrana eklenmesi gerekir (2. aşama).
+- Sohbetlerin model kullanımı Kullanım sayfasında görünmez.
+- Tek sunucu süreci varsayılır; birden çok süreçte canlı akış ve dosya yazımı yeniden ele alınmalıdır.

@@ -9,6 +9,7 @@ import { createApp } from './app.ts'
 import { migrate, pgPersistence, type Persistence } from './persistence.ts'
 import { filePersistence } from './file-persistence.ts'
 import { SettingsStore, settingsModel } from './settings.ts'
+import { MessengerStore } from './messenger/store.ts'
 import { ProjectStore } from './projects.ts'
 import { ScheduleStore } from './schedules.ts'
 import { BlogStore } from './blog/store.ts'
@@ -118,6 +119,8 @@ const { app, scheduler, newsRunner, blogRunner, watcher } = createApp({
   workspaces: new LocalWorkspaces(),
   ...(auth ? { auth } : {}),
   ...(compactMax ? { compact: { maxTokens: compactMax, keepTokens: compactKeep ?? Math.floor(compactMax / 4), keepToolOutputs: 6, clipChars: 2_000 } } : {}),
+  // Ayar dosyasının yanında durur; yayında veri biriminin içindedir ve gece yedeğine girer.
+  messenger: await MessengerStore.load(env.MESSENGER_DIR ?? join(dirname(settingsFile), 'messenger')),
   projects,
   schedules,
   news,

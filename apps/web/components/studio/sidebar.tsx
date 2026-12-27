@@ -1,10 +1,10 @@
 'use client'
 import { useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
-import { BookOpenText, CalendarClock, Newspaper, MessageCircle, FolderKanban, Inbox, Languages, LayoutGrid, MoreHorizontal, Pencil, Plus, Search, Settings, Share2, Trash2, Wallet, X } from 'lucide-react'
+import { BookOpenText, CalendarClock, Newspaper, MessageCircle, MessagesSquare, FolderKanban, Inbox, Languages, LayoutGrid, MoreHorizontal, Pencil, Plus, Search, Settings, Share2, Trash2, Wallet, X } from 'lucide-react'
 import { api, me } from '@/lib/api'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
-import { jobTitle, type Job } from '@setustu/shared'
+import { jobTitle, MESSENGER_NAME, type Job } from '@setustu/shared'
 import { Kbd, KbdGroup } from '@/components/ui/kbd'
 import { Skeleton } from '@/components/ui/skeleton'
 import {
@@ -31,7 +31,8 @@ interface Props {
 
 export type NavPage = 'settings' | 'projects' | 'schedules' | 'social' | 'news' | 'blog' | 'catalog' | 'usage' | 'bilge'
 
-const NAV: { id: NavPage; href: string; label: string; icon: typeof Settings }[] = [
+const NAV: { id: NavPage | 'messenger'; href: string; label: string; icon: typeof Settings }[] = [
+  { id: 'messenger', href: '/mesajlar', label: MESSENGER_NAME, icon: MessagesSquare },
   { id: 'projects', href: '/projeler', label: 'Projeler', icon: FolderKanban },
   { id: 'schedules', href: '/zamanlanmis', label: 'Zamanlanmış görevler', icon: CalendarClock },
   { id: 'social', href: '/sosyal-medya', label: 'Sosyal medya', icon: Share2 },

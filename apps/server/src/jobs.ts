@@ -24,12 +24,20 @@ export const TERMINAL: ReadonlySet<JobStatus> = new Set(['done', 'failed', 'canc
 export class JobStore {
   private live = new Map<string, Live>()
   private approvals = new Map<string, Pending>()
+  private readonly watchers = new Set<(job: Job, e: JobEvent) => void>()
+  private readonly deciders = new Set<(approvalId: string, approved: boolean) => void>()
   private readonly persist: Persistence | undefined
   private readonly onWriteError: (e: unknown) => void
 
   constructor(persist?: Persistence, onWriteError: (e: unknown) => void = (e) => console.error('Kalıcılık hatası:', e)) {
     this.persist = persist
     this.onWriteError = onWriteError
+  }
+
+  /** Bütün işlerin kalıcı olaylarını izler (akan yanıt parçaları hariç). */
+  watch(onEvent: (job: Job, e: JobEvent) => void, onDecide: (approvalId: string, approved: boolean) => void): void {
+    this.watchers.add(onEvent)
+    this.deciders.add(onDecide)
   }
 
   private enqueue(r: Live, write: (p: Persistence) => Promise<void>): void {
@@ -122,6 +130,7 @@ export class JobStore {
       this.enqueue(r, (p) => p.saveJob(snapshot))
     }
     for (const l of r.listeners) l(e)
+    for (const w of this.watchers) w(r.job, e)
     if (e.type === 'status' && TERMINAL.has(e.status) && this.persist) {
       // Bitmiş iş kalıcı kayıtta duruyor; yazmalar bitince bellekten çıkar.
       void r.writes.then(() => {
@@ -178,6 +187,7 @@ export class JobStore {
     this.approvals.delete(approvalId)
     const r = this.live.get(p.request.jobId)
     if (r) this.enqueue(r, (db) => db.decideApproval(approvalId, approved))
+    for (const w of this.deciders) w(approvalId, approved)
     this.setStatus(p.request.jobId, 'running')
     p.resolve(approved)
     return true
@@ -203,6 +213,7 @@ export class JobStore {
       this.approvals.delete(id)
       const r = this.live.get(jobId)
       if (r) this.enqueue(r, (db) => db.decideApproval(id, false))
+      for (const w of this.deciders) w(id, false)
       p.resolve(false)
       n++
     }

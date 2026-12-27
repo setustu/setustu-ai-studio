@@ -4,6 +4,7 @@ import {
   ApprovalDecision, BilgeFeedback, BilgeFeedbackInput, BilgeStatus, BilgeTranslateRequest, BilgeTranslation, type BilgeTarget, MemoryFact, OpenrouterModel, BrowsePage, type Permission, BrowseRequest, ConnectionTest, CreateJobRequest, CreateProject, ModelList, UpdateJobRequest, FileEntry, Job, Project, SendMessageRequest, SendMessageResult, Schedule, ScheduleInput, type UpdateSchedule, Settings, Upload, SettingsUpdate, SkillDetail, SkillSummary, UpdateProject, MailSettings, type MailUpdate,
 } from './schemas.ts'
 import { BlogState, type BlogTopicInput, type BlogUpdate } from './blog.ts'
+import { MessengerMessage, MessengerOverview, MessengerPage, type MessengerSend } from './messenger.ts'
 import { NewsState, type NewsUpdate } from './news.ts'
 import { SocialState, type SocialAccountInput, type SocialAccountUpdate } from './social.ts'
 
@@ -44,6 +45,19 @@ export interface StudioClient {
   removeBlogTopic(id: string): Promise<BlogState>
   /** Gününü beklemeden bu konuyu yazdırır. */
   writeBlogTopic(id: string): Promise<{ jobId: string }>
+  /** Mesajlaşma: sohbetler ve sohbetten başlatılan işler. Hata durumunda sunucunun mesajını taşıyan Error fırlatılır. */
+  messenger(): Promise<MessengerOverview>
+  /** Sohbetin en yeni mesajları; before verilirse o sıradan öncekiler. */
+  messengerPage(chief: string, before?: number): Promise<MessengerPage>
+  messengerSend(chief: string, m: MessengerSend): Promise<MessengerMessage>
+  messengerRead(chief: string, seq: number): Promise<void>
+  /** Gelemeyen yanıtı yeniden ister. */
+  messengerRetry(chief: string): Promise<void>
+  /** İş önerisini başlatır ya da geri çevirir. */
+  messengerDecide(chief: string, messageId: string, accept: boolean): Promise<void>
+  /** Sohbeti kalıcı siler; başlatılmış işler kalır. */
+  messengerClear(chief: string): Promise<void>
+  messengerEventsUrl(): string
   createJob(req: z.input<typeof CreateJobRequest>): Promise<Job>
   job(id: string): Promise<Job>
   /** En yeni işler; project verilirse yalnız o projenin işleri, q verilirse başlık ve konuşmada arama. */
@@ -95,6 +109,7 @@ const Ok = z.object({ ok: z.literal(true) })
 
 export function createClient(baseUrl: string, fetchImpl: typeof fetch = fetch): StudioClient {
   const base = baseUrl.replace(/\/$/, '')
+  const chat = (chief: string) => `/api/messenger/chats/${encodeURIComponent(chief)}`
   const job = (id: string) => `/api/jobs/${encodeURIComponent(id)}`
   async function call<T>(path: string, schema: z.ZodType<T>, init?: RequestInit): Promise<T> {
     const res = await fetchImpl(base + path, {
@@ -147,6 +162,14 @@ export function createClient(baseUrl: string, fetchImpl: typeof fetch = fetch): 
     updateSchedule: (id, u) => say(`/api/schedules/${encodeURIComponent(id)}`, Schedule, { method: 'PATCH', body: JSON.stringify(u) }),
     deleteSchedule: async (id) => { await say(`/api/schedules/${encodeURIComponent(id)}`, Ok, { method: 'DELETE' }) },
     runSchedule: (id) => say(`/api/schedules/${encodeURIComponent(id)}/run`, z.object({ jobId: z.string() }), post({})),
+    messenger: () => say('/api/messenger', MessengerOverview),
+    messengerPage: (chief, before) => say(`${chat(chief)}${before ? `?before=${before}` : ''}`, MessengerPage),
+    messengerSend: (chief, m) => say(chat(chief), MessengerMessage, post(m)),
+    messengerRead: async (chief, seq) => { await say(`${chat(chief)}/read`, Ok, post({ seq })) },
+    messengerRetry: async (chief) => { await say(`${chat(chief)}/retry`, Ok, post({})) },
+    messengerDecide: async (chief, id, accept) => { await say(`${chat(chief)}/proposals/${encodeURIComponent(id)}`, Ok, post({ accept })) },
+    messengerClear: async (chief) => { await say(chat(chief), Ok, { method: 'DELETE' }) },
+    messengerEventsUrl: () => `${base}/api/messenger/events`,
     createJob: (req) => call('/api/jobs', Job, post(CreateJobRequest.parse(req))),
     job: (id) => call(job(id), Job),
     jobs: (limit, project, search) => {
