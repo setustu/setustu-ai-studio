@@ -10,6 +10,7 @@ import { migrate, pgPersistence, type Persistence } from './persistence.ts'
 import { filePersistence } from './file-persistence.ts'
 import { SettingsStore, settingsModel } from './settings.ts'
 import { MessengerStore } from './messenger/store.ts'
+import { NotifyStore } from './messenger/notify.ts'
 import { ProjectStore } from './projects.ts'
 import { ScheduleStore } from './schedules.ts'
 import { BlogStore } from './blog/store.ts'
@@ -95,6 +96,8 @@ const compactKeep = num(env.COMPACT_KEEP_TOKENS)
 
 // Yayın ortamı (PUBLIC_URL verilmiş): giriş zorunlu. AUTH=off yalnız bilerek kapatmak için.
 const publicUrl = env.PUBLIC_URL?.replace(/\/$/, '')
+// Mesajlaşmanın ayrı adresi (isteğe bağlı); aynı sunucuya yönlenir.
+const messengerUrl = env.MESSENGER_URL?.replace(/\/$/, '')
 const authOn = env.AUTH ? env.AUTH !== 'off' : !!publicUrl
 let auth: AuthOptions | undefined
 if (authOn) {
@@ -104,7 +107,7 @@ if (authOn) {
   const sp = env.SETPROJECT_URL && env.SETPROJECT_CLIENT_ID && env.SETPROJECT_CLIENT_SECRET
     ? { url: env.SETPROJECT_URL.replace(/\/$/, ''), clientId: env.SETPROJECT_CLIENT_ID, clientSecret: env.SETPROJECT_CLIENT_SECRET }
     : undefined
-  auth = { store, ...(publicUrl ? { publicUrl } : {}), ...(sp ? { setproject: sp } : {}) }
+  auth = { store, ...(publicUrl ? { publicUrl } : {}), ...(messengerUrl ? { messengerUrl } : {}), ...(sp ? { setproject: sp } : {}) }
 } else if (publicUrl) {
   console.warn('UYARI: AUTH=off; Studio girişsiz yayında.')
 }
@@ -113,14 +116,17 @@ if (authOn) {
 const loopback = ['127.0.0.1', 'localhost', '::1'].includes(env.HOST ?? '127.0.0.1')
 const accounts = env.ACCOUNTS !== 'off' && (auth || loopback) ? new Accounts() : undefined
 
-const { app, scheduler, newsRunner, blogRunner, watcher } = createApp({
+// Ayar dosyasının yanında durur; yayında veri biriminin içindedir ve gece yedeğine girer.
+const messengerDir = env.MESSENGER_DIR ?? join(dirname(settingsFile), 'messenger')
+const { app, scheduler, newsRunner, blogRunner, watcher, messengerTick } = createApp({
   watchFile: join(dirname(settingsFile), 'gozcu.json'),
   ...(accounts ? { accounts } : {}),
   workspaces: new LocalWorkspaces(),
   ...(auth ? { auth } : {}),
   ...(compactMax ? { compact: { maxTokens: compactMax, keepTokens: compactKeep ?? Math.floor(compactMax / 4), keepToolOutputs: 6, clipChars: 2_000 } } : {}),
-  // Ayar dosyasının yanında durur; yayında veri biriminin içindedir ve gece yedeğine girer.
-  messenger: await MessengerStore.load(env.MESSENGER_DIR ?? join(dirname(settingsFile), 'messenger')),
+  messenger: await MessengerStore.load(messengerDir),
+  notify: await NotifyStore.load(join(messengerDir, 'bildirim.json')),
+  ...(messengerUrl ? { messengerUrl } : {}),
   projects,
   schedules,
   news,
@@ -171,6 +177,7 @@ const tick = () => {
   void newsRunner.tick().catch((e) => console.error('Haber akışı:', e))
   void blogRunner.tick().catch((e) => console.error('Blog akışı:', e))
   void watcher.tick().catch((e) => console.error('Gözcü:', e))
+  void messengerTick().catch((e) => console.error('Mesajlaşma:', e))
 }
 await watcher.load()
 tick()

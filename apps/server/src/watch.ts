@@ -1,4 +1,4 @@
-// Gözcü: kendi kendine çalışan işlerden biri durunca yöneticiye e-posta gönderir.
+// Gözcü: kendi kendine çalışan işlerden biri durunca yöneticiye e-posta gönderir ve sohbetten haber verir.
 // Her sorun bir kez bildirilir; düzelip yeniden bozulursa yeniden bildirilir.
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
@@ -12,10 +12,13 @@ export const WATCH_MS = 10 * 60_000
 /** Haber akışı açıkken bu kadar süre haber çıkmazsa turlar hatasız bitse bile sorun sayılır. */
 export const QUIET_NEWS_MS = 36 * 3_600_000
 
-export interface Problem { id: string; title: string; detail: string; page: string }
+/** chat: görevin kendi işi bunu sohbette zaten bildirdi. */
+export interface Problem { id: string; title: string; detail: string; page: string; chat?: boolean }
 export interface WatchState {
   /** Bildirilmiş ve hâlâ süren sorunlar: kimlik → bildirim zamanı. */
   sent: Record<string, string>
+  /** Sohbette bildirilenler; e-postadan bağımsızdır. */
+  told?: Record<string, string>
   /** Daha önce bağlı görülen model hesapları; hiç bağlanmamış hesap sorun sayılmaz. */
   seen: string[]
 }
@@ -40,15 +43,15 @@ export async function findProblems(i: WatchInput, seen: readonly string[], now =
   }
   if (!i.blog.enabled && i.blog.pausedReason) out.push({ id: 'blog:durdu', title: 'Blog akışı durdu', detail: i.blog.pausedReason, page: '/blog-akisi' })
   for (const s of i.schedules) {
-    const add = (kind: string, title: string, detail: string) => out.push({ id: `gorev:${s.id}:${kind}`, title: `${title}: ${s.name}`, detail, page: '/zamanlanmis' })
+    const add = (kind: string, title: string, detail: string, chat = false) => out.push({ id: `gorev:${s.id}:${kind}`, title: `${title}: ${s.name}`, detail, page: '/zamanlanmis', ...(chat ? { chat } : {}) })
     if (!s.enabled && s.pausedReason) { add('durdu', 'Zamanlanmış görev durdu', s.pausedReason); continue }
     const run = s.runs[0]
     if (!run) continue
     if (run.note?.startsWith('Başlatılamadı')) { add('hata', 'Zamanlanmış görev çalışmadı', run.note); continue }
     const jobId = s.runs.find((r) => r.jobId)?.jobId
     const st = jobId ? await i.status(jobId) : undefined
-    if (st === 'failed') add('hata', 'Zamanlanmış görev başarısız oldu', 'Son çalışma hatayla bitti. Nedeni iş sayfasında yazıyor.')
-    if (st === 'needs_approval') add('onay', 'Zamanlanmış görev onayınızı bekliyor', 'Onaylamadan sürmez, yeni çalışma da açılmaz.')
+    if (st === 'failed') add('hata', 'Zamanlanmış görev başarısız oldu', 'Son çalışma hatayla bitti. Nedeni iş sayfasında yazıyor.', true)
+    if (st === 'needs_approval') add('onay', 'Zamanlanmış görev onayınızı bekliyor', 'Onaylamadan sürmez, yeni çalışma da açılmaz.', true)
   }
   if (i.backup.state === 'problem') out.push({ id: 'yedek', title: 'Yedekte sorun var', detail: i.backup.problems.join(' '), page: '/ayarlar' })
   for (const a of i.accounts) if (!a.connected && seen.includes(a.provider)) {
@@ -62,6 +65,8 @@ export interface WatcherDeps {
   input(): Promise<WatchInput>
   /** Bildirim adresi ya da e-posta hesabı yoksa null; sorunlar bildirilmemiş sayılır. */
   send: () => ((p: Problem[]) => Promise<void>) | null
+  /** Sorunu yöneticinin sohbetine yazar. */
+  tell?(p: Problem): void
   file?: string | undefined
 }
 
@@ -80,7 +85,7 @@ export class Watcher {
     if (!this.d.file) return
     try {
       const x = JSON.parse(await readFile(this.d.file, 'utf8')) as Partial<WatchState>
-      this.state = { sent: x.sent && typeof x.sent === 'object' ? x.sent : {}, seen: Array.isArray(x.seen) ? x.seen : [] }
+      this.state = { sent: x.sent && typeof x.sent === 'object' ? x.sent : {}, seen: Array.isArray(x.seen) ? x.seen : [], ...(x.told && typeof x.told === 'object' ? { told: x.told } : {}) }
     } catch { /* ilk çalışma */ }
   }
 
@@ -97,7 +102,13 @@ export class Watcher {
     const seen = [...new Set([...this.state.seen, ...input.accounts.filter((a) => a.connected).map((a) => a.provider as string)])]
     const all = await findProblems(input, seen, now)
     const ids = new Set(all.map((p) => p.id))
-    this.state = { seen, sent: Object.fromEntries(Object.entries(this.state.sent).filter(([id]) => ids.has(id))) }
+    const still = (r: Record<string, string>) => Object.fromEntries(Object.entries(r).filter(([id]) => ids.has(id)))
+    this.state = { seen, sent: still(this.state.sent), ...(this.d.tell ? { told: still(this.state.told ?? {}) } : {}) }
+    for (const p of all) {
+      if (!this.d.tell || p.chat || this.state.told![p.id] || !this.before.has(p.id)) continue
+      this.state.told![p.id] = new Date(now).toISOString()
+      this.d.tell(p)
+    }
     // Anlık aksama bildirilmesin diye sorun art arda iki bakışta da görülmelidir.
     const due = all.filter((p) => !this.state.sent[p.id] && this.before.has(p.id))
     this.before = ids

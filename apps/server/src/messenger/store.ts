@@ -3,7 +3,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { appendFile, mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { chiefById, MessengerJob, MessengerMessage, z } from '@setustu/shared'
+import { chiefById, MessengerJob, MessengerMessage, MessengerReminder, z } from '@setustu/shared'
 import type { ChatMessage } from '@setustu/agent'
 
 const State = z.object({
@@ -14,6 +14,7 @@ const State = z.object({
   /** Şefin henüz görmediği Studio kayıtları (iş bitti, öneri başlatıldı); sonraki yanıtta modele verilir. */
   notes: z.record(z.string(), z.array(z.string())).default({}),
   jobs: MessengerJob.array().default([]),
+  reminders: MessengerReminder.array().default([]),
 })
 type State = z.infer<typeof State>
 

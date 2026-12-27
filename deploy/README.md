@@ -22,6 +22,7 @@ Sunucuda (Ubuntu 24.04) diğer siteler de çalışıyor. 80 ve 443 portlarını 
 - Veriler `setustu-studio_studio-data` adlı Docker biriminde (`/data`) tutulur: kullanıcılar, işler, hafıza ve CLI oturumları.
 - Masaüstü paketleri `/opt/stacks/setustu-studio/guncelleme` klasöründe durur ve konteynere salt okunur bağlanır.
 - NPM, `studio.setustu.com` adresini `setustu-studio:8787` adresine yönlendirir ve SSL sertifikasını kendisi alır.
+- Mesajlaşmanın adresi `mesaj.setustu.com` aynı konteynere, aynı ayarlarla yönlendirilir (`MESSENGER_URL`). O adreste yalnız mesajlaşma ve giriş açılır.
 
 ## 1. Sürümü yolla
 

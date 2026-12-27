@@ -8,6 +8,8 @@ services:
     restart: unless-stopped
     environment:
       PUBLIC_URL: https://studio.setustu.com
+      # Yalnız mesajlaşmayı açan ayrı adres; NPM bunu da setustu-studio:8787 adresine yönlendirir.
+      MESSENGER_URL: https://mesaj.setustu.com
       SANDBOX_SOCKET: /kum/kum.sock
       BROWSER_WS: ws://setustu-tarayici:3000/tarayici
       BROWSER_EGRESS_HOST: studio-cikis

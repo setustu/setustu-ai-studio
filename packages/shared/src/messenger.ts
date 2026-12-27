@@ -1,6 +1,6 @@
 // Mesajlaşma: kullanıcının şeflerle yazışması. Her kullanıcının her şefle tek ve kalıcı bir sohbeti vardır.
 import { z } from 'zod'
-import { ApprovalRequest, JobStatus } from './schemas.ts'
+import { ApprovalRequest, JobStatus, Repeat } from './schemas.ts'
 
 /** Uygulamanın görünen adı; yalnız burada durur. */
 export const MESSENGER_NAME = 'SetMessenger'
@@ -49,6 +49,8 @@ export const MessengerJob = z.object({
   title: z.string(),
   status: JobStatus,
   at: z.string(),
+  /** Zamanlanmış görevden açıldı. */
+  scheduled: z.boolean().optional(),
   progress: z.object({ done: z.number().int(), total: z.number().int(), current: z.string().nullable() }).nullable().default(null),
 })
 export type MessengerJob = z.infer<typeof MessengerJob>
@@ -82,3 +84,61 @@ export const MessengerEvent = z.discriminatedUnion('type', [
   z.object({ type: z.literal('job_removed'), id: z.string() }),
 ])
 export type MessengerEvent = z.infer<typeof MessengerEvent>
+
+const Clock = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Geçersiz saat')
+
+/** Bildirim ve kendiliğinden yazma tercihleri; kullanıcı başına tektir, bütün cihazlarında geçerlidir. */
+export const MessengerPrefs = z.object({
+  /** Kilit ekranında mesajın içeriği de görünsün. Kapalıyken yalnız "Spark sana yazdı" yazar. */
+  preview: z.boolean().default(false),
+  /** Bildirim göndermeyen şefler; mesajları sohbete yine düşer. */
+  muted: z.array(z.string()).max(50).default([]),
+  /** Sessiz saat: mesaj sohbete düşer, telefon çalmaz; bitince tek bildirim gelir. */
+  quiet: z.object({ on: z.boolean(), from: Clock, to: Clock }).default({ on: true, from: '23:00', to: '08:00' }),
+  /** Kendiliğinden gelen bildirimlerin günlük sınırı; onaylar ve yazdığın mesajın yanıtı sayılmaz. */
+  limit: z.number().int().min(1).max(50).default(10),
+  /** Cin'in günlük özeti. */
+  digest: z.object({ on: z.boolean(), time: Clock }).default({ on: false, time: '09:00' }),
+})
+export type MessengerPrefs = z.infer<typeof MessengerPrefs>
+
+/** Kullanıcının bir şeften istediği hatırlatma ya da düzenli mesaj. */
+export const MessengerReminder = z.object({
+  id: z.string(),
+  chief: z.string(),
+  text: z.string(),
+  /** true: metin olduğu gibi gönderilmez, şef o an yeni bir mesaj yazar. */
+  fresh: z.boolean(),
+  repeat: Repeat,
+  time: Clock,
+  nextAt: z.string(),
+})
+export type MessengerReminder = z.infer<typeof MessengerReminder>
+
+export const MessengerSettings = z.object({
+  prefs: MessengerPrefs,
+  reminders: MessengerReminder.array(),
+  /** Tarayıcının bildirim aboneliği için gereken açık anahtar. */
+  pushKey: z.string(),
+  /** Studio'nun adresi; mesajlaşma ayrı bir adresten açıldıysa bağlantılar buraya gider. */
+  studioUrl: z.string().nullable(),
+})
+export type MessengerSettings = z.infer<typeof MessengerSettings>
+
+/** Tarayıcının PushSubscription.toJSON() çıktısı. */
+export const PushSubscriptionInput = z.object({
+  endpoint: z.string().url().max(2_000),
+  keys: z.object({ p256dh: z.string().regex(/^[\w-]{80,100}={0,2}$/), auth: z.string().regex(/^[\w-]{20,30}={0,2}$/) }),
+})
+export type PushSubscriptionInput = z.infer<typeof PushSubscriptionInput>
+
+/** Hesabın açık olduğu cihaz. */
+export const AccountDevice = z.object({
+  id: z.string(),
+  name: z.string(),
+  current: z.boolean(),
+  push: z.boolean(),
+  seenAt: z.string(),
+  expiresAt: z.string(),
+})
+export type AccountDevice = z.infer<typeof AccountDevice>

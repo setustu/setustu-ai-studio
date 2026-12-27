@@ -1,5 +1,22 @@
 # Proje Durumu
 
+## Ajan mesajlaşma, 2. aşama (2026-12-27) · canlıda, commit edildi
+- Kapsam: telefona kurulum (Android, iPhone), bildirim, şeflerin kendiliğinden yazması, açık cihazlar ve uzaktan çıkarma, isteğe bağlı ayrı adres, arama motorlarına kapalılık.
+- Dosyalar: `apps/server/src/messenger/{webpush,notify,engine,routes,store,persona}.ts`, `apps/server/src/{app,auth,main,static,watch}.ts`, `packages/shared/src/{messenger,client}.ts`, `apps/web/components/messenger/{push.ts,settings.tsx,messenger-app.tsx,use-messenger.ts}`, `apps/web/public/sw.js`, `apps/web/app/mesajlar.webmanifest/`, `apps/web/public/brand/mesajlar/`.
+- Kendiliğinden gelenler: zamanlanmış görevin onayı ve raporu (ilgili şef), duran yayın, yedek ve hesap bağlantısı (Hope, yalnız yöneticiye), istenen hatırlatma (o şef), günlük özet (Cin, varsayılan kapalı).
+- Kurallar: kilit ekranında içerik varsayılan kapalı; sessiz saat 23.00-08.00; günde 10 bildirim, fazlası tek bildirimde. Onay sınıra girmez, yazılan mesajın yanıtı sessiz saatte de çalar.
+- Uygulama simgesi kullanıcının görseli (telefonla konuşan cin), nane yeşili zeminle. Android durum çubuğundaki küçük simge Setüstü logosunun silueti.
+- Ayrı adres: `MESSENGER_URL` verilirse o adres yalnız mesajlaşmayı açar. Kullanıcı `mesaj.setustu.com` adresini seçti; `deploy/compose.yaml` içine yazıldı. DNS kaydını kullanıcı açtı; Nginx Proxy Manager'da #26 numaralı kayıt ve Let's Encrypt sertifikası (27 Mart 2027'ye kadar) eklendi.
+- Doğrulama: sekiz pakette tsc temiz; server 216 (5 Postgres testi atlandı), agent 55, gateway 31, desktop 33, web 24, cli 5, shared 4 geçti; statik derleme başarılı. Son arayüz düzeltmelerinden sonra web tsc, web testleri ve derleme yinelendi.
+- Ayrı bir Chrome'da, uydurma hesap ve uydurma yanıtlarla denendi: kurulum düğmesi, hatırlatma, çevrimdışı açılış, sohbetin telefonda saklanmaması, bildirime dokununca sohbetin açılması, cihaz çıkarma, açık ve koyu tema. Google'ın servisi gerçek bildirimi Chrome'a teslim etti, çözme hatası yok; ekransız Chrome'da bu bildirimin görünmesi görülmedi.
+- Kullanıcı Android telefonunda denedi: deneme bildirimi geldi (27 Aralık).
+- Denenmedi: iPhone, Apple'ın servisi, gerçek modelle hatırlatma kurma.
+- Bilinen sınır: SETPROJECT ile açılan oturum 12 saat sürer, sonra bildirim kesilir. E-posta ve parola ile 30 gün.
+- Yayın: 27 Aralık 12.17, kullanıcı onayıyla; süren iş yoktu. `mesaj.setustu.com` ve `studio.setustu.com` sayfaları 200, oturumsuz API 401, yabancı köken 403, http'den https'ye 301, `noindex` başlığı ve yeni simgeler canlıda. Sunucudaki komşu beş site 200. Geri dönüş imajı `setustu-studio:onceki-bildirim`.
+- NPM, yeni sertifika istenirken "Force SSL" ve "HTTP/2" seçimlerini kaydetmedi; kayıt sonradan düzenlenerek açıldı. Yeni adres eklerken denetlenmeli.
+- Kendi giriş ekranı (27 Aralık, kullanıcı isteği; 12.45'te onayla yayımlandı, geri dönüş imajı `setustu-studio:onceki-giris`): `/mesajlar/giris`. Ayrı adreste `/giris` buraya yönlenir, Studio'nun `/giris` ekranı aynı kaldı. Ortak form `components/studio/login-fields.tsx`, ekran `components/messenger/login.tsx`, yol kuralları `lib/login-path.ts`. Web ve server tsc temiz, web 27, server 216 test geçti (5 atlandı), derleme başarılı. Chrome'da uydurma hesapla hatalı parola, giriş, çıkış ve oturumsuz açılış denendi.
+- Sıradaki adım: 3. aşama (departman sohbetleri), kullanıcı onayıyla.
+
 ## Ajan mesajlaşma uygulaması (2026-12-27) · 1. aşama canlıda, commit edildi
 - Kullanıcı isteği: telefona kurulan uygulamada ajanlarla tek tek, departmanla ve toplantıda yazışmak; ajanlar da ona yazabilsin. Android ve iPhone birlikte. Plan: `.setustu/work/ajan-mesajlasma/plan.md`, karar: `docs/adr/0006-mesajlasma-uygulamasi.md`.
 - Çalışan: `/mesajlar` ekranı (Sohbetler, İşler, Ayarlar), 12 şefle ayrı ve kalıcı sohbet, Cin'in yönlendirmesi, iş önerisi kartı, onay ve raporun sohbete gelmesi, yarım kalan yanıtta yeniden deneme.
@@ -10,8 +27,8 @@
 - Eski bir çakışma da düzeltildi: iş biter bitmez silinince sunucu ara sıra 500 dönüyordu (`ENOTEMPTY`). Silme artık yeniden deniyor; yük altında 60 denemede hata çıkmadı.
 - Bilinen eksikler: sohbette dosya eki yok; sohbetin model kullanımı Kullanım sayfasında görünmez; Hope alanı dışındaki işi bazen kendi üstleniyor. Gerçek telefonda denenmedi.
 - Yayın: 27 Aralık 11.42, kullanıcı onayıyla; süren iş yoktu. Sayfalar 200, oturumsuz mesajlaşma uçları 401, yeni portreler yereldekiyle aynı. Giriş yapılmış canlı ekran ve canlıda gerçek yanıt görülmedi. Sohbetler `/data/messenger` içinde, gece yedeğine girer. Geri dönüş imajı `setustu-studio:onceki-mesajlar`.
-- Commit `f9eb575`; GitHub'a gönderilmedi.
-- Sıradaki adım: gönderme onayı. Sonra 2. aşama (telefona kurulum, bildirim, şeflerin kendiliğinden yazması).
+- Commit `f9eb575`, GitHub'a gönderildi (`2c6a44f`).
+- Sıradaki adım: 2. aşama (yukarıda).
 
 ## Tahttaki cin ve cinli logo (2026-12-27) · canlıda, commit edildi
 - Kullanıcı kararı: giriş ekranında tahtta oturan cin, uygulama simgesi ve logoda "A" önünde duran cin.

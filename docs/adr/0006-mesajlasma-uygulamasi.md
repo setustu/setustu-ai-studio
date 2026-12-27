@@ -1,6 +1,6 @@
 # ADR 0006: Mesajlaşma uygulaması
 
-Durum: Kabul edildi (2026-12-27). Birinci aşamanın kodu yazıldı; telefona kurulum ve sonrası yapılmadı.
+Durum: Kabul edildi (2026-12-27). Birinci ve ikinci aşama (kurulum, bildirim, kendiliğinden yazma) canlıda; bildirim Android telefonda çalıştı, iPhone'da denenmedi.
 
 ## Bağlam
 
@@ -15,6 +15,11 @@ Kullanıcı, Studio'nun şefleriyle telefonundan yazışmak istiyor: tek tek, de
 5. Cin yalnız yönlendirir: isteği uygun şefe iletir, şef kendi sohbetinden yanıt verir.
 6. Sohbetler ayar dosyasının yanındaki `messenger/` klasöründe, kullanıcı başına ayrı tutulur. Yönetici de başkasının sohbetini göremez.
 7. Görünen ad `MESSENGER_NAME` sabitindedir. "SetMessenger" çalışma adıdır; marka ve alan adı uygunluğu araştırılmadı.
+8. Bildirim için `web-push` paketi eklenmedi. RFC 8291 ve VAPID `node:crypto` ile yazıldı ve RFC örneğiyle sınanıyor. Sunucu yalnız Google, Apple, Mozilla ve Microsoft'un bildirim servislerine istek yollar.
+9. Bildirim aboneliği oturuma bağlıdır. Oturum kapanınca, parola değişince ya da cihaz çıkarılınca bildirim kesilir.
+10. Şefler yalnız belirli olaylarda kendiliğinden yazar: zamanlanmış iş, duran akış, istenen hatırlatma, açılmışsa günlük özet. Bildirimden onay verilemez.
+11. Telefonda yalnız arayüz dosyaları saklanır, sohbet saklanmaz.
+12. Mesajlaşma ayrı adresten sunulur: `mesaj.setustu.com` (`MESSENGER_URL`; verilmezse yalnız Studio içinden açılır) ve arama motorlarına `noindex` gönderir. `noindex` erişimi korumaz, koruma giriştir.
 
 ## Sonuçlar
 

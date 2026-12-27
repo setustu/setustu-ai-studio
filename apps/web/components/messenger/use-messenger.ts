@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react'
 import { MessengerEvent } from '@setustu/shared'
 import { api } from '@/lib/api'
+import { clearNotices } from './push'
 import { EMPTY, reduce } from './state'
 
 const RETRY_MS = 3_000
@@ -76,6 +77,14 @@ export function useMessenger(open: string | null) {
     document.addEventListener('visibilitychange', mark)
     return () => document.removeEventListener('visibilitychange', mark)
   }, [open, unread, lastSeq])
+
+  useEffect(() => {
+    if (!open) return
+    const clear = () => { if (document.visibilityState === 'visible') void clearNotices(open).catch(() => {}) }
+    clear()
+    document.addEventListener('visibilitychange', clear)
+    return () => document.removeEventListener('visibilitychange', clear)
+  }, [open, lastSeq])
 
   const send = useCallback(async (chief: string, text: string, id: string = crypto.randomUUID()) => {
     dispatch({ type: 'sending', chief, id, text })

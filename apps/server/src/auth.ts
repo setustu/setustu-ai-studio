@@ -42,7 +42,19 @@ const mask = (e: string) => { const i = e.indexOf('@'); return i > 0 ? `${e.slic
 interface User { id: string; email: string; hash: string; createdAt: string; admin?: boolean; setprojectSub?: string }
 export interface UserInfo { email: string; admin: boolean; createdAt: string }
 /** label: web dışı oturumlarda (CLI) kaynağın adı, ör. "CLI · iMac". */
-interface Session { id: string; userId: string; createdAt: string; expiresAt: string; label?: string }
+interface Session { id: string; userId: string; createdAt: string; expiresAt: string; label?: string; /** Tarayıcının kısa adı ve son görülme (saatte bir yazılır). */ device?: string; seenAt?: string }
+/** ref: oturumun dışarıya verilen kısa kimliği; belirteç ondan bulunamaz. */
+export interface SessionInfo { ref: string; name: string; seenAt: string; expiresAt: string }
+const refOf = (id: string) => id.slice(0, 24)
+const SEEN_EVERY_MS = 3_600_000
+
+/** Tarayıcı kimliğinden okunur cihaz adı: "Android · Chrome". */
+export function deviceName(ua: string | undefined): string {
+  const pick = (list: [RegExp, string][], other: string) => list.find(([re]) => re.test(ua ?? ''))?.[1] ?? other
+  const os = pick([[/iPhone/, 'iPhone'], [/iPad/, 'iPad'], [/Android/, 'Android'], [/Windows/, 'Windows'], [/Macintosh|Mac OS/, 'Mac'], [/Linux/, 'Linux']], 'Bilinmeyen cihaz')
+  const app = pick([[/Electron/, 'Masaüstü uygulaması'], [/Edg/, 'Edge'], [/SamsungBrowser/, 'Samsung Internet'], [/Firefox|FxiOS/, 'Firefox'], [/Chrome|CriOS/, 'Chrome'], [/Safari/, 'Safari']], '')
+  return app ? `${os} · ${app}` : os
+}
 interface Data { users: User[]; sessions: Session[] }
 
 function parse(text: string): Data {
@@ -58,9 +70,12 @@ export class AuthStore {
   private mtime = 0
   private constructor(file: string | undefined) { this.file = file }
 
+  /** Sırada bekleyen yazım sayısı: bellekteki hâl dosyadan yeniyken dosya yeniden okunmaz. */
+  private pending = 0
+
   /** Dosya başka bir süreçte değiştiyse (ör. sunucu çalışırken kullanıcı açıldı) yeniden okur. */
   private sync(): void {
-    if (!this.file) return
+    if (!this.file || this.pending) return
     let m: number
     try { m = statSync(this.file).mtimeMs } catch { return }
     if (m === this.mtime) return
@@ -222,6 +237,35 @@ export class AuthStore {
     return u ? { email: u.email, admin: this.adminOf(u) } : null
   }
 
+  /** Oturumun hangi cihazdan ve en son ne zaman kullanıldığını yazar; kısa kimliğini döner. */
+  touch(token: string | undefined, userAgent: string | undefined, now = Date.now()): string | null {
+    const s = token ? this.data.sessions.find((x) => x.id === sha(token)) : undefined
+    if (!s) return null
+    if (!s.device || now - Date.parse(s.seenAt ?? s.createdAt) >= SEEN_EVERY_MS) {
+      s.device = deviceName(userAgent)
+      s.seenAt = new Date(now).toISOString()
+      void this.save().catch((e) => console.error('Oturum yazılamadı:', (e as Error).message))
+    }
+    return refOf(s.id)
+  }
+
+  /** Kullanıcının açık oturumları, son görülen önce. */
+  sessions(email: string): SessionInfo[] {
+    this.sync()
+    const u = this.data.users.find((x) => x.email === normEmail(email))
+    return this.data.sessions.filter((s) => s.userId === u?.id && Date.parse(s.expiresAt) > Date.now())
+      .map((s) => ({ ref: refOf(s.id), name: s.label?.startsWith('CLI') ? s.label : s.device ?? 'Bilinmeyen cihaz', seenAt: s.seenAt ?? s.createdAt, expiresAt: s.expiresAt }))
+      .sort((a, b) => b.seenAt.localeCompare(a.seenAt))
+  }
+
+  async closeSession(email: string, ref: string): Promise<boolean> {
+    if (!this.sessions(email).some((s) => s.ref === ref)) return false
+    const u = this.data.users.find((x) => x.email === normEmail(email))!
+    this.data.sessions = this.data.sessions.filter((s) => s.userId !== u.id || refOf(s.id) !== ref)
+    await this.save()
+    return true
+  }
+
   async logout(token: string | undefined): Promise<void> {
     if (!token) return
     this.sync()
@@ -234,13 +278,14 @@ export class AuthStore {
     const file = this.file
     if (!file) return Promise.resolve()
     const body = JSON.stringify(this.data, null, 2)
+    this.pending++
     this.writes = this.writes.catch(() => {}).then(async () => {
       await mkdir(dirname(file), { recursive: true, mode: 0o700 })
       const tmp = `${file}.${process.pid}.tmp`
       await writeFile(tmp, body, { mode: 0o600 })
       await rename(tmp, file)
       this.mtime = (await stat(file)).mtimeMs
-    })
+    }).finally(() => { this.pending-- })
     return this.writes
   }
 }
@@ -341,6 +386,8 @@ export interface AuthOptions {
   store: AuthStore
   /** https ise çerez Secure olur; durum değiştiren isteklerde Origin bu kökene eşit olmalı. */
   publicUrl?: string
+  /** Mesajlaşmanın ayrı adresi; durum değiştiren istekler buradan da kabul edilir. */
+  messengerUrl?: string
   limiter?: LoginLimiter
   devices?: DeviceLogins
   /** "SETPROJECT ile giriş" (OAuth kodu + PKCE). Yoksa düğme görünmez, uçlar 404. */
@@ -360,6 +407,9 @@ function safeNext(v: string | undefined): string {
   return v && /^\/(?!\/)[\w\-/?=&.%#]*$/.test(v) && !v.startsWith('/giris') ? v : '/'
 }
 
+/** İstek bu adrese mi geldi (ters vekil Host başlığını korur). */
+export const isHost = (c: Context, url: string | undefined): boolean => !!url && c.req.header('host') === new URL(url).host
+
 function clientIp(c: Context): string {
   // Ters vekil (Caddy/Cloudflare) arkasında gerçek adres; yalnız 127.0.0.1'e bağlı olduğumuz için güvenilir.
   return c.req.header('cf-connecting-ip') ?? c.req.header('x-forwarded-for')?.split(',')[0]?.trim() ?? 'yerel'
@@ -367,11 +417,11 @@ function clientIp(c: Context): string {
 
 /** /api/* için oturum ve köken denetimi. Arayüz dosyaları ve güncelleme dosyaları açıktır. */
 export function requireAuth(o: AuthOptions): MiddlewareHandler {
-  const origin = o.publicUrl ? new URL(o.publicUrl).origin : null
+  const origins = [o.publicUrl, o.messengerUrl].flatMap((u) => (u ? [new URL(u).origin] : []))
   return async (c, next) => {
-    if (c.req.method !== 'GET' && c.req.method !== 'HEAD' && c.req.method !== 'OPTIONS' && origin) {
+    if (c.req.method !== 'GET' && c.req.method !== 'HEAD' && c.req.method !== 'OPTIONS' && origins.length) {
       const from = c.req.header('origin')
-      if (from && from !== origin) return c.json({ error: 'Geçersiz köken' }, 403)
+      if (from && !origins.includes(from)) return c.json({ error: 'Geçersiz köken' }, 403)
     }
     if (OPEN.has(c.req.path)) return next()
     const u = o.store.user(tokenOf(c))
@@ -379,6 +429,7 @@ export function requireAuth(o: AuthOptions): MiddlewareHandler {
     // Rotalar isteği yapan kullanıcıyı bilsin (ör. çalışma alanı sahipliği).
     c.set('userEmail', u.email)
     c.set('userAdmin', u.admin)
+    c.set('session', o.store.touch(tokenOf(c), c.req.header('user-agent')) ?? '')
     return next()
   }
 }
@@ -408,7 +459,8 @@ export function authRoutes(app: { post: Function; get: Function; delete: Functio
   })
   ;(app.get as (p: string, h: (c: Context) => unknown) => void)('/api/auth/me', (c) => {
     const u = o.store.user(tokenOf(c))
-    const sp = o.setproject ? { setproject: true } : {}
+    // SETPROJECT yalnız Studio adresine geri döner; ayrı mesajlaşma adresinde düğme çıkmaz.
+    const sp = o.setproject && !isHost(c, o.messengerUrl) ? { setproject: true } : {}
     return u ? c.json({ auth: true, email: u.email, admin: u.admin, ...sp }) : c.json({ auth: true, email: null, ...sp }, 401)
   })
   setprojectRoutes(app, o, secure)
@@ -495,7 +547,7 @@ export function authRoutes(app: { post: Function; get: Function; delete: Functio
 }
 
 declare module 'hono' {
-  interface ContextVariableMap { userEmail?: string; userAdmin?: boolean }
+  interface ContextVariableMap { userEmail?: string; userAdmin?: boolean; /** Oturumun kısa kimliği. */ session?: string }
 }
 
 /** "SETPROJECT ile giriş": tarayıcı SETPROJECT'in izin ekranına gider, kodla geri döner; kod sunucudan sunucuya değiştirilir. */

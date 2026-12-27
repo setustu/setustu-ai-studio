@@ -2,16 +2,17 @@
 // Mesajlaşma ekranı: solda sohbetler, işler ve ayarlar; sağda açık sohbet. Telefonda ikisi ayrı ekrandır.
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useSearchParams } from 'next/navigation'
-import { BriefcaseBusiness, ExternalLink, LogOut, MessageCircle, Search, Settings, WifiOff, X } from 'lucide-react'
+import { BriefcaseBusiness, MessageCircle, Search, Settings, WifiOff, X } from 'lucide-react'
 import { CHIEFS, chiefById, DEPARTMENTS, MESSENGER_NAME, type Chief, type MessengerThread } from '@setustu/shared'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { ChiefAvatar } from '@/components/studio/chief'
 import { StatusBadge, isBusy } from '@/components/studio/status'
-import { logout, me } from '@/lib/api'
-import { getTheme, setTheme, type ThemeMode } from '@/lib/theme'
+import { api } from '@/lib/api'
 import { cn } from '@/lib/utils'
 import { Chat, dayLabel, JobProgress } from './chat'
+import { registerWorker, showBadge, syncPush } from './push'
+import { InstallHelp, Prefs, useInstallWay } from './settings'
 import { preview } from './state'
 import { useMessenger, type MessengerApi } from './use-messenger'
 
@@ -36,6 +37,23 @@ export function MessengerApp() {
 
   const unread = m.threads?.reduce((n, t) => n + t.unread, 0) ?? 0
   useEffect(() => { document.title = `${unread ? `(${unread}) ` : ''}${open ? `${open.name} · ` : ''}${MESSENGER_NAME}` }, [unread, open])
+  const loaded = m.threads !== null
+  useEffect(() => { if (loaded) showBadge(unread) }, [loaded, unread])
+  useEffect(() => {
+    registerWorker()
+    void api.messengerSettings().then((s) => syncPush(s.pushKey)).catch(() => {})
+  }, [])
+  // Bildirime dokununca açık uygulama o sohbete geçer.
+  const goRef = useRef(go)
+  goRef.current = go
+  useEffect(() => {
+    if (!('serviceWorker' in navigator)) return
+    const onMessage = (e: MessageEvent<{ type?: string; chief?: string | null }>) => {
+      if (e.data?.type === 'open' && e.data.chief && chiefById(e.data.chief)) goRef.current(e.data.chief)
+    }
+    navigator.serviceWorker.addEventListener('message', onMessage)
+    return () => navigator.serviceWorker.removeEventListener('message', onMessage)
+  }, [])
   const waiting = m.jobs.filter((j) => j.status === 'needs_approval').length
 
   const tabs: { id: Tab; label: string; icon: typeof Settings; badge: number }[] = [
@@ -106,6 +124,7 @@ function Chats({ m, open, onOpen }: { m: MessengerApi; open?: string | undefined
   return (
     <>
       <Title>{MESSENGER_NAME}</Title>
+      <InstallCard />
       <div role="search" className="relative">
         <Search className="pointer-events-none absolute top-1/2 left-3.5 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
         <input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Kişi ya da konu ara" aria-label="Kişi ya da konu ara"
@@ -131,6 +150,24 @@ function Chats({ m, open, onOpen }: { m: MessengerApi; open?: string | undefined
         )}
       {needle && !list.length && <p className="py-8 text-center text-muted-foreground">Bu aramaya uyan kimse yok.</p>}
     </>
+  )
+}
+
+const HIDE_KEY = 'mesajlar-kurulum-gizle'
+/** Telefonda tarayıcıdan açılınca kurulum önerisi; bir kez kapatılınca yalnız Ayarlar'da kalır. */
+function InstallCard() {
+  const way = useInstallWay()
+  const [hidden, setHidden] = useState(true)
+  useEffect(() => { try { setHidden(localStorage.getItem(HIDE_KEY) === '1') } catch { /* saklama kapalı */ } }, [])
+  if (hidden || !way || way === 'installed' || way === 'none') return null
+  return (
+    <section aria-label="Kurulum" className="mb-4 grid gap-3 rounded-2xl border bg-card p-4 md:hidden">
+      <div className="flex items-start justify-between gap-2">
+        <p className="font-medium">Ana ekranına ekle, bildirimleri kaçırma</p>
+        <Button variant="ghost" className="-mt-2 -mr-2 size-11" aria-label="Öneriyi kapat" onClick={() => { setHidden(true); try { localStorage.setItem(HIDE_KEY, '1') } catch { /* saklama kapalı */ } }}><X /></Button>
+      </div>
+      <InstallHelp way={way} />
+    </section>
   )
 }
 
@@ -181,36 +218,6 @@ function Jobs({ m, onOpen }: { m: MessengerApi; onOpen(id: string): void }) {
           )
         })}
       </ul>
-    </>
-  )
-}
-
-const THEMES: { id: ThemeMode; label: string }[] = [{ id: 'light', label: 'Açık' }, { id: 'dark', label: 'Koyu' }, { id: 'system', label: 'Cihazınki' }]
-
-function Prefs() {
-  const [theme, set] = useState<ThemeMode>('system')
-  const [email, setEmail] = useState<string | null>(null)
-  useEffect(() => { set(getTheme()); void me().then((x) => setEmail(x?.email ?? null)) }, [])
-  return (
-    <>
-      <Title>Ayarlar</Title>
-      <div className="grid gap-8">
-        <section className="grid gap-3">
-          <h2 className="text-lg font-semibold">Görünüm</h2>
-          <div role="radiogroup" aria-label="Görünüm" className="grid grid-cols-3 gap-1 rounded-xl bg-secondary p-1">
-            {THEMES.map((t) => (
-              <button key={t.id} type="button" role="radio" aria-checked={theme === t.id} onClick={() => { setTheme(t.id); set(t.id) }}
-                className={cn('min-h-11 rounded-lg text-sm outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50', theme === t.id && 'bg-card font-semibold shadow-xs')}>{t.label}</button>
-            ))}
-          </div>
-        </section>
-        <section className="grid justify-items-start gap-2">
-          <h2 className="text-lg font-semibold">Hesap</h2>
-          {email && <p className="max-w-full truncate text-muted-foreground">{email}</p>}
-          <Button asChild variant="outline" className="h-11"><a href="/"><ExternalLink />Studio'yu aç</a></Button>
-          {email && <Button variant="outline" className="h-11" onClick={() => void logout()}><LogOut />Çıkış yap</Button>}
-        </section>
-      </div>
     </>
   )
 }

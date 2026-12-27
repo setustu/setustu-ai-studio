@@ -10,7 +10,7 @@ import { extname, join } from 'node:path'
 import { Hono, type Context } from 'hono'
 import { cors } from 'hono/cors'
 import { streamSSE } from 'hono/streaming'
-import { BlogTopicInput, BlogUpdate, MailAlerts, MailTest, MailUpdate, NewsRunRequest, NewsUpdate, SocialAccountInput, SocialAccountUpdate, SOCIAL_PLATFORM_LABEL, VIDEO_PLATFORMS, type SocialAccountRecord, ApprovalDecision, BilgeFeedbackInput, BilgeTranslateRequest, BrowserAction, BrowseRequest, CreateJobRequest, RegisterWorkspaces, SetPermission, CreateProject, SendMessageRequest, SettingsUpdate, UpdateJobRequest, UpdateProject, UpdateSchedule, ScheduleInput, ModelName, type Schedule, type ModelList, type OpenrouterModel, type JobEvent, type JobMode, type Tier } from '@setustu/shared'
+import { CHIEFS, BlogTopicInput, BlogUpdate, MailAlerts, MailTest, MailUpdate, NewsRunRequest, NewsUpdate, SocialAccountInput, SocialAccountUpdate, SOCIAL_PLATFORM_LABEL, VIDEO_PLATFORMS, type SocialAccountRecord, ApprovalDecision, BilgeFeedbackInput, BilgeTranslateRequest, BrowserAction, BrowseRequest, CreateJobRequest, RegisterWorkspaces, SetPermission, CreateProject, SendMessageRequest, SettingsUpdate, UpdateJobRequest, UpdateProject, UpdateSchedule, ScheduleInput, ModelName, type Schedule, type ModelList, type OpenrouterModel, type JobEvent, type JobMode, type Tier } from '@setustu/shared'
 import type { Registry } from '@setustu/skills'
 import { getConnInfo } from '@hono/node-server/conninfo'
 import type { DesktopBrowsers } from './desktop.ts'
@@ -38,7 +38,7 @@ import {
 import { imageFinisher, imagePreview, logoKind } from './finish-image.ts'
 import { extractMemory, memoryPrompt, type MemoryStore } from './memory.ts'
 import { memoryFromWords } from './memory-check.ts'
-import { authRoutes, requireAuth, type AuthOptions } from './auth.ts'
+import { authRoutes, isHost, requireAuth, type AuthOptions } from './auth.ts'
 import { isProvider, type Accounts } from './accounts.ts'
 import { localScriptTool, submissionNote, withStoreGate, type ScriptHost } from './workspace-scripts.ts'
 import { upscaleTool } from './upscale-tool.ts'
@@ -48,6 +48,7 @@ import { JobStore, TERMINAL } from './jobs.ts'
 import { Messenger } from './messenger/engine.ts'
 import { messengerRoutes } from './messenger/routes.ts'
 import { MessengerStore } from './messenger/store.ts'
+import { Notifier, NotifyStore } from './messenger/notify.ts'
 import { canSee, LOCAL, type Viewer } from './owner.ts'
 import type { Persistence } from './persistence.ts'
 import { DEFAULT_TOKEN_BUDGET, merge, openrouterCatalog, settingsImages, testConnection, type SettingsStore } from './settings.ts'
@@ -86,6 +87,10 @@ export interface Deps {
   social?: SocialStore
   /** Şeflerle yazışmalar; verilmezse bellekte. */
   messenger?: MessengerStore
+  /** Bildirim abonelikleri ve tercihler; verilmezse bellekte. */
+  notify?: NotifyStore
+  /** Mesajlaşmanın ayrı adresi, ör. https://mesaj.ornek.com. Yalnız mesajlaşma ve giriş sayfasını açar. */
+  messengerUrl?: string
   /** Canlı tarayıcı; verilmezse panel yalnız okuma görünümünü kullanır. */
   browsers?: RemoteBrowsers
   /** Masaüstü uygulamasının gömülü tarayıcısı; bağlıyken ajan onu kullanır. */
@@ -540,7 +545,18 @@ const ASK_TOOLS = new Set(['write_file', 'generate_image', 'upscale_image', 'run
   }
 
   const mem = d.memory
-  const messenger = new Messenger({
+  const exists = (owner: string) => !d.auth || d.auth.store.emails().includes(owner)
+  const notifier: Notifier = new Notifier({
+    store: d.notify ?? NotifyStore.memory(),
+    alive: (owner, session) => (d.auth ? d.auth.store.sessions(owner).some((s) => s.ref === session) : true),
+    unread: (owner, muted) => messenger.overview(owner).threads.reduce((n, t) => n + (muted.includes(t.chief) ? 0 : t.unread), 0),
+    subject: d.publicUrl ?? 'https://setustu.com',
+    ...(d.fetchImpl ? { fetch: d.fetchImpl } : {}),
+  })
+  /** Kullanıcı yazmadan olanlar: hatırlatma, günlük özet, sessiz saatin bitişi. */
+  const messengerTick = async () => { messenger.tick(exists); await notifier.tick() }
+  const messenger: Messenger = new Messenger({
+    notifier,
     store: d.messenger ?? MessengerStore.memory(),
     model: d.model,
     skills: (group) => d.registry.list().filter((s) => s.group.replace(/^setustu-ai-/, '') === group).map((s) => s.name),
@@ -575,8 +591,20 @@ const ASK_TOOLS = new Set(['write_file', 'generate_image', 'upscale_image', 'run
   } else {
     app.get('/api/auth/me', (c) => c.json({ auth: false, email: null }))
   }
+  // Mesajlaşma içeride kullanılır: arama motorları dizine almasın. Ayrı adreste Studio'nun öbür sayfaları Studio adresine gider.
+  app.use('*', async (c, next) => {
+    const own = isHost(c, d.messengerUrl)
+    const { path } = c.req
+    if (own && c.req.method === 'GET' && /^\/giris\/?$/.test(path)) return c.redirect(`/mesajlar/giris${new URL(c.req.url).search}`)
+    if (own && c.req.method === 'GET' && !path.startsWith('/api/') && !path.startsWith('/_next/') && !path.includes('.') && !/^\/mesajlar(\/|$)/.test(path)) {
+      const query = new URL(c.req.url).search
+      return c.redirect(path === '/' && !query ? '/mesajlar' : `${d.publicUrl ?? ''}${path}${query}`)
+    }
+    await next()
+    if (own || path.startsWith('/mesajlar')) c.header('X-Robots-Tag', 'noindex, nofollow')
+  })
 
-  messengerRoutes(app, messenger, (c) => me(c).id, PING_MS)
+  messengerRoutes(app, messenger, (c) => me(c).id, { notifier, auth: d.auth?.store, studioUrl: d.publicUrl ?? null, pingMs: PING_MS })
 
   app.get('/api/health', (c) => c.json({ ok: true, skills: d.registry.list().length }))
 
@@ -866,6 +894,12 @@ const ASK_TOOLS = new Set(['write_file', 'generate_image', 'upscale_image', 'run
     }
     return lines.length ? `\n\nÖnceki çalışmalarda yazılan başlıklar (yalnız bilgi; görev aksini istemiyorsa aynı konuyu yineleme):\n${lines.slice(0, 20).join('\n')}` : ''
   }
+  /** Zamanlanmış işin onayı ve raporu, becerisinin departman şefinin sohbetine düşer; becerisi yoksa Set'in. */
+  const toChat = (s: Schedule, id: string) => {
+    const job = store.peek(id)
+    const group = s.flow === 'social' ? 'content' : d.registry.list().find((x) => x.name === s.skill)?.group.replace(/^setustu-ai-/, '')
+    if (job) messenger.adopt(ownerOf(s.ownerId).id, CHIEFS.find((c) => c.group && c.group === group)?.id ?? 'set', job, s.name)
+  }
   const scheduler = new Scheduler({
     store: schedules,
     status: async (id) => (await store.get(id))?.status,
@@ -874,7 +908,9 @@ const ASK_TOOLS = new Set(['write_file', 'generate_image', 'upscale_image', 'run
       if (s.flow === 'social') {
         const account = s.accountId ? social.account(s.accountId) : undefined
         if (!account) throw new Error('Görevin sosyal medya hesabı yok. Hesabı Sosyal medya sayfasından ekleyin.')
-        return startSocial(account, s.ownerId, true)
+        const id = await startSocial(account, s.ownerId, true)
+        toChat(s, id)
+        return id
       }
       if (s.skill && !d.registry.get(s.skill)) throw new Error(`"${s.skill}" skill'i artık yok.`)
       const project = s.projectId ? projects.get(s.projectId, ownerOf(s.ownerId)) : undefined
@@ -888,6 +924,7 @@ const ASK_TOOLS = new Set(['write_file', 'generate_image', 'upscale_image', 'run
       store.update(job.id, { title: `${s.name} · ${day}`.slice(0, 200) })
       store.emit(job.id, { type: 'user_message', content: s.task })
       run(job.id, s.task + context + previous, s.tier, 'work', withProject(systemPrompt(d.registry.list()), project))
+      toChat(s, job.id)
       return job.id
     },
   })
@@ -1128,6 +1165,9 @@ const ASK_TOOLS = new Set(['write_file', 'generate_image', 'upscale_image', 'run
   // Kendi kendine çalışan işler durunca yöneticiye haber verir. Başka kullanıcıların özel görevleri e-postaya girmez.
   const watcher = new Watcher({
     file: d.watchFile,
+    tell: (p) => {
+      for (const id of d.auth ? d.auth.store.users().filter((u) => u.admin).map((u) => u.email) : [LOCAL.id]) messenger.say(id, 'hope', `${p.title}. ${p.detail}\n\n[Studio'da aç](${studioUrl}${p.page})`)
+    },
     input: async () => {
       const admins = d.auth?.store.users().filter((u) => u.admin).map((u) => u.email)
       return {
@@ -1331,6 +1371,7 @@ const ASK_TOOLS = new Set(['write_file', 'generate_image', 'upscale_image', 'run
     return streamSSE(c, async (stream) => {
       stream.onAbort(() => { sub.unsubscribe(); wake?.() })
       while (!stream.aborted) {
+        if (d.auth && !d.auth.store.sessions(me(c).id).some((s) => s.ref === c.get('session'))) break // cihaz uzaktan çıkarıldı
         const e = queue.shift()
         if (!e) {
           if (!sub.live) break // bitmiş iş: kayıttaki olaylar gönderildi
@@ -1568,5 +1609,5 @@ const ASK_TOOLS = new Set(['write_file', 'generate_image', 'upscale_image', 'run
     return c.body(md, 200, { 'content-type': 'text/markdown; charset=utf-8', 'content-disposition': 'attachment; filename="bilge-geri-bildirim.md"' })
   })
 
-  return { app, store, scheduler, newsRunner, blogRunner, watcher }
+  return { app, store, scheduler, newsRunner, blogRunner, watcher, messengerTick }
 }

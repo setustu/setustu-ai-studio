@@ -124,7 +124,7 @@ Bire bir mesaj bir model çağrısıdır. Departmanda da bir çağrı, varsa ard
 
 - İlk sürüm yalnız mevcut Studio kullanıcıları içindir, yeni kayıt açılmaz.
 - Şefler üretilen metinde esinlendikleri gerçek kişinin sözüymüş gibi konuşmaz.
-- Bildirim için sunucuya `web-push` paketi eklenir. Güncel sürümü ve bağımlılıkları eklemeden önce kontrol edilir, bu oturumda bakılamadı.
+- Bildirim için yeni paket eklenmedi (27 Aralık): şifreleme ve imza Node'un kendi araçlarıyla yazıldı, RFC 8291 örneğiyle birebir doğrulandı.
 
 ## Geri dönüş
 

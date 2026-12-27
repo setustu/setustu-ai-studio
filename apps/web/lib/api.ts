@@ -1,14 +1,15 @@
 // Sunucu adresi ve istemci: tüm sayfalar aynı istemciyi kullanır.
 // Boş adres: arayüz ve API aynı kökenden gelir (yayın ve masaüstü paketi).
 import { createClient, type Workspace } from '@setustu/shared'
+import { isLogin, loginPath } from './login-path'
 
 export const API = process.env.NEXT_PUBLIC_STUDIO_API ?? 'http://127.0.0.1:8787'
 
 /** Oturum düşerse (401) giriş sayfasına gider; dönüşte kalınan sayfaya geri gelinir. */
 export function toLogin(): void {
-  if (typeof window === 'undefined' || window.location.pathname.startsWith('/giris')) return
+  if (typeof window === 'undefined' || isLogin(window.location.pathname)) return
   const next = window.location.pathname + window.location.search + window.location.hash
-  window.location.assign(`/giris?next=${encodeURIComponent(next)}`)
+  window.location.assign(`${loginPath(window.location.pathname)}?next=${encodeURIComponent(next)}`)
 }
 
 const guarded: typeof fetch = async (input, init) => {
@@ -42,7 +43,7 @@ export async function login(email: string, password: string): Promise<{ ok: true
 
 export async function logout(): Promise<void> {
   await fetch(`${API}/api/auth/logout`, { method: 'POST', credentials: 'include' }).catch(() => {})
-  window.location.assign('/giris')
+  window.location.assign(loginPath(window.location.pathname))
 }
 
 // Model hesapları (Claude, ChatGPT): sunucudaki CLI oturumları.

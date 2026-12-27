@@ -97,3 +97,18 @@ test('uyarı e-postası: konu, bağlantı ve kaçışlı metin; adres herkese a�
   await s.updateAlerts('')
   assert.equal(s.mail().alertTo, '')
 })
+
+test('sorun sohbete e-postadan bağımsız ve bir kez yazılır; işin kendi bildirdiği yinelenmez', async () => {
+  const told: string[] = []
+  let input = { ...fine(), blog: { enabled: false, pausedReason: 'Hata' }, schedules: [task()], status: async () => 'failed' as const }
+  const w = new Watcher({ input: async () => input, send: () => null, tell: (p) => told.push(p.id) })
+  await w.check(NOW)
+  assert.deepEqual(told, [])
+  await w.check(NOW); await w.check(NOW)
+  assert.deepEqual(told, ['blog:durdu'])
+  const back = input
+  input = { ...fine(), blog: { enabled: true, pausedReason: null } } as unknown as typeof input
+  await w.check(NOW)
+  input = back; await w.check(NOW); await w.check(NOW)
+  assert.deepEqual(told, ['blog:durdu', 'blog:durdu'])
+})

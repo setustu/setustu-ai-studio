@@ -4,7 +4,7 @@ import {
   ApprovalDecision, BilgeFeedback, BilgeFeedbackInput, BilgeStatus, BilgeTranslateRequest, BilgeTranslation, type BilgeTarget, MemoryFact, OpenrouterModel, BrowsePage, type Permission, BrowseRequest, ConnectionTest, CreateJobRequest, CreateProject, ModelList, UpdateJobRequest, FileEntry, Job, Project, SendMessageRequest, SendMessageResult, Schedule, ScheduleInput, type UpdateSchedule, Settings, Upload, SettingsUpdate, SkillDetail, SkillSummary, UpdateProject, MailSettings, type MailUpdate,
 } from './schemas.ts'
 import { BlogState, type BlogTopicInput, type BlogUpdate } from './blog.ts'
-import { MessengerMessage, MessengerOverview, MessengerPage, type MessengerSend } from './messenger.ts'
+import { AccountDevice, MessengerMessage, MessengerOverview, MessengerPage, MessengerSettings, type MessengerPrefs, type MessengerSend, type PushSubscriptionInput } from './messenger.ts'
 import { NewsState, type NewsUpdate } from './news.ts'
 import { SocialState, type SocialAccountInput, type SocialAccountUpdate } from './social.ts'
 
@@ -58,6 +58,18 @@ export interface StudioClient {
   /** Sohbeti kalıcı siler; başlatılmış işler kalır. */
   messengerClear(chief: string): Promise<void>
   messengerEventsUrl(): string
+  messengerSettings(): Promise<MessengerSettings>
+  messengerSavePrefs(p: MessengerPrefs): Promise<MessengerSettings>
+  messengerDropReminder(id: string): Promise<void>
+  /** Bu cihazın bildirim aboneliği. */
+  pushSubscribe(s: PushSubscriptionInput): Promise<void>
+  pushUnsubscribe(endpoint: string): Promise<void>
+  /** Bu cihaza deneme bildirimi yollar. */
+  pushTest(endpoint: string): Promise<void>
+  /** Hesabın açık olduğu cihazlar; giriş kapalıysa boş. */
+  devices(): Promise<AccountDevice[]>
+  /** Cihazın oturumunu kapatır; bildirimleri de kesilir. */
+  closeDevice(id: string): Promise<void>
   createJob(req: z.input<typeof CreateJobRequest>): Promise<Job>
   job(id: string): Promise<Job>
   /** En yeni işler; project verilirse yalnız o projenin işleri, q verilirse başlık ve konuşmada arama. */
@@ -170,6 +182,14 @@ export function createClient(baseUrl: string, fetchImpl: typeof fetch = fetch): 
     messengerDecide: async (chief, id, accept) => { await say(`${chat(chief)}/proposals/${encodeURIComponent(id)}`, Ok, post({ accept })) },
     messengerClear: async (chief) => { await say(chat(chief), Ok, { method: 'DELETE' }) },
     messengerEventsUrl: () => `${base}/api/messenger/events`,
+    messengerSettings: () => say('/api/messenger/settings', MessengerSettings),
+    messengerSavePrefs: (p) => say('/api/messenger/settings', MessengerSettings, { method: 'PUT', body: JSON.stringify(p) }),
+    messengerDropReminder: async (id) => { await say(`/api/messenger/reminders/${encodeURIComponent(id)}`, Ok, { method: 'DELETE' }) },
+    pushSubscribe: async (s) => { await say('/api/messenger/push', Ok, post(s)) },
+    pushUnsubscribe: async (endpoint) => { await say('/api/messenger/push', Ok, { method: 'DELETE', body: JSON.stringify({ endpoint }) }) },
+    pushTest: async (endpoint) => { await say('/api/messenger/push/test', Ok, post({ endpoint })) },
+    devices: () => say('/api/messenger/devices', AccountDevice.array()),
+    closeDevice: async (id) => { await say(`/api/messenger/devices/${encodeURIComponent(id)}`, Ok, { method: 'DELETE' }) },
     createJob: (req) => call('/api/jobs', Job, post(CreateJobRequest.parse(req))),
     job: (id) => call(job(id), Job),
     jobs: (limit, project, search) => {
