@@ -24,7 +24,7 @@ export function topicProblems(v: BlogTopics, o: { count: number; perArea: number
   const areas = k.slice(0, o.perArea).map((x) => x.alan)
   return [
     ...(k.length !== o.count ? [`Tam ${o.count} konu ver.`] : []),
-    ...(new Set(areas).size < Math.min(4, areas.length) ? [`İlk ${o.perArea} konu farklı alanlardan olmalı.`] : []),
+    ...(new Set(areas).size < Math.min(4, areas.length) ? [o.perArea > 4 ? `İlk ${o.perArea} konu dört alanın hepsini kapsamalı.` : `İlk ${o.perArea} konu farklı alanlardan olmalı.`] : []),
     ...k.flatMap((x, i) => [
       ...k.slice(0, i).filter((y) => similar(y.baslik, x.baslik) || similar(y.sorgu, x.sorgu)).map((y) => `"${x.baslik}" ile "${y.baslik}" aynı aramaya sesleniyor; birini değiştir.`),
       ...o.past.filter((p) => similar(p, x.baslik) || similar(p, x.sorgu)).slice(0, 1).map((p) => `"${x.baslik}" daha önce yazılan "${p}" ile çakışıyor.`),

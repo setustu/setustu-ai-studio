@@ -17,7 +17,7 @@ const message = (e: unknown) => (e instanceof Error ? e.message : String(e))
 const when = (iso: string) => new Intl.DateTimeFormat('tr-TR', { timeZone: 'Europe/Istanbul', weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }).format(new Date(iso))
 const dayText = (d: string) => new Intl.DateTimeFormat('tr-TR', { timeZone: 'UTC', weekday: 'long', day: 'numeric', month: 'long' }).format(new Date(`${d}T00:00:00Z`))
 const dayMonth = (d: string) => new Intl.DateTimeFormat('tr-TR', { timeZone: 'UTC', day: 'numeric', month: 'long' }).format(new Date(`${d}T00:00:00Z`))
-const DAYS = [[2, 'Salı'], [3, 'Çarşamba'], [4, 'Perşembe'], [5, 'Cuma'], [6, 'Cumartesi'], [7, 'Pazar']] as const
+const DAYS = [[1, 'Pazartesi'], [2, 'Salı'], [3, 'Çarşamba'], [4, 'Perşembe'], [5, 'Cuma'], [6, 'Cumartesi'], [7, 'Pazar']] as const
 const STATUS: Record<BlogTopic['status'], string> = { bekliyor: '', yaziliyor: 'Yazılıyor', bitti: 'Bitti', elendi: 'Elendi' }
 const fieldClass = 'h-9 w-full rounded-md border bg-transparent px-3 text-sm outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50'
 
@@ -203,7 +203,7 @@ function Plan({ s, save, busy }: FormProps) {
   const [error, setError] = useState<string | null>(null)
   const dirty = days.join() !== s.days.join() || time !== s.time || planTime !== s.planTime
   return (
-    <Box title="Yayın düzeni" hint="Seçtiğiniz her gün bir makale çıkar. Yeni günler bir sonraki konu listesinden başlayarak uygulanır.">
+    <Box title="Yayın düzeni" hint="Seçtiğiniz her gün bir makale çıkar. Makale, konu listesi size gittikten en erken bir saat sonra başlar. Yeni günler bir sonraki konu listesinden başlayarak uygulanır.">
       <form className="flex flex-col gap-4" onSubmit={async (e) => { e.preventDefault(); setError(await save({ days, time, planTime })) }}>
         <fieldset className="grid gap-1.5">
           <legend className="mb-1.5 text-sm font-medium">Yazı günleri</legend>

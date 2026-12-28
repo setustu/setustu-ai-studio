@@ -1,8 +1,8 @@
-// Blog işlerini zamanında başlatır: pazartesi konular ve e-postası, yazı günlerinde makale. Aynı anda tek iş çalışır.
+// Blog işlerini zamanında başlatır: pazartesi konular ve e-postası, yazı günlerinde (pazartesi de olabilir) makale. Aynı anda tek iş çalışır.
 import type { BlogItem, BlogTopic } from '@setustu/shared'
 import { Skipped, StepFailed } from '../news/step.ts'
 import { dayOf } from '../news/store.ts'
-import { addDays, due, mondayOf, weekDates, type BlogData, type BlogStore } from './store.ts'
+import { addDays, due, mondayOf, openDates, weekDates, type BlogData, type BlogStore } from './store.ts'
 
 export const MAX_FAILURES = 3
 const HOUR = 3_600_000
@@ -41,7 +41,7 @@ export class BlogRunner {
     const s = this.d().store
     const today = dayOf(now)
     const week = mondayOf(today)
-    const rest = weekDates(week, s.data.days).filter((x) => x > today)
+    const rest = openDates(week, s.data.days, today)
     const next = addDays(week, 7)
     return this.plan(rest.length ? { week, dates: rest } : { week: next, dates: weekDates(next, s.data.days) }, now)
   }

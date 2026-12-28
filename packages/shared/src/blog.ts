@@ -42,8 +42,8 @@ export type BlogState = z.infer<typeof BlogState>
 const Time = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Saat SS:DD biçiminde olmalı')
 export const BlogUpdate = z.object({
   enabled: z.boolean(), publish: z.boolean(),
-  /** 2 = salı … 7 = pazar. Pazartesi konu günüdür. */
-  days: z.array(z.number().int().min(2).max(7)).min(1).max(6).transform((d) => [...new Set(d)].sort()),
+  /** 1 = pazartesi … 7 = pazar. Konular pazartesi sabahı belirlenir. */
+  days: z.array(z.number().int().min(1).max(7)).min(1).max(7).transform((d) => [...new Set(d)].sort()),
   time: Time, planTime: Time, voice: s(50, 12_000), mailTo: z.union([z.literal(''), z.email('E-posta adresi geçersiz').max(200)]),
 }).partial().strict()
 export type BlogUpdate = z.input<typeof BlogUpdate>

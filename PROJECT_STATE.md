@@ -1,5 +1,12 @@
 # Proje Durumu
 
+## Blog akışı: pazartesi de makale (2026-12-28) · canlıya yüklenmedi
+- Kullanıcı isteği: haftada 5 makale, pazartesi de çıksın.
+- Yazı günlerinde pazartesi seçilebilir. Konular yine pazartesi sabahı belirlenir; o günün makalesi konu listesi gittikten en erken bir saat sonra başlar (liste geç giderse makale de gecikir). Elle yenilenen plan da pazartesiyi kapsar. 5 ve üstü günde konular dört alanın hepsini kapsar.
+- Dosyalar: `packages/shared/src/blog.ts`, `apps/server/src/blog/{store,runner,flow,checks}.ts` ve testi, `apps/web/components/studio/blog-app.tsx`.
+- Doğrulama: tsc temiz (yedi paket); sunucu 260 (5 Postgres testi atlandı), web 29, shared 4 geçti.
+- Sıradaki adım: kullanıcı onayıyla deploy, sonra Studio > Blog akışı > Yayın düzeni'nde pazartesi işaretlenir. Sitedeki haftalık sınır 5 olmalı.
+
 ## Set'in posta kutuları (2026-12-27) · canlıda, commit edildi
 - Kullanıcı isteği: Set `set@setustu.com` adresine gelen mailleri onayla yanıtlasın, `hello@setustu.com` kutusundaki önemli mailleri haber versin. Karar ve kurallar: `docs/adr/0008-posta-kutulari.md`.
 - Yeni: `apps/server/src/inbox/` (süzgeç, IMAP, kayıt, akış, uçlar ve testleri), `apps/web/components/messenger/mail-card.tsx`, `apps/web/components/studio/inbox-panel.tsx`. Değişen: `mail/mailer.ts` (`sendReply`), `messenger/{engine,store}.ts`, `app.ts`, `main.ts`, `packages/shared/src/{messenger,client}.ts`, `chat.tsx`, `state.ts`, `settings-app.tsx`, `mail-panel.tsx`, `AGENTS.md`. Yeni paketler: `imapflow`, `mailparser`.

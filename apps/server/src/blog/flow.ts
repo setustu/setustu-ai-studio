@@ -76,7 +76,7 @@ export async function planBlog(d: BlogDeps, c: BlogContext, o: { week: string; d
   const count = dates.length + SPARES
   const { konular } = await step(deps, {
     name: 'Konu seçimi', tier: 'g', system: P.topicSystem(seo), schema: BlogTopics, maxSteps: 8, maxRejects: 6,
-    task: `Bugün ${dayOf(c.now)}. Tam ${count} konu ver. İlk ${dates.length} tanesi bu hafta yazılacak ve farklı alanlardan olacak; son ${SPARES} tanesi yedek.\n\nBugüne dek yazılanlar:\n${past.map((t) => `- ${t}`).join('\n') || '- henüz yok'}\n\nSitenin sayfaları:\n${P.linkList(pages)}`,
+    task: `Bugün ${dayOf(c.now)}. Tam ${count} konu ver. İlk ${dates.length} tanesi bu hafta yazılacak${dates.length > 4 ? ' ve dört alanın hepsini kapsayacak' : ' ve farklı alanlardan olacak'}; son ${SPARES} tanesi yedek.\n\nBugüne dek yazılanlar:\n${past.map((t) => `- ${t}`).join('\n') || '- henüz yok'}\n\nSitenin sayfaları:\n${P.linkList(pages)}`,
     check: (v) => topicProblems(v, { count, perArea: dates.length, past }),
   })
   const topics = konular.map((k, i) => newTopic({ area: k.alan, title: k.baslik, query: k.sorgu, why: k.neden, date: dates[i] ?? null }))

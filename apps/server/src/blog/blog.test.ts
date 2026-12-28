@@ -4,7 +4,7 @@ import { mkdtemp, readFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { ChatMessage, ModelClient } from '@setustu/agent'
-import { BlogDossier, BlogDraft, type BlogItem, type BlogTopic, type JobEvent } from '@setustu/shared'
+import { BlogDossier, BlogDraft, BlogUpdate, type BlogItem, type BlogTopic, type JobEvent } from '@setustu/shared'
 import type { Registry } from '@setustu/skills'
 import { blogDossierProblems, blogDraftProblems, englishProblems, pagesOf, topicProblems } from './checks.ts'
 import { pastOf, planBlog, planMail, usedSources, writeBlog, type BlogDeps } from './flow.ts'
@@ -68,7 +68,7 @@ test('zamanlama: pazartesi konu, sonra e-posta, ertesi gün makale; kaçan gün 
   assert.deepEqual(due(on, MON), { kind: 'konu', week: WEEK, dates: DATES })
   const plan = { week: WEEK, topics: [topic({ date: DATES[1]! }), topic({ id: 'ilk' })], mailedAt: null, mailError: null }
   assert.deepEqual(due({ ...on, plan }, MON), { kind: 'posta' })
-  const mailed = { ...on, plan: { ...plan, mailedAt: 'x' } }
+  const mailed = { ...on, plan: { ...plan, mailedAt: new Date(MON).toISOString() } }
   assert.equal(due(mailed, MON), null)
   const tue = Date.parse('2026-12-29T07:00:00Z')
   assert.equal((due(mailed, tue) as { topic: BlogTopic }).topic.id, 'ilk')
@@ -76,6 +76,31 @@ test('zamanlama: pazartesi konu, sonra e-posta, ertesi gün makale; kaçan gün 
   assert.equal(nextAt(mailed, MON), '2026-12-29T07:00:00.000Z')
   // Çarşamba açılırsa yalnız kalan günler planlanır.
   assert.deepEqual(due(on, Date.parse('2026-12-30T06:30:00Z')), { kind: 'konu', week: WEEK, dates: DATES.slice(2) })
+})
+
+test('zamanlama: pazartesi seçiliyse makale aynı gün, konu listesi gittikten en erken bir saat sonra başlar', async () => {
+  const on = { ...new BlogStore().data, enabled: true, publish: true, days: [1, 2, 3, 4, 5] }
+  assert.deepEqual(due(on, MON), { kind: 'konu', week: WEEK, dates: [WEEK, ...DATES] })
+  // Yalnız pazartesi seçiliyken de hafta atlanmaz; salı günü pazartesi geriye dönük planlanmaz.
+  assert.deepEqual(due({ ...on, days: [1] }, MON), { kind: 'konu', week: WEEK, dates: [WEEK] })
+  assert.deepEqual(due(on, MON + 86_400_000), { kind: 'konu', week: WEEK, dates: DATES.slice(1) })
+  const sent = (at: string) => ({ ...on, plan: { week: WEEK, topics: [topic({ id: 'pzt', date: WEEK })], mailedAt: at, mailError: null } })
+  const T10 = Date.parse('2026-12-28T07:00:00Z')
+  assert.equal(due(sent('2026-12-28T06:00:00Z'), T10 - 1), null)
+  assert.equal((due(sent('2026-12-28T06:00:00Z'), T10) as { topic: BlogTopic }).topic.id, 'pzt')
+  // Liste geç giderse makale de gecikir.
+  assert.equal(due(sent('2026-12-28T06:40:00Z'), T10), null)
+  assert.equal(nextAt(sent('2026-12-28T06:40:00Z'), T10), '2026-12-28T07:40:00.000Z')
+  assert.equal((due(sent('2026-12-28T06:40:00Z'), T10 + 2_400_000) as { kind: string }).kind, 'makale')
+  assert.deepEqual(BlogUpdate.parse({ days: [5, 1, 1] }), { days: [1, 5] })
+  // Elle yenileme de pazartesiyi atlamaz.
+  const store = new BlogStore()
+  await store.patch(on)
+  let asked: string[] = []
+  const r = new BlogRunner(() => ({ store, mail: null, ownerExists: () => true, write: () => { throw new Error('yazılmamalı') }, plan: (o) => { asked = o.dates; return { jobId: 'k', result: Promise.resolve() } } }))
+  const started = r.planNow(MON)
+  if ('done' in started) await started.done
+  assert.deepEqual(asked, [WEEK, ...DATES])
 })
 
 test('konular: çakışan, tek sözcüklük ve isim geçen konu geri çevrilir; müşteri projeleri ajana gösterilmez', () => {

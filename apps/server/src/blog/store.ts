@@ -16,18 +16,22 @@ export interface BlogData {
 const fresh = (): BlogData => ({ enabled: false, publish: false, days: [2, 3, 4, 5], time: '10:00', planTime: '09:00', voice: DEFAULT_BLOG_VOICE, mailTo: '', ownerId: null, pausedReason: null, failures: 0, retryAt: null, plan: null, items: [], runs: [] })
 
 const DAY = 86_400_000
+/** Konu listesi gittikten sonra makaleye başlamadan beklenen süre: konuyu değiştirmeye vakit kalır. */
+const NOTICE = 3_600_000
 export const addDays = (day: string, n: number) => new Date(Date.parse(`${day}T00:00:00Z`) + n * DAY).toISOString().slice(0, 10)
 /** 1 = pazartesi … 7 = pazar. */
 export const weekdayOf = (day: string) => ((new Date(`${day}T00:00:00Z`).getUTCDay() + 6) % 7) + 1
 export const mondayOf = (day: string) => addDays(day, 1 - weekdayOf(day))
 export const clockOf = (at: number) => new Intl.DateTimeFormat('en-GB', { timeZone: TZ, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(at)
 export const weekDates = (week: string, days: number[]) => days.map((d) => addDays(week, d - 1))
+/** Bugünden sonra planlanabilecek günler; pazartesi, konuları belirlendiği gün yazılır. */
+export const openDates = (week: string, days: number[], today: string) => weekDates(week, days).filter((x) => x > today || (x === today && x === week))
 /** İstanbul yıl boyunca UTC+3'tür. */
 const moment = (day: string, time: string) => Date.parse(`${day}T${time}:00+03:00`)
 
 export type Due = { kind: 'konu'; week: string; dates: string[] } | { kind: 'posta' } | { kind: 'makale'; topic: BlogTopic }
 
-/** Şu anda yapılması gereken iş. Makaleler konu listesinden en erken bir gün sonra başlar ki değiştirmeye vakit kalsın. */
+/** Şu anda yapılması gereken iş. Makale, konu listesi gittikten en erken bir saat sonra başlar ki değiştirmeye vakit kalsın. */
 export function due(d: BlogData, now: number): Due | null {
   if (!d.enabled || (d.retryAt && Date.parse(d.retryAt) > now)) return null
   const today = dayOf(now)
@@ -35,11 +39,12 @@ export function due(d: BlogData, now: number): Due | null {
   const clock = clockOf(now)
   if (!d.plan || d.plan.week < week) {
     if (clock < d.planTime) return null
-    const dates = weekDates(week, d.days).filter((x) => x > today)
+    const dates = openDates(week, d.days, today)
     return dates.length ? { kind: 'konu', week, dates } : null
   }
   // Konu listesi size ulaşmadan hiçbir makale yayımlanmaz.
   if (d.publish && !d.plan.mailedAt) return { kind: 'posta' }
+  if (d.plan.mailedAt && now < Date.parse(d.plan.mailedAt) + NOTICE) return null
   const topic = d.plan.topics.filter((t) => t.status === 'bekliyor' && t.date && (t.date < today || (t.date === today && clock >= d.time))).sort((a, b) => a.date!.localeCompare(b.date!))[0]
   return topic ? { kind: 'makale', topic } : null
 }
@@ -47,9 +52,9 @@ export function due(d: BlogData, now: number): Due | null {
 export function nextAt(d: BlogData, now: number): string | null {
   if (!d.enabled) return null
   const today = dayOf(now)
-  const times = (d.plan?.topics ?? []).filter((t) => t.status === 'bekliyor' && t.date).map((t) => moment(t.date!, d.time))
+  const times = (d.plan?.topics ?? []).filter((t) => t.status === 'bekliyor' && t.date).map((t) => Math.max(moment(t.date!, d.time), d.plan?.mailedAt ? Date.parse(d.plan.mailedAt) + NOTICE : 0))
   const week = mondayOf(today)
-  if (!d.plan || d.plan.week < week) times.push(weekDates(week, d.days).some((x) => x > today) ? moment(today, d.planTime) : moment(addDays(week, 7), d.planTime))
+  if (!d.plan || d.plan.week < week) times.push(openDates(week, d.days, today).length ? moment(today, d.planTime) : moment(addDays(week, 7), d.planTime))
   else times.push(moment(addDays(d.plan.week, 7), d.planTime))
   return new Date(Math.max(now, Math.min(...times))).toISOString()
 }
