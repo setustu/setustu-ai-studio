@@ -1,11 +1,13 @@
 # Proje Durumu
 
-## Blog akışı: pazartesi de makale (2026-12-28) · canlıya yüklenmedi
+## Blog akışı: pazartesi de makale (2026-12-28) · canlıda
 - Kullanıcı isteği: haftada 5 makale, pazartesi de çıksın.
 - Yazı günlerinde pazartesi seçilebilir. Konular yine pazartesi sabahı belirlenir; o günün makalesi konu listesi gittikten en erken bir saat sonra başlar (liste geç giderse makale de gecikir). Elle yenilenen plan da pazartesiyi kapsar. 5 ve üstü günde konular dört alanın hepsini kapsar.
 - Dosyalar: `packages/shared/src/blog.ts`, `apps/server/src/blog/{store,runner,flow,checks}.ts` ve testi, `apps/web/components/studio/blog-app.tsx`.
 - Doğrulama: tsc temiz (yedi paket); sunucu 260 (5 Postgres testi atlandı), web 29, shared 4 geçti.
-- Sıradaki adım: kullanıcı onayıyla deploy, sonra Studio > Blog akışı > Yayın düzeni'nde pazartesi işaretlenir. Sitedeki haftalık sınır 5 olmalı.
+- Yayın: 28 Aralık 21.50 dolayında, kullanıcı onayıyla; süren iş yoktu, yedek 18.47 UTC, geri dönüş imajı `setustu-studio:onceki-pazartesi`.
+- İlk deneme Studio'yu kısa süre kapattı: depo tek başına klonlanmıştı, yanında skill depoları olmadığı için paket skill'siz çıktı ve sunucu açılmadı. Eski imaja dönüldü, skill'ler canlı imajdan alınıp yeniden yüklendi (dosya listesi eskisiyle aynı, 91 skill ve 37 uzman). `bundle.mjs` artık skill grubu bulamazsa durur.
+- Sıradaki adım: Studio > Blog akışı > Yayın düzeni'nde pazartesi işaretlenir. Sitedeki haftalık sınır 5 yapıldı.
 
 ## Set'in posta kutuları (2026-12-27) · canlıda, commit edildi
 - Kullanıcı isteği: Set `set@setustu.com` adresine gelen mailleri onayla yanıtlasın, `hello@setustu.com` kutusundaki önemli mailleri haber versin. Karar ve kurallar: `docs/adr/0008-posta-kutulari.md`.

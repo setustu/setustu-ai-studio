@@ -65,5 +65,7 @@ for (const name of readdirSync(workspace)) {
   }
   groups++
 }
+// Sunucu skill'siz açılmaz; eksik paket canlıya gitmesin.
+if (!groups) throw new Error(`Skill grubu bulunamadı. Skill depoları şu klasörde olmalı: ${workspace}`)
 console.log(`${groups} skill grubu kopyalandı`)
 console.log(`\nHazır: ${out}`)
