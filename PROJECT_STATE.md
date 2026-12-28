@@ -7,7 +7,8 @@
 - Doğrulama: tsc temiz (yedi paket); sunucu 260 (5 Postgres testi atlandı), web 29, shared 4 geçti.
 - Yayın: 28 Aralık 21.50 dolayında, kullanıcı onayıyla; süren iş yoktu, yedek 18.47 UTC, geri dönüş imajı `setustu-studio:onceki-pazartesi`.
 - İlk deneme Studio'yu kısa süre kapattı: depo tek başına klonlanmıştı, yanında skill depoları olmadığı için paket skill'siz çıktı ve sunucu açılmadı. Eski imaja dönüldü, skill'ler canlı imajdan alınıp yeniden yüklendi (dosya listesi eskisiyle aynı, 91 skill ve 37 uzman). `bundle.mjs` artık skill grubu bulamazsa durur.
-- Sıradaki adım: Studio > Blog akışı > Yayın düzeni'nde pazartesi işaretlenir. Sitedeki haftalık sınır 5 yapıldı.
+- Pazartesi canlıda işaretlendi (gün listesi 1-5), sitedeki haftalık sınır 5. 28 Aralık makalesi yedek konudan elle başlatıldı ve yayımlandı: https://setustu.com/tr/blog/erp-e-ticaret-entegrasyonu (EN `erp-ecommerce-integration`); iki dilde okundu, iddialar kaynaklarla ayrıca karşılaştırılmadı.
+- Sıradaki adım: 4 Ocak Pazartesi 09.00 konu listesi ve 10.00 makalesi ilk kez aynı gün çalışacak; kontrol edilir.
 
 ## Set'in posta kutuları (2026-12-27) · canlıda, commit edildi
 - Kullanıcı isteği: Set `set@setustu.com` adresine gelen mailleri onayla yanıtlasın, `hello@setustu.com` kutusundaki önemli mailleri haber versin. Karar ve kurallar: `docs/adr/0008-posta-kutulari.md`.
