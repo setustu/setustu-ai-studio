@@ -24,6 +24,8 @@ export interface MessengerDeps {
   specialists?: Specialist[]
   /** Yeni iş açar ve başlatır. department: iş departmanın uzmanlarını çalıştırabilir. */
   startJob(owner: string, title: string, task: string, department: string | null): Job
+  /** Kullanıcı iş başlatabilir mi; başlatamayana iş kartı gösterilmez. Verilmezse herkes başlatır. */
+  mayWork?(owner: string): boolean
   /** Var olan işe yazar: çalışıyorsa yön verir, bitmişse sürdürür. İş silinmişse false. */
   continueJob(owner: string, id: string, content: string): Promise<boolean>
   jobStatus(id: string): Promise<JobStatus | undefined>
@@ -172,7 +174,9 @@ export class Messenger {
     const same = list.find((m) => m.id === id)
     if (same) return { message: same, duplicate: true }
     // Toplantıda birkaç açık kart olabilir, "evet" hangisi için belli değildir.
-    const proposal = this.meeting(owner, chief) ? undefined : openProposal(list)
+    // İş başlatamayan kullanıcının eski iş kartına "evet" demesi düz mesajdır.
+    const card = this.meeting(owner, chief) ? undefined : openProposal(list)
+    const proposal = card?.kind === 'proposal' && !this.mayWork(owner) ? undefined : card
     // Tek ve kullanıcının gördüğü yanıt kartı varsa "gönder" onun düğmesiyle aynıdır.
     const seen = this.d.store.box(owner).state.read[chief] ?? 0
     const mails = list.filter((m) => m.kind === 'mail' && m.mail?.type === 'reply' && m.state === 'open')
@@ -376,7 +380,7 @@ export class Messenger {
     const data = await this.d.companyData?.(owner)
     const r = await runAgent({
       task: `${transcript(m.topic, seen, TURN_CHARS)}\n\nŞimdi söz sende.`,
-      system: `${this.d.withMemory(persona(c, [], null, [], { topic: m.topic, members: membersOf(m) }), owner)}${data ? `\n\n${data.note}` : ''}\n\nBugün ${today()}.`,
+      system: `${this.d.withMemory(persona(c, [], null, [], { topic: m.topic, members: membersOf(m) }, this.mayWork(owner)), owner)}${data ? `\n\n${data.note}` : ''}\n\nBugün ${today()}.`,
       tier: CHAT_TIER, model: this.d.model, tools: data?.tools ?? [], approve: () => Promise.resolve(false), ...this.d.limits(),
       onEvent: (e) => {
         if (e.type === 'delta') stream.push(e.text)
@@ -409,7 +413,7 @@ export class Messenger {
     if (!minutes) throw new Error('toplantı özeti okunamadı')
     for (const x of messages) if (x.kind === 'proposal' && x.state === 'open') this.patch(owner, m.id, x.id, { state: 'expired' })
     this.append(owner, m.id, { from: chair, kind: 'text', text: minutes.text })
-    for (const j of minutes.jobs) this.append(owner, m.id, { from: j.chief, kind: 'proposal', title: j.title, text: j.task, state: 'open' }, false, true)
+    if (this.mayWork(owner)) for (const j of minutes.jobs) this.append(owner, m.id, { from: j.chief, kind: 'proposal', title: j.title, text: j.task, state: 'open' }, false, true)
     m.ending = false
     m.queue = []
     m.endedAt = new Date().toISOString()
@@ -640,13 +644,15 @@ export class Messenger {
   }
 
   private system(owner: string, { id, chief: c, department }: Room, previous?: ChatMessage[], data?: string): string {
-    const base = this.d.withMemory(persona(c, c.group ? this.d.skills(c.group) : [], department, this.d.specialists?.filter((s) => s.department === department)), owner)
+    const base = this.d.withMemory(persona(c, c.group ? this.d.skills(c.group) : [], department, this.d.specialists?.filter((s) => s.department === department), undefined, this.mayWork(owner)), owner)
     const old = previous?.[0]?.role === 'system' ? previous[0].content : ''
     const i = old.indexOf(SUMMARY_MARK)
     const mine = this.reminders(owner).filter((r) => r.chief === id)
     const reminders = mine.length ? `\n\nKurulu hatırlatmaların (iptal için cancel_reminder):\n${mine.map((r) => `- ${r.id}: ${reminderTime(r)}, ${r.text}`).join('\n')}` : ''
     return `${base}${reminders}${data ? `\n\n${data}` : ''}\n\nBugün ${today()}.${i === -1 ? '' : old.slice(i)}`
   }
+
+  private mayWork(owner: string): boolean { return this.d.mayWork?.(owner) ?? true }
 
   private tools(owner: string, { id, chief: c }: Room, shown: () => void): Tool[] {
     const out: Tool[] = [...this.reminderTools(owner, id)]
@@ -672,7 +678,7 @@ export class Messenger {
         },
       })
     }
-    if (canPropose(c)) {
+    if (canPropose(c) && this.mayWork(owner)) {
       out.push({
         name: 'propose_job',
         description: 'Kullanıcıya "Başlat / Vazgeç" düğmeli bir iş kartı gösterir. İş, kullanıcı Başlat\'a basınca açılır.',

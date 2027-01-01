@@ -55,7 +55,7 @@ import { departmentPrompt, specialistTool } from './specialists.ts'
 import { messengerRoutes } from './messenger/routes.ts'
 import { MessengerStore } from './messenger/store.ts'
 import { Notifier, NotifyStore } from './messenger/notify.ts'
-import { canSee, LOCAL, type Viewer } from './owner.ts'
+import { WORK_ONLY, canSee, LOCAL, type Viewer } from './owner.ts'
 import type { Persistence } from './persistence.ts'
 import { DEFAULT_TOKEN_BUDGET, merge, openrouterCatalog, settingsImages, testConnection, type SettingsStore } from './settings.ts'
 
@@ -290,6 +290,15 @@ export function createApp(d: Deps) {
   }
   const isAdmin = (c: Context) => me(c).admin
   const adminOnly = (c: Context) => c.json({ error: 'Bu işlem yalnız yöneticiye açık' }, 403)
+  const workOnly = (c: Context) => c.json({ error: WORK_ONLY }, 403)
+  /** Sahibi araç kullanan iş başlatabilir mi. Yetki o an okunur: yöneticiliği alınan kişinin eski işi ve görevi de çalışmaz. */
+  const mayWork = (ownerId: string | null | undefined): boolean => ownerOf(ownerId).admin
+  /** Bütün işler buradan açılır. */
+  const openJob = (...a: Parameters<typeof store.create>) => {
+    const [, , mode, , , , ownerId] = a
+    if (mode === 'work' && !mayWork(ownerId)) throw new Error(WORK_ONLY)
+    return store.create(...a)
+  }
 
   const budget = (): { budgetUsd?: number; tokenBudget: number; maxSteps?: number } => {
     const s = d.settings?.get()
@@ -500,6 +509,8 @@ const ASK_TOOLS = new Set(['write_file', 'generate_image', 'upscale_image', 'run
         const from = Math.max(0, Math.min(s.heard ?? spoken - 1, spoken - 1))
         const history = s.history ?? (await d.persistence?.loadHistory(id))
         const owner = jobOwner(id)
+        // Son kapı: iş hangi yoldan sürdürülürse sürdürülsün buradan geçer.
+        if (mode === 'work' && !owner.admin) throw new Error(WORK_ONLY)
         if (history?.[0]?.role === 'system') history[0] = { role: 'system', content: withMemory(history[0].content, owner) }
         const requiresApproval = (t: { name: string; needsApproval?: boolean }) => needsAsk(id, t)
         const approve = (a: Parameters<typeof describeAsk>[0]) => {
@@ -569,6 +580,7 @@ const ASK_TOOLS = new Set(['write_file', 'generate_image', 'upscale_image', 'run
   async function continueJob(id: string, content: string): Promise<boolean> {
     const job = await store.get(id)
     if (!job || !(await store.revive(id))) return false
+    if (job.mode === 'work' && !mayWork(job.ownerId)) throw new Error(WORK_ONLY)
     store.emit(id, { type: 'user_message', content })
     const s = state(id)
     if (s.running) s.inbox.push(content)
@@ -606,12 +618,13 @@ const ASK_TOOLS = new Set(['write_file', 'generate_image', 'upscale_image', 'run
     skills: (group) => d.registry.list().filter((s) => s.group.replace(/^setustu-ai-/, '') === group).map((s) => s.name),
     specialists: (d.specialists ?? []).map(({ id, name, role, department }) => ({ id, name, role, department })),
     startJob: (owner, title, task, department) => {
-      const job = store.create(task, 'd', 'work', null, 'auto', null, owner, null, department)
+      const job = openJob(task, 'd', 'work', null, 'auto', null, owner, null, department)
       store.update(job.id, { title: title.slice(0, 200) })
       store.emit(job.id, { type: 'user_message', content: task })
       run(job.id, task, 'd', 'work')
       return job
     },
+    mayWork,
     continueJob: async (owner, id, content) => canSee((await store.get(id))?.ownerId, ownerOf(owner)) && continueJob(id, content),
     jobStatus: async (id) => (await store.get(id))?.status,
     withMemory: (system, owner) => withMemory(system, ownerOf(owner)),
@@ -664,6 +677,7 @@ const ASK_TOOLS = new Set(['write_file', 'generate_image', 'upscale_image', 'run
     const parsed = CreateJobRequest.safeParse(await c.req.json().catch(() => null))
     if (!parsed.success) return c.json({ error: parsed.error.issues }, 400)
     const { task, tier, skill, mode, projectId, workspaceId } = parsed.data
+    if (mode === 'work' && !isAdmin(c)) return workOnly(c)
     if (skill && !d.registry.get(skill)) return c.json({ error: `Bilinmeyen skill: ${skill}` }, 400)
     // Yalnız kendi bilgisayarındaki klasörde iş açılabilir.
     const workspace = workspaceId ? d.workspaces?.get(workspaceId, whoAmI(c)) : undefined
@@ -675,7 +689,7 @@ const ASK_TOOLS = new Set(['write_file', 'generate_image', 'upscale_image', 'run
     const system = withProject(base, project) + (workspace && mode === 'work' ? workspacePrompt(workspace) : '')
     const pending = takeUploads(me(c).id, parsed.data.attachments)
     if (typeof pending === 'string') return c.json({ error: pending }, 400)
-    const job = store.create(task, tier, mode, project?.id ?? null, parsed.data.permission, workspace?.id ?? null, me(c).id, parsed.data.model ?? null)
+    const job = openJob(task, tier, mode, project?.id ?? null, parsed.data.permission, workspace?.id ?? null, me(c).id, parsed.data.model ?? null)
     const att = await attach(job.id, pending, mode === 'chat' || !!workspace)
     store.emit(job.id, { type: 'user_message', content: task, ...(att.paths.length ? { attachments: att.paths } : {}) })
     const prompt = (skill && mode === 'work' ? `${task}\n\n(Kullanılacak skill: ${skill})` : task) + att.note
@@ -961,6 +975,7 @@ const ASK_TOOLS = new Set(['write_file', 'generate_image', 'upscale_image', 'run
     store: schedules,
     status: async (id) => (await store.get(id))?.status,
     ownerExists: (o) => !d.auth || !o || d.auth.store.users().some((u) => u.email === o),
+    mayWork,
     start: async (s) => {
       if (s.flow === 'social') {
         const account = s.accountId ? social.account(s.accountId) : undefined
@@ -977,7 +992,7 @@ const ASK_TOOLS = new Set(['write_file', 'generate_image', 'upscale_image', 'run
       const full = new Intl.DateTimeFormat('tr-TR', { timeZone: s.timeZone, dateStyle: 'full', timeStyle: 'short' }).format(now)
       const context = `\n\n(Bu iş "${s.name}" adlı zamanlanmış görevden açıldı. Şu an: ${full}, ${s.timeZone}. Kullanıcı başında değil: soru sorup bekleme, makul varsayımla ilerle ve varsayımını raporda yaz. Bilgi bulunamazsa uydurma, eksik olduğunu belirt.)${s.skill ? `\n(Kullanılacak skill: ${s.skill})` : ''}`
       const previous = await earlier(s)
-      const job = store.create(s.task, s.tier, 'work', project?.id ?? null, s.permission, null, s.ownerId, null)
+      const job = openJob(s.task, s.tier, 'work', project?.id ?? null, s.permission, null, s.ownerId, null)
       store.update(job.id, { title: `${s.name} · ${day}`.slice(0, 200) })
       store.emit(job.id, { type: 'user_message', content: s.task })
       run(job.id, s.task + context + previous, s.tier, 'work', withProject(systemPrompt(d.registry.list()), project))
@@ -996,6 +1011,7 @@ const ASK_TOOLS = new Set(['write_file', 'generate_image', 'upscale_image', 'run
 
   app.get('/api/schedules', async (c) => c.json(await Promise.all(schedules.list(me(c)).map(scheduleView))))
   app.post('/api/schedules', async (c) => {
+    if (!isAdmin(c)) return adminOnly(c)
     const parsed = ScheduleInput.safeParse(await c.req.json().catch(() => null))
     if (!parsed.success) return c.json({ error: parsed.error.issues[0]?.message ?? 'Geçersiz istek' }, 400)
     if (parsed.data.flow) return c.json({ error: 'Sosyal medya görevleri Sosyal medya sayfasındaki hesaptan açılır.' }, 400)
@@ -1014,7 +1030,8 @@ const ASK_TOOLS = new Set(['write_file', 'generate_image', 'upscale_image', 'run
     if (!parsed.success) return c.json({ error: toggle ? 'Geçersiz istek' : parsed.error.issues[0]?.message ?? 'Geçersiz istek' }, 400)
     const off = 'enabled' in parsed.data && !parsed.data.enabled
     const next: ScheduleInput = 'enabled' in parsed.data ? cur : parsed.data
-    if (cur.flow && !isAdmin(c)) return adminOnly(c)
+    // Üye, yönetici olmadan önce kurduğu görevi yalnız duraklatabilir ya da silebilir.
+    if (!isAdmin(c) && (cur.flow || !off)) return adminOnly(c)
     if (!('enabled' in parsed.data) && (cur.flow || parsed.data.flow)) return c.json({ error: 'Bu görev Sosyal medya sayfasındaki hesaptan düzenlenir.' }, 400)
     const problem = off ? null : checkSchedule(next, ownerOf(cur.ownerId))
     if (problem) return c.json({ error: problem }, 400)
@@ -1036,6 +1053,7 @@ const ASK_TOOLS = new Set(['write_file', 'generate_image', 'upscale_image', 'run
   app.post('/api/schedules/:id/run', async (c) => {
     const s = schedules.get(c.req.param('id'), me(c))
     if (!s) return c.json({ error: 'Bulunamadı' }, 404)
+    if (!isAdmin(c)) return adminOnly(c)
     const r = await scheduler.run(s, Date.now(), true)
     return 'jobId' in r ? c.json(r, 201) : c.json({ error: r.note }, 409)
   })
@@ -1043,7 +1061,8 @@ const ASK_TOOLS = new Set(['write_file', 'generate_image', 'upscale_image', 'run
   /** Kodla yönetilen akışı normal bir iş olarak açar: iş listesinde canlı izlenir, durdurulabilir, bitince konuşma sürer. */
   function flowJob<T>(o: { task: string; title: string; ownerId: string | null; work(c: { jobId: string; jobDir: string; signal: AbortSignal; now: number; emit(e: JobEvent): void }): Promise<T> }): { jobId: string; result: Promise<T> } {
     const now = Date.now()
-    const id = store.create(o.task, 'd', 'work', null, 'auto', null, o.ownerId, null).id
+    // Akışı kuran kişinin yöneticiliği alındıysa haber ve blog durmaz; iş sahipsiz açılır ve yöneticiye görünür.
+    const id = openJob(o.task, 'd', 'work', null, 'auto', null, mayWork(o.ownerId) ? o.ownerId : null, null).id
     store.update(id, { title: `${o.title} · ${new Intl.DateTimeFormat('tr-TR', { timeZone: 'Europe/Istanbul', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' }).format(now)}`.slice(0, 200) })
     store.emit(id, { type: 'user_message', content: o.task })
     const s = state(id)
@@ -1289,9 +1308,11 @@ const ASK_TOOLS = new Set(['write_file', 'generate_image', 'upscale_image', 'run
     if (!parsed.success) return c.json({ error: parsed.error.issues }, 400)
     const job = await visibleJob(c, id)
     if (!job || !(await store.revive(id))) return c.json({ error: 'Bulunamadı' }, 404)
+    const s = state(id)
+    // Çalışırken mod değişmez; bitmiş işi üye ancak sohbete çevirerek sürdürür.
+    if ((s.running ? job.mode : parsed.data.mode ?? job.mode) === 'work' && !isAdmin(c)) return workOnly(c)
     const pending = takeUploads(me(c).id, parsed.data.attachments)
     if (typeof pending === 'string') return c.json({ error: pending }, 400)
-    const s = state(id)
     const att = await attach(id, pending, (parsed.data.mode ?? job.mode) === 'chat' || !!job.workspaceId)
     store.emit(id, { type: 'user_message', content: parsed.data.content, ...(att.paths.length ? { attachments: att.paths } : {}) })
     const content = parsed.data.content + att.note
@@ -1490,7 +1511,10 @@ const ASK_TOOLS = new Set(['write_file', 'generate_image', 'upscale_image', 'run
     const parsed = SetPermission.safeParse(await c.req.json().catch(() => null))
     if (!parsed.success) return c.json({ error: 'Geçersiz yetki düzeyi' }, 400)
     const id = c.req.param('id')
-    if (!(await visibleJob(c, id))) return c.json({ error: 'Bulunamadı' }, 404)
+    const cur = await visibleJob(c, id)
+    if (!cur) return c.json({ error: 'Bulunamadı' }, 404)
+    // Yöneticiliği alınan kişi süren işini durdurabilir ya da onaya bağlayabilir, yetkisini artıramaz.
+    if (cur.mode === 'work' && parsed.data.permission !== 'ask' && !isAdmin(c)) return workOnly(c)
     await store.revive(id)
     const job = store.setPermission(id, parsed.data.permission)
     return job ? c.json(job) : c.json({ error: 'Bulunamadı' }, 404)
@@ -1500,7 +1524,9 @@ const ASK_TOOLS = new Set(['write_file', 'generate_image', 'upscale_image', 'run
     const parsed = ApprovalDecision.safeParse(await c.req.json().catch(() => null))
     if (!parsed.success) return c.json({ error: parsed.error.issues }, 400)
     const jobId = store.approvalJob(c.req.param('id'))
-    if (!jobId || !(await visibleJob(c, jobId))) return c.json({ error: 'Bulunamadı' }, 404)
+    const job = jobId ? await visibleJob(c, jobId) : undefined
+    if (!job) return c.json({ error: 'Bulunamadı' }, 404)
+    if (job.mode === 'work' && parsed.data.approved && !isAdmin(c)) return workOnly(c)
     return store.decide(c.req.param('id'), parsed.data.approved) ? c.json({ ok: true as const }) : c.json({ error: 'Bulunamadı' }, 404)
   })
 

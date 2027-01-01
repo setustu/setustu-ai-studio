@@ -209,3 +209,13 @@ test('seslenme, seçim ve döküm', () => {
   assert.match(t, /önceki 1 mesaj çıkarıldı[\s\S]*Kullanıcı: yeni/)
   assert.equal(withoutName('Spark', '**Spark:** selam'), 'selam')
 })
+
+test('iş başlatamayan kullanıcıda toplantı özeti yazılır, iş kartı çıkmaz', async () => {
+  const e = setup(undefined, { mayWork: () => false })
+  const { id } = e.open()
+  await e.quiet(id)
+  e.m.end('a', id)
+  await until(() => !!e.m.overview('a').meetings.find((x) => x.id === id)?.endedAt)
+  assert.ok(e.list(id).some((x) => /Özet/.test(x.text)))
+  assert.ok(!e.list(id).some((x) => x.kind === 'proposal'))
+})

@@ -205,6 +205,10 @@ test('eski kurulum: üç görev ve geçmiş @setustucom hesabına bağlanır, sa
   await syncSchedule(schedules, { ...a!, perDay: 2 }, true, 'a@ornek.test', NOW)
   const [one, ...others] = schedules.list()
   assert.deepEqual([others.length, one!.time, one!.repeat.kind === 'days' && one!.repeat.times, one!.enabled], [0, '09:00', ['17:00'], true])
+  // Sahibinin yöneticiliği alındığı için duran görevi açan yönetici sahibi olur.
+  await schedules.patch(one!.id, { enabled: false, pausedReason: 'Zamanlanmış görevleri yalnız yönetici çalıştırabilir.' })
+  await syncSchedule(schedules, { ...a!, perDay: 2 }, true, 'b@ornek.test', NOW)
+  assert.deepEqual(schedules.list().map((x) => [x.ownerId, x.enabled, x.pausedReason]), [['b@ornek.test', true, null]])
 })
 
 test('akış: görsel sınırı dolduysa başka fikir denenmez', async () => {

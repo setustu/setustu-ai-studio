@@ -15,6 +15,7 @@ import { cn } from '@/lib/utils'
 import { TIERS } from './composer'
 import { PageError, PageShell } from './page-shell'
 import { StatusDot, STATUS_LABEL } from './status'
+import { useCanWork } from './use-can-work'
 
 const DAYS = ['Pzt', 'Sal', 'Çar', 'Per', 'Cum', 'Cmt', 'Paz']
 const DAY_NAMES = ['Pazartesi', 'Salı', 'Çarşamba', 'Perşembe', 'Cuma', 'Cumartesi', 'Pazar']
@@ -73,6 +74,7 @@ export function SchedulesApp() {
   const [skills, setSkills] = useState<SkillSummary[]>([])
   const [error, setError] = useState<string | null>(null)
   const [form, setForm] = useState<{ id: string | null; draft: Draft } | null>(null)
+  const canWork = useCanWork()
 
   const load = useCallback(async () => {
     try { setItems(await api.schedules()); setError(null) } catch (e) { setItems((i) => i ?? []); setError(message(e)) }
@@ -104,7 +106,7 @@ export function SchedulesApp() {
 
   return (
     <PageShell current="schedules" title="Zamanlanmış görevler"
-      actions={!form && <Button size="sm" onClick={() => open()}><Plus />Yeni görev</Button>}>
+      actions={canWork && !form && <Button size="sm" onClick={() => open()}><Plus />Yeni görev</Button>}>
       <div className="mx-auto flex w-full max-w-4xl flex-col gap-6 px-4 py-8 md:px-8">
         <div className="grid gap-1">
           <h2 className="text-2xl font-semibold">Zamanlanmış görevler</h2>
@@ -112,13 +114,14 @@ export function SchedulesApp() {
             Belirlediğiniz gün ve saatte Studio kendiliğinden iş açar. Sonuçlar taslak olarak iş listenize düşer. Para harcayan, gönderen ve yayınlayan adımlar onayınızı bekler.
           </p>
         </div>
+        {canWork === false && <p role="status" className="rounded-xl border bg-muted/30 p-4 text-sm">Zamanlanmış görevleri yalnız yönetici kurabilir ve çalıştırabilir. Daha önce kurduğunuz görevleri duraklatabilir ya da silebilirsiniz.</p>}
         {error && <PageError>Görevler alınamadı: {error}</PageError>}
         {form ? (
           <ScheduleForm key={form.id ?? 'yeni'} id={form.id} initial={form.draft} projects={projects} skills={skills}
             onClose={() => setForm(null)} onSaved={async () => { await load(); setForm(null) }} />
         ) : items === null ? (
           <div className="flex flex-col gap-3" aria-hidden>{[0, 1, 2].map((i) => <Skeleton key={i} className="h-24 rounded-xl" />)}</div>
-        ) : items.length === 0 ? (!error && (
+        ) : items.length === 0 ? (!error && canWork && (
           <section aria-labelledby="s-start" className="grid gap-3">
             <h3 id="s-start" className="text-sm font-medium">Bir örnekle başlayın</h3>
             {templates}
@@ -126,12 +129,12 @@ export function SchedulesApp() {
         )) : (
           <>
             <ul className="flex flex-col gap-3">
-              {items.map((s) => <Row key={s.id} s={s} project={projects.find((p) => p.id === s.projectId)} reload={load} onEdit={() => setForm({ id: s.id, draft: toDraft(s) })} />)}
+              {items.map((s) => <Row key={s.id} s={s} project={projects.find((p) => p.id === s.projectId)} canWork={canWork === true} reload={load} onEdit={() => setForm({ id: s.id, draft: toDraft(s) })} />)}
             </ul>
-            <section aria-labelledby="s-more" className="grid gap-3 border-t pt-6">
+            {canWork && <section aria-labelledby="s-more" className="grid gap-3 border-t pt-6">
               <h3 id="s-more" className="text-sm font-medium">Örnekten yeni görev</h3>
               {templates}
-            </section>
+            </section>}
           </>
         )}
       </div>
@@ -139,7 +142,7 @@ export function SchedulesApp() {
   )
 }
 
-function Row({ s, project, reload, onEdit }: { s: Schedule; project: Project | undefined; reload(): Promise<void>; onEdit(): void }) {
+function Row({ s, project, canWork, reload, onEdit }: { s: Schedule; project: Project | undefined; canWork: boolean; reload(): Promise<void>; onEdit(): void }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [confirming, setConfirming] = useState(false)
@@ -159,12 +162,12 @@ function Row({ s, project, reload, onEdit }: { s: Schedule; project: Project | u
           <p className="text-sm text-muted-foreground">{rhythm(s.repeat, s.time)}{s.timeZone !== browserZone() && ` (${s.timeZone})`}</p>
           <p className="mt-0.5 text-sm">{next}{project && <span className="text-muted-foreground"> · {project.name}</span>}</p>
         </div>
-        <Button size="sm" variant="outline" disabled={busy} onClick={() => void act(() => api.runSchedule(s.id))} aria-label={`${s.name}: şimdi çalıştır`}><Zap /><span className="max-sm:hidden">Şimdi çalıştır</span></Button>
+        {canWork && <Button size="sm" variant="outline" disabled={busy} onClick={() => void act(() => api.runSchedule(s.id))} aria-label={`${s.name}: şimdi çalıştır`}><Zap /><span className="max-sm:hidden">Şimdi çalıştır</span></Button>}
         <DropdownMenu>
           <DropdownMenuTrigger asChild><Button size="icon" variant="ghost" className="size-8" aria-label={`${s.name}: işlemler`}><MoreHorizontal /></Button></DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="w-44">
-            {s.accountId ? <DropdownMenuItem asChild><Link href="/sosyal-medya"><Pencil />Hesabı aç</Link></DropdownMenuItem> : <DropdownMenuItem onSelect={onEdit}><Pencil />Düzenle</DropdownMenuItem>}
-            {!finished && (
+            {canWork && (s.accountId ? <DropdownMenuItem asChild><Link href="/sosyal-medya"><Pencil />Hesabı aç</Link></DropdownMenuItem> : <DropdownMenuItem onSelect={onEdit}><Pencil />Düzenle</DropdownMenuItem>)}
+            {!finished && (canWork || (s.enabled && !s.accountId)) && (
               <DropdownMenuItem onSelect={() => void act(() => api.updateSchedule(s.id, { enabled: !s.enabled }))}>
                 {s.enabled ? <><Pause />Duraklat</> : <><Play />Sürdür</>}
               </DropdownMenuItem>

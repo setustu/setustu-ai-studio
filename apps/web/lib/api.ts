@@ -31,6 +31,9 @@ export async function me(): Promise<Me | null> {
   return (await r.json().catch(() => null)) as Me | null
 }
 
+/** Yönetici: iş başlatır, görev zamanlar. Giriş kapalıysa (yerel) tek kullanıcı yöneticidir. */
+export const isAdmin = (m: Me | null): boolean => !!m && (!m.auth || m.admin === true)
+
 export async function login(email: string, password: string): Promise<{ ok: true } | { ok: false; error: string }> {
   const r = await fetch(`${API}/api/auth/login`, {
     method: 'POST', credentials: 'include', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email, password }),

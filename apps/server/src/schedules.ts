@@ -145,6 +145,8 @@ export interface SchedulerDeps {
   status(jobId: string): Promise<JobStatus | undefined>
   /** Sahibin hesabı hâlâ var mı. */
   ownerExists(ownerId: string | null): boolean
+  /** Sahip hâlâ iş başlatabiliyor mu (yönetici). */
+  mayWork(ownerId: string | null): boolean
 }
 
 export class Scheduler {
@@ -167,6 +169,10 @@ export class Scheduler {
   private async due(s: Schedule, now: number): Promise<void> {
     if (!this.d.ownerExists(s.ownerId)) {
       await this.d.store.patch(s.id, { enabled: false, nextRunAt: null, pausedReason: 'Görevi oluşturan kullanıcının hesabı silinmiş.' })
+      return
+    }
+    if (!this.d.mayWork(s.ownerId)) {
+      await this.d.store.patch(s.id, { enabled: false, nextRunAt: null, pausedReason: 'Zamanlanmış görevleri yalnız yönetici çalıştırabilir.' })
       return
     }
     // Önce sıradaki zaman kaydedilir: sunucu tam bu anda kapansa bile aynı görev iki kez çalışmaz.
