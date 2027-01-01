@@ -25,6 +25,7 @@ Studio'nun SETPROJECT ile dört konuda birlikte çalışması isteniyor: ortak g
 
 - Araç kullanan iş (`work`) yalnız yöneticiye açıktır. Üye araçsız sohbeti (`chat`), mesajlaşmayı ve toplantıyı kullanır.
 - Kural sunucudadır: bütün işler `openJob` ile açılır, her çalıştırma `run` içinde yeniden sınanır (`apps/server/src/app.ts`). Doğrudan iş, sohbetteki iş kartı, toplantı kartı, zamanlanmış görev ve yayın akışları aynı kapıdan geçer.
+- Sunucudaki tarayıcı (panelde elle kullanım ve sayfa çekme) da yalnız yöneticiye açıktır. Üyede Tarayıcı sekmesi görünmez.
 - Üye eski işini okur, siler ya da sohbete çevirerek sürdürür; iş modunda sürdüremez.
 - Yöneticiliği alınan kişinin zamanlanmış görevleri ilk vadesinde duraklar. Sosyal medya görevleri de duraklar; başka bir yönetici hesabı yeniden açınca görevin sahibi olur. Haber ve blog akışı sürer, işleri sahipsiz açılır ve yöneticiye görünür.
 - O anda çalışan iş kendiliğinden durmaz. Sahibi onu durdurabilir ve onay isteğini reddedebilir; onaylayamaz, yetki düzeyini artıramaz.

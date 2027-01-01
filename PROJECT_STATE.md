@@ -2,9 +2,9 @@
 
 ## İşi yalnız yönetici başlatır (2027-01-02) · PR'da, yayımlanmadı
 - Kullanıcı isteği: dosya, tarayıcı ve terminal kullanan işleri yalnız yöneticiler açsın. Karar ve kurallar: `docs/adr/0005-setproject-entegrasyonu.md` §1a.
-- Sunucu: bütün işler `openJob` ile açılır, her çalıştırma `run` içinde yeniden sınanır. Üye sohbet açar, eski işini sohbete çevirerek sürdürür, eski zamanlanmış görevini duraklatır ya da siler. Ekip sohbetinde üyeye iş kartı çıkmaz. Yöneticiliği alınan kişi bekleyen onayı veremez, yetki düzeyini artıramaz.
+- Sunucu: bütün işler `openJob` ile açılır, her çalıştırma `run` içinde yeniden sınanır. Üye sohbet açar, eski işini sohbete çevirerek sürdürür, eski zamanlanmış görevini duraklatır ya da siler. Ekip sohbetinde üyeye iş kartı çıkmaz. Yöneticiliği alınan kişi bekleyen onayı veremez, yetki düzeyini artıramaz. Sunucudaki tarayıcı üyeye kapalı (kullanıcı kararı).
 - Dosyalar: `apps/server/src/{app,owner,schedules}.ts`, `messenger/{engine,persona}.ts`, yeni `work-gate.test.ts`; web'de `use-can-work.ts` (yeni), `studio-app`, `sidebar`, `catalog-app`, `projects-app`, `schedules-app`, `messenger/chat.tsx`, `lib/api.ts`; `packages/shared/src/client.ts` (iş açma ve mesaj gönderme sunucunun hata metnini gösterir).
-- Doğrulamalar: tsc temiz; sunucu 268 (5 Postgres testi atlandı), web 29, shared 4, agent 55, gateway 31, desktop 33, cli 5, skills 5 geçti. Web yayın derlemesi alındı. Üye ve yönetici ekranları yerelde uydurma hesaplar ve sahte modelle denendi.
+- Doğrulamalar: tsc temiz; sunucu 269 (5 Postgres testi atlandı), web 29, shared 4, agent 55, gateway 31, desktop 33, cli 5, skills 5 geçti. Web yayın derlemesi alındı. Üye ve yönetici ekranları yerelde uydurma hesaplar ve sahte modelle denendi.
 - Denenmedi: canlı ortam, Postgres, masaüstü uygulaması, telefon genişliği.
 - Yayından önce: yönetici olmayanların süren işi ve açık zamanlanmış görevi var mı bakılır. Yöneticiliği alınacak hesaplar Ayarlar > Kullanıcılar'dan elle indirilir; o anda çalışan işleri kendiliğinden durmaz.
 - Sıradaki adım: PR incelenir; birleştirme ve yayın kullanıcı onayıyla.

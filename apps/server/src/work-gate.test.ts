@@ -8,6 +8,7 @@ import { join } from 'node:path'
 import type { ModelClient, Sandbox } from '@setustu/agent'
 import type { Registry } from '@setustu/skills'
 import { createApp } from './app.ts'
+import type { RemoteBrowsers } from './browser.ts'
 import { AuthStore, COOKIE } from './auth.ts'
 import { MessengerStore } from './messenger/store.ts'
 import { ScheduleStore } from './schedules.ts'
@@ -26,7 +27,9 @@ async function setup(first?: { name: string; arguments: string }, wait?: Promise
   await store.setUser(ADMIN, 'gizli-parola-1234')
   await store.setUser(MEMBER, 'gizli-parola-5678')
   const schedules = ScheduleStore.memory(), messenger = MessengerStore.memory()
-  const made = createApp({ registry, model, sandbox, schedules, messenger, jobsDir: await mkdtemp(join(tmpdir(), 'jobs-')), allowedOrigins: [], auth: { store } })
+  const acts: string[] = []
+  const browsers = { act: async (sid: string) => { acts.push(sid) }, attach: async () => () => {} } as unknown as RemoteBrowsers
+  const made = createApp({ browsers, registry, model, sandbox, schedules, messenger, jobsDir: await mkdtemp(join(tmpdir(), 'jobs-')), allowedOrigins: [], auth: { store } })
   const { app } = made
   const cookie = async (email: string, password: string) => {
     const r = await app.request('/api/auth/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email, password }) })
@@ -38,7 +41,7 @@ async function setup(first?: { name: string; arguments: string }, wait?: Promise
   const admin = (on: boolean) => req(a, `/api/users/${MEMBER}/admin`, 'POST', { admin: on })
   const jobs = async (who: string) => (await (await req(who, '/api/jobs')).json()) as { id: string; mode: string; status: string }[]
   const settle = async (who: string) => { for (let i = 0; i < 100 && (await jobs(who)).some((j) => j.status === 'queued' || j.status === 'running'); i++) await new Promise((r) => setTimeout(r, 10)) }
-  return { ...made, a, b, req, admin, jobs, settle, asked, schedules, messenger }
+  return { ...made, a, b, req, admin, jobs, settle, asked, acts, schedules, messenger }
 }
 
 test('üye iş açamaz; mod yazılmasa da iş sayılır; sohbet açar. Yönetici ikisini de açar', async () => {
@@ -153,4 +156,20 @@ test('süren iş: yöneticiliği alınan sahibi yön veremez, yeni tur başlamaz
   go()
   await t.settle(t.b)
   assert.equal(t.asked.length, 1)
+})
+
+test('sunucudaki tarayıcıyı üye elle kullanamaz; yöneticilik alınınca o anda kapanır', async () => {
+  const t = await setup()
+  const act = (who: string) => t.req(who, '/api/browser/ornek-oturum-1/action', 'POST', { type: 'navigate', url: 'https://ornek.test' })
+  assert.equal((await act(t.b)).status, 403)
+  assert.equal((await t.req(t.b, '/api/browser/ornek-oturum-1/stream')).status, 403)
+  assert.equal((await t.req(t.b, '/api/browse', 'POST', { url: 'https://ornek.test' })).status, 403)
+  assert.deepEqual(t.acts, [])
+  assert.equal((await act(t.a)).status, 200)
+  await t.admin(true)
+  const own = (who: string) => t.req(who, '/api/browser/ornek-oturum-2/action', 'POST', { type: 'navigate', url: 'https://ornek.test' })
+  assert.equal((await own(t.b)).status, 200)
+  await t.admin(false)
+  assert.equal((await own(t.b)).status, 403)
+  assert.deepEqual(t.acts, ['ornek-oturum-1', 'ornek-oturum-2'])
 })

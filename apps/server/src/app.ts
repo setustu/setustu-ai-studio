@@ -735,6 +735,8 @@ const ASK_TOOLS = new Set(['write_file', 'generate_image', 'upscale_image', 'run
     if (o === undefined) { sidOwners.set(sid, who); return true }
     return o === who
   }
+  // Sunucudaki tarayıcıyı elle kullanmak da iş başlatmak gibi yalnız yöneticiye açıktır.
+  app.use('/api/browser/*', async (c, next) => (isAdmin(c) ? next() : adminOnly(c)))
   app.get('/api/browser/:sid/stream', async (c) => {
     const sid = c.req.param('sid')
     if (!d.browsers) return c.json({ error: 'Canlı tarayıcı kapalı' }, 503)
@@ -910,6 +912,7 @@ const ASK_TOOLS = new Set(['write_file', 'generate_image', 'upscale_image', 'run
   })
 
   app.post('/api/browse', async (c) => {
+    if (!isAdmin(c)) return adminOnly(c)
     const parsed = BrowseRequest.safeParse(await c.req.json().catch(() => null))
     if (!parsed.success) return c.json({ error: 'Adres gerekli' }, 400)
     try {

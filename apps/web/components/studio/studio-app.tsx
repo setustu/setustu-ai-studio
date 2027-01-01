@@ -71,7 +71,10 @@ export function StudioApp() {
   // Yeni iş için seçilen mod; son seçim hatırlanır.
   const [savedMode, setNewMode] = useState<JobMode>('work')
   // Üye yalnız sohbet açar; eski işini de sohbet olarak sürdürür.
-  const chatOnly = useCanWork() === false
+  const canWork = useCanWork()
+  const chatOnly = canWork === false
+  // Sunucudaki tarayıcı da yalnız yöneticiye açıktır.
+  const panes = canWork ? PANES : PANES.filter((p) => p.id !== 'browser')
   const newMode: JobMode = chatOnly ? 'chat' : savedMode
   useEffect(() => {
     const m = localStorage.getItem('setustu-mode')
@@ -228,32 +231,32 @@ export function StudioApp() {
   // Ajan bu işte tarayıcıyı ilk kez kullanınca Tarayıcı sekmesi açılır ve öne gelir.
   const browsingShown = useRef<string | null>(null)
   useEffect(() => {
-    if (!agentBrowsing || !activeId || browsingShown.current === activeId) return
+    if (!canWork || !agentBrowsing || !activeId || browsingShown.current === activeId) return
     browsingShown.current = activeId
     setOpenPanes((o) => (o.includes('browser') ? o : [...o, 'browser']))
     showPane('browser')
-  }, [agentBrowsing, activeId, showPane])
+  }, [canWork, agentBrowsing, activeId, showPane])
 
   // Ajan tarayıcıyı ya da terminali kullanınca ilgili sekme eklenir (öne alınmaz).
   useEffect(() => {
     const add: Panel[] = []
-    if (view.visits.length) add.push('browser')
+    if (canWork && view.visits.length) add.push('browser')
     if (view.commands.length) add.push('terminal')
     if (add.length) setOpenPanes((o) => (add.every((a) => o.includes(a)) ? o : [...o, ...add.filter((a) => !o.includes(a))]))
-  }, [view.visits.length, view.commands.length])
+  }, [canWork, view.visits.length, view.commands.length])
 
   // Kısayollar (⌘⇧O yeni iş kenar çubuğunda, her sayfada çalışır).
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       // ⌥1–4: panel aç. Tuş yerleşiminden bağımsız olsun diye fiziksel tuş kodu okunur.
       if (e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey) {
-        const pane = PANES.find((p) => e.code === `Digit${p.key}`)
+        const pane = panes.find((p) => e.code === `Digit${p.key}`)
         if (pane) { e.preventDefault(); showPane(pane.id) }
       }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [showPane])
+  }, [showPane, panes])
 
   const approval = pendingApproval(view)
   const running = view.status === 'running' || view.status === 'queued'
@@ -449,7 +452,7 @@ export function StudioApp() {
             <TooltipContent>Panel ekle</TooltipContent>
           </Tooltip>
           <DropdownMenuContent align="end" className="w-60">
-            {PANES.map((p) => (
+            {panes.map((p) => (
               <DropdownMenuItem key={p.id} onSelect={() => showPane(p.id)} className="gap-2.5">
                 <p.icon className="size-4" aria-hidden />
                 <span className="flex-1">{p.label}</span>
