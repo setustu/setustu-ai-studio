@@ -163,7 +163,7 @@ export function createClient(baseUrl: string, fetchImpl: typeof fetch = fetch): 
       if (!res.ok) throw new Error((data as { error?: string } | null)?.error ?? `Sayfa açılamadı (${res.status})`)
       return BrowsePage.parse(data)
     },
-    setPermission: (id, permission) => call(`/api/jobs/${encodeURIComponent(id)}/permission`, Job, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ permission }) }),
+    setPermission: (id, permission) => say(`/api/jobs/${encodeURIComponent(id)}/permission`, Job, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ permission }) }),
     projects: () => call('/api/projects', z.array(Project)),
     createProject: (p) => call('/api/projects', Project, post(CreateProject.parse(p))),
     updateProject: (id, p) => call(`/api/projects/${encodeURIComponent(id)}`, Project, { method: 'PATCH', body: JSON.stringify(UpdateProject.parse(p)) }),
@@ -211,7 +211,7 @@ export function createClient(baseUrl: string, fetchImpl: typeof fetch = fetch): 
     pushTest: async (endpoint) => { await say('/api/messenger/push/test', Ok, post({ endpoint })) },
     devices: () => say('/api/messenger/devices', AccountDevice.array()),
     closeDevice: async (id) => { await say(`/api/messenger/devices/${encodeURIComponent(id)}`, Ok, { method: 'DELETE' }) },
-    createJob: (req) => call('/api/jobs', Job, post(CreateJobRequest.parse(req))),
+    createJob: (req) => say('/api/jobs', Job, post(CreateJobRequest.parse(req))),
     job: (id) => call(job(id), Job),
     jobs: (limit, project, search) => {
       const q = new URLSearchParams()
@@ -233,13 +233,13 @@ export function createClient(baseUrl: string, fetchImpl: typeof fetch = fetch): 
       return Upload.parse(data)
     },
     dropUpload: async (id) => { await call(`/api/uploads/${encodeURIComponent(id)}`, Ok, { method: 'DELETE' }) },
-    send: (id, req) => call(`${job(id)}/messages`, SendMessageResult, post(SendMessageRequest.parse(req))),
+    send: (id, req) => say(`${job(id)}/messages`, SendMessageResult, post(SendMessageRequest.parse(req))),
     stop: async (id) => { await call(`${job(id)}/stop`, Ok, post({})) },
     files: (id) => call(`${job(id)}/files`, z.array(FileEntry)),
     fileUrl: (id, path, version) =>
       `${base}${job(id)}/files/${path.split('/').map(encodeURIComponent).join('/')}${version ? `?v=${version}` : ''}`,
     decide: async (approvalId, decision) => {
-      await call(`/api/approvals/${encodeURIComponent(approvalId)}`, Ok, post(ApprovalDecision.parse(decision)))
+      await say(`/api/approvals/${encodeURIComponent(approvalId)}`, Ok, post(ApprovalDecision.parse(decision)))
     },
     eventsUrl: (id) => `${base}${job(id)}/events`,
     settings: () => call('/api/settings', Settings),

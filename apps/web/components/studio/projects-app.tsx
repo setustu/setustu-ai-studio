@@ -12,6 +12,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { api } from '@/lib/api'
 import { PageError, PageShell } from './page-shell'
 import { StatusDot, STATUS_LABEL } from './status'
+import { useCanWork } from './use-can-work'
 
 const dateFmt = new Intl.DateTimeFormat('tr-TR', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
 const when = (iso: string) => dateFmt.format(new Date(iso))
@@ -138,6 +139,7 @@ function ProjectList({ projects, jobs, error, onCreated }: { projects: Project[]
 }
 
 function ProjectDetail({ id, project, loading, error, onChange }: { id: string; project: Project | undefined; loading: boolean; error: string | null; onChange(): Promise<void> }) {
+  const canWork = useCanWork()
   const router = useRouter()
   const [form, setForm] = useState<{ name: string; description: string; instructions: string } | null>(null)
   const [jobs, setJobs] = useState<Job[] | null>(null)
@@ -202,7 +204,7 @@ function ProjectDetail({ id, project, loading, error, onChange }: { id: string; 
     <PageShell current="projects" title={title}
       actions={project && <>
         <Button asChild size="sm" variant="outline"><Link href={`/?project=${id}&mode=chat`}><MessageCircle />Sohbet</Link></Button>
-        <Button asChild size="sm"><Link href={`/?project=${id}&mode=work`}><Briefcase />Yeni iş</Link></Button>
+        {canWork && <Button asChild size="sm"><Link href={`/?project=${id}&mode=work`}><Briefcase />Yeni iş</Link></Button>}
       </>}>
       <div className="mx-auto grid w-full max-w-5xl gap-8 px-4 py-8 md:px-8 lg:grid-cols-[minmax(0,1fr)_minmax(0,22rem)]">
         <section aria-labelledby="p-settings" className="flex flex-col gap-5">
@@ -264,7 +266,7 @@ function ProjectDetail({ id, project, loading, error, onChange }: { id: string; 
             <div className="flex flex-col gap-2" aria-hidden>{[0, 1, 2].map((i) => <Skeleton key={i} className="h-12" />)}</div>
           ) : jobs.length === 0 ? (
             <div className="rounded-xl border border-dashed p-5 text-sm text-muted-foreground">
-              Bu projede henüz iş yok. Üstteki <b className="font-medium text-foreground">Yeni iş</b> ya da <b className="font-medium text-foreground">Sohbet</b> ile başlayın.
+              Bu projede henüz iş yok. Üstteki {canWork && <><b className="font-medium text-foreground">Yeni iş</b> ya da </>}<b className="font-medium text-foreground">Sohbet</b> ile başlayın.
             </div>
           ) : (
             <ul className="flex flex-col divide-y rounded-xl border">

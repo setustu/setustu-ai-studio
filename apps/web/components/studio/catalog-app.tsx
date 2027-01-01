@@ -15,6 +15,7 @@ import { ChiefAvatar, ChiefCard } from './chief'
 import { chiefOf, deptName, HEAD_CHIEF } from './departments'
 import { Markdown } from './markdown'
 import { PageError, PageShell } from './page-shell'
+import { useCanWork } from './use-can-work'
 
 /** Türkçe büyük/küçük harf ve aksan farkını yok sayan arama anahtarı. */
 const fold = (s: string) => s.toLocaleLowerCase('tr').normalize('NFD').replace(/\p{M}/gu, '').replace(/ı/g, 'i')
@@ -148,6 +149,7 @@ function SkillSheet({ skill, onClose }: { skill: SkillSummary | null; onClose():
     return () => { live = false }
   }, [skill])
 
+  const canWork = useCanWork()
   const q = (mode: 'work' | 'chat') => `/?skill=${encodeURIComponent(skill?.name ?? '')}&mode=${mode}`
   return (
     <Sheet open={!!skill} onOpenChange={(o) => !o && onClose()}>
@@ -159,7 +161,7 @@ function SkillSheet({ skill, onClose }: { skill: SkillSummary | null; onClose():
               <SheetTitle className="font-mono text-lg">{skill.name}</SheetTitle>
               <SheetDescription>{skill.description}</SheetDescription>
               <div className="flex flex-wrap gap-2 pt-2">
-                <Button asChild size="sm"><Link href={q('work')}><Briefcase />İş modunda başlat</Link></Button>
+                {canWork && <Button asChild size="sm"><Link href={q('work')}><Briefcase />İş modunda başlat</Link></Button>}
                 <Button asChild size="sm" variant="outline"><Link href={q('chat')}><MessageCircle />Sohbette kullan</Link></Button>
               </div>
             </SheetHeader>

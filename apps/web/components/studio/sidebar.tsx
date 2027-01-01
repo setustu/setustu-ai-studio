@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import { BookOpenText, CalendarClock, Newspaper, MessageCircle, MessagesSquare, FolderKanban, Inbox, Languages, LayoutGrid, MoreHorizontal, Pencil, Plus, Search, Settings, Share2, Trash2, Wallet, X } from 'lucide-react'
-import { api, me } from '@/lib/api'
+import { api } from '@/lib/api'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { jobTitle, MESSENGER_NAME, type Job } from '@setustu/shared'
 import { Kbd, KbdGroup } from '@/components/ui/kbd'
@@ -15,6 +15,7 @@ import { SidebarResizeHandle } from './resize'
 import { StatusDot } from './status'
 import { UpdateReadyNotice } from './app-update'
 import { BackupNotice } from './backup-status'
+import { useCanWork } from './use-can-work'
 
 interface Props {
   jobs: Job[] | null
@@ -46,8 +47,9 @@ const NAV: { id: NavPage | 'messenger'; href: string; label: string; icon: typeo
 export function AppSidebar({ jobs, activeId, onSelect, onNew, onDeleted, onUpdated, current }: Props) {
   const { state } = useSidebar()
   // Haber ve blog akışını, sosyal medyayı yalnız yönetici görür; giriş kapalıysa (yerel) tek kullanıcı yöneticidir.
-  const [admin, setAdmin] = useState(false)
-  useEffect(() => { void me().then((m) => setAdmin(!!m && (!m.auth || m.admin === true))) }, [])
+  const canWork = useCanWork()
+  const admin = canWork === true
+  const newLabel = canWork === false ? 'Yeni sohbet' : 'Yeni iş'
   // Arama: başlıkta ve konuşma içeriğinde; yazmayı bırakınca sorgulanır.
   const [query, setQuery] = useState('')
   const [found, setFound] = useState<Job[] | null>(null)
@@ -128,10 +130,10 @@ export function AppSidebar({ jobs, activeId, onSelect, onNew, onDeleted, onUpdat
         </SidebarMenu>
         <SidebarMenu>
           <SidebarMenuItem>
-            <SidebarMenuButton tooltip={mac ? 'Yeni iş (⌘⇧O)' : 'Yeni iş (Ctrl+Shift+O)'} onClick={onNew} aria-keyshortcuts={mac ? 'Meta+Shift+O' : 'Control+Shift+O'}
+            <SidebarMenuButton tooltip={`${newLabel} ${mac ? '(⌘⇧O)' : '(Ctrl+Shift+O)'}`} onClick={onNew} aria-keyshortcuts={mac ? 'Meta+Shift+O' : 'Control+Shift+O'}
               className="border bg-background shadow-xs hover:bg-accent">
               <Plus />
-              <span>Yeni iş</span>
+              <span>{newLabel}</span>
               <KbdGroup className="ml-auto group-data-[collapsible=icon]:hidden" aria-hidden>
                 {mac ? <><Kbd>⌘</Kbd><Kbd>⇧</Kbd><Kbd>O</Kbd></> : <><Kbd>Ctrl</Kbd><Kbd>⇧</Kbd><Kbd>O</Kbd></>}
               </KbdGroup>

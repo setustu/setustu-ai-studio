@@ -171,6 +171,7 @@ export async function syncSchedule(store: ScheduleStore, a: SocialAccountRecord,
     const next = keep.length > 1 ? s : { ...s, ...input }
     const at = active ? nextRun(next.repeat, next.time, next.timeZone, now) : null
     const reopened = active && s.pausedReason ? [{ at: new Date(now).toISOString(), jobId: null, note: REOPENED, status: null }] : []
-    await store.patch(s.id, { ...next, enabled: active, pausedReason: active ? null : s.pausedReason, nextRunAt: at === null ? null : new Date(at).toISOString(), runs: [...reopened, ...s.runs] })
+    // Duran görevi açan yönetici sahibi olur: eski sahibin hesabı ya da yöneticiliği kalkmış olabilir.
+    await store.patch(s.id, { ...next, ...(reopened.length ? { ownerId } : {}), enabled: active, pausedReason: active ? null : s.pausedReason, nextRunAt: at === null ? null : new Date(at).toISOString(), runs: [...reopened, ...s.runs] })
   }
 }

@@ -9,6 +9,7 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '
 import { ChiefAvatar } from '@/components/studio/chief'
 import { Markdown } from '@/components/studio/markdown'
 import { StatusBadge } from '@/components/studio/status'
+import { useCanWork } from '@/components/studio/use-can-work'
 import { api } from '@/lib/api'
 import { cn } from '@/lib/utils'
 import { MailCard } from './mail-card'
@@ -292,6 +293,7 @@ export function JobProgress({ job, m }: { job: MessengerJob; m: MessengerApi }) 
 function Proposal({ x, m, room, busy, run }: { x: MessengerMessage; m: MessengerApi; room: Room; busy: boolean; run(f: () => Promise<unknown>): void }) {
   const doer = room.members && chiefById(x.from)
   const job = x.state === 'accepted' ? m.jobs.find((j) => j.id === x.jobId) : undefined
+  const canWork = useCanWork()
   return (
     <CardBox>
       {doer && <Doer chief={doer} />}
@@ -303,9 +305,10 @@ function Proposal({ x, m, room, busy, run }: { x: MessengerMessage; m: Messenger
         <summary className="flex min-h-11 cursor-pointer list-none items-center gap-1.5 text-muted-foreground [&::-webkit-details-marker]:hidden">Verilecek görevi gör<ChevronDown className="size-4 group-open:rotate-180" aria-hidden /></summary>
         <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">{x.text}</p>
       </details>
+      {x.state === 'open' && canWork === false && <p className="text-sm text-muted-foreground">İşleri yalnız yönetici başlatabilir</p>}
       {x.state === 'open' && (
         <div className="grid grid-cols-2 gap-2">
-          <Button className="h-11" disabled={busy} onClick={() => run(() => api.messengerDecide(room.id, x.id, true))}>{busy ? <Loader2 className="motion-safe:animate-spin" /> : <Check />}Başlat</Button>
+          {canWork !== false && <Button className="h-11" disabled={busy} onClick={() => run(() => api.messengerDecide(room.id, x.id, true))}>{busy ? <Loader2 className="motion-safe:animate-spin" /> : <Check />}Başlat</Button>}
           <Button className="h-11" variant="outline" disabled={busy} onClick={() => run(() => api.messengerDecide(room.id, x.id, false))}>Vazgeç</Button>
         </div>
       )}

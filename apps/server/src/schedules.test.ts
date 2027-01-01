@@ -47,7 +47,7 @@ async function rig(p: Partial<ScheduleInput> = {}) {
   const s = await store.create(input(p), 'a@ornek.test', t0)
   const jobs = new Map<string, JobStatus>()
   let owner = true
-  const sch = new Scheduler({ store, ownerExists: () => owner, status: async (id) => jobs.get(id), start: async () => { const id = `is-${jobs.size + 1}`; jobs.set(id, 'done'); return id } })
+  const sch = new Scheduler({ store, ownerExists: () => owner, mayWork: () => true, status: async (id) => jobs.get(id), start: async () => { const id = `is-${jobs.size + 1}`; jobs.set(id, 'done'); return id } })
   return { store, sch, jobs, get: () => store.get(s.id)!, dropOwner: () => { owner = false } }
 }
 const T = (s: string) => Date.parse(s)
@@ -147,4 +147,15 @@ test('API: oluşturma, yalıtım, doğrulama, şimdi çalıştırma ve önceki b
   const edited = (await (await req(a, 'PATCH', `/api/schedules/${s.id}`, input({ name: 'Yeni ad' }))).json()) as Schedule
   assert.equal(edited.name, 'Yeni ad'); assert.equal(edited.enabled, false, 'kullanıcının kapattığı görev düzenlenince kapalı kalır')
   assert.equal((await req(a, 'DELETE', `/api/schedules/${s.id}`)).status, 200)
+})
+
+test('sahibi artık yönetici değilse görev çalışmaz, nedeni yazılıp duraklatılır', async () => {
+  const store = ScheduleStore.memory()
+  const s = await store.create({ name: 'Görev', task: 'Yaz', tier: 'd', skill: null, projectId: null, permission: 'auto', time: '09:00', timeZone: 'Europe/Istanbul', repeat: { kind: 'days', days: [1, 2, 3, 4, 5, 6, 7], everyHours: null } } as never, 'uye@ornek.test')
+  let started = 0
+  const scheduler = new Scheduler({ store, start: async () => { started++; return 'x' }, status: async () => undefined, ownerExists: () => true, mayWork: () => false })
+  await scheduler.tick(Date.parse(s.nextRunAt!) + 1000)
+  assert.equal(started, 0)
+  assert.equal(store.get(s.id)!.enabled, false)
+  assert.match(store.get(s.id)!.pausedReason!, /yalnız yönetici/)
 })

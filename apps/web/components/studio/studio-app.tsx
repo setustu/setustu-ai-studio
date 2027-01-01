@@ -19,6 +19,7 @@ import { setTheme } from '@/lib/theme'
 import { BrowserPanel } from './browser-panel'
 import { Composer } from './composer'
 import { ModeSwitch } from './mode-switch'
+import { useCanWork } from './use-can-work'
 import { TerminalPanel } from './terminal-panel'
 import { rememberedWorkspace, rememberWorkspace, useWorkspaces, WorkspacePicker } from './workspace-picker'
 import { chipClass, ProjectPicker } from './project-picker'
@@ -51,7 +52,7 @@ export function StudioApp() {
   const [skills, setSkills] = useState<SkillSummary[]>([])
   const [offline, setOffline] = useState(false)
   const [activeId, setActiveId] = useState<string | null>(null)
-  const [switchTo, setSwitchTo] = useState<JobMode | null>(null)
+  const [chosenMode, setSwitchTo] = useState<JobMode | null>(null)
   const [draft, setDraft] = useState<{ text: string; n: number } | undefined>()
   const editMessage = useCallback((text: string) => setDraft((d) => ({ text, n: (d?.n ?? 0) + 1 })), [])
   useEffect(() => setSwitchTo(null), [activeId])
@@ -68,7 +69,13 @@ export function StudioApp() {
   const [dark, setDark] = useState(false)
   const isMobile = useIsMobile()
   // Yeni iş için seçilen mod; son seçim hatırlanır.
-  const [newMode, setNewMode] = useState<JobMode>('work')
+  const [savedMode, setNewMode] = useState<JobMode>('work')
+  // Üye yalnız sohbet açar; eski işini de sohbet olarak sürdürür.
+  const canWork = useCanWork()
+  const chatOnly = canWork === false
+  // Sunucudaki tarayıcı da yalnız yöneticiye açıktır.
+  const panes = canWork ? PANES : PANES.filter((p) => p.id !== 'browser')
+  const newMode: JobMode = chatOnly ? 'chat' : savedMode
   useEffect(() => {
     const m = localStorage.getItem('setustu-mode')
     if (m === 'chat' || m === 'work') setNewMode(m)
@@ -224,38 +231,39 @@ export function StudioApp() {
   // Ajan bu işte tarayıcıyı ilk kez kullanınca Tarayıcı sekmesi açılır ve öne gelir.
   const browsingShown = useRef<string | null>(null)
   useEffect(() => {
-    if (!agentBrowsing || !activeId || browsingShown.current === activeId) return
+    if (!canWork || !agentBrowsing || !activeId || browsingShown.current === activeId) return
     browsingShown.current = activeId
     setOpenPanes((o) => (o.includes('browser') ? o : [...o, 'browser']))
     showPane('browser')
-  }, [agentBrowsing, activeId, showPane])
+  }, [canWork, agentBrowsing, activeId, showPane])
 
   // Ajan tarayıcıyı ya da terminali kullanınca ilgili sekme eklenir (öne alınmaz).
   useEffect(() => {
     const add: Panel[] = []
-    if (view.visits.length) add.push('browser')
+    if (canWork && view.visits.length) add.push('browser')
     if (view.commands.length) add.push('terminal')
     if (add.length) setOpenPanes((o) => (add.every((a) => o.includes(a)) ? o : [...o, ...add.filter((a) => !o.includes(a))]))
-  }, [view.visits.length, view.commands.length])
+  }, [canWork, view.visits.length, view.commands.length])
 
   // Kısayollar (⌘⇧O yeni iş kenar çubuğunda, her sayfada çalışır).
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       // ⌥1–4: panel aç. Tuş yerleşiminden bağımsız olsun diye fiziksel tuş kodu okunur.
       if (e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey) {
-        const pane = PANES.find((p) => e.code === `Digit${p.key}`)
+        const pane = panes.find((p) => e.code === `Digit${p.key}`)
         if (pane) { e.preventDefault(); showPane(pane.id) }
       }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [showPane])
+  }, [showPane, panes])
 
   const approval = pendingApproval(view)
   const running = view.status === 'running' || view.status === 'queued'
   const team = useMemo(() => buildDistribution(view.feed, skills).lanes, [view.feed, skills])
   const mode = !activeId ? 'new' : isBusy(view.status) ? 'steer' : 'continue'
   const jobMode: JobMode = jobs?.find((j) => j.id === activeId)?.mode ?? 'work'
+  const switchTo: JobMode | null = chatOnly && !running ? 'chat' : chosenMode
   // Açık işte seçilen mod bir sonraki mesajla sunucuya gider; konuşma geçmişi korunur.
   const activeMode: JobMode = activeId ? (switchTo ?? jobMode) : newMode
   const isChat = activeMode === 'chat'
@@ -304,7 +312,7 @@ export function StudioApp() {
       void refreshJobs()
       return true
     } catch (e) {
-      setNotice(`Gönderilemedi: ${String(e)}`)
+      setNotice(`Gönderilemedi: ${(e as Error).message}`)
       return false
     }
   }
@@ -316,7 +324,7 @@ export function StudioApp() {
 
   async function decide(id: string, approved: boolean) {
     setDeciding(true)
-    try { await api.decide(id, { approved }) } catch (e) { setNotice(`Karar kaydedilemedi: ${String(e)}`) }
+    try { await api.decide(id, { approved }) } catch (e) { setNotice(`Karar kaydedilemedi: ${(e as Error).message}`) }
     setDeciding(false)
   }
 
@@ -444,7 +452,7 @@ export function StudioApp() {
             <TooltipContent>Panel ekle</TooltipContent>
           </Tooltip>
           <DropdownMenuContent align="end" className="w-60">
-            {PANES.map((p) => (
+            {panes.map((p) => (
               <DropdownMenuItem key={p.id} onSelect={() => showPane(p.id)} className="gap-2.5">
                 <p.icon className="size-4" aria-hidden />
                 <span className="flex-1">{p.label}</span>
@@ -487,17 +495,17 @@ export function StudioApp() {
         <header className="relative flex h-12 shrink-0 items-center gap-2 border-b px-3">
           <SidebarTrigger aria-label="Kenar çubuğunu aç/kapat" />
           <Separator orientation="vertical" className="mr-1 data-[orientation=vertical]:h-4" />
-          <h1 className={cn('min-w-0 truncate text-sm font-medium', !activeId && 'max-md:sr-only')}>{activeId ? (activeJob ? jobTitle(activeJob) : task) || 'İş' : 'Yeni iş'}</h1>
+          <h1 className={cn('min-w-0 truncate text-sm font-medium', !activeId && 'max-md:sr-only')}>{activeId ? (activeJob ? jobTitle(activeJob) : task) || 'İş' : chatOnly ? 'Yeni sohbet' : 'Yeni iş'}</h1>
           {activeId
             ? <>
-                <ModeSwitch value={activeMode} onChange={running ? undefined : (m) => setSwitchTo(m === jobMode ? null : m)} />
+                <ModeSwitch value={activeMode} onChange={running || chatOnly ? undefined : (m) => setSwitchTo(m === jobMode ? null : m)} />
                 {activeProject && (
                   <Link href={`/projeler?id=${activeProject.id}`} className="hidden h-6 max-w-40 shrink-0 items-center gap-1 rounded-md px-2 text-xs text-muted-foreground hover:bg-accent hover:text-foreground sm:inline-flex">
                     <FolderKanban className="size-3.5 shrink-0" aria-hidden /><span className="truncate">{activeProject.name}</span>
                   </Link>
                 )}
               </>
-            : <ModeSwitch value={newMode} onChange={chooseMode} className="md:absolute md:left-1/2 md:-translate-x-1/2" />}
+            : <ModeSwitch value={newMode} onChange={chatOnly ? undefined : chooseMode} className="md:absolute md:left-1/2 md:-translate-x-1/2" />}
           {view.status && <StatusBadge status={view.status} />}
           <div className="ml-auto flex items-center gap-1">
             {activeId && !isChat && team.length > 1 && (
@@ -525,7 +533,7 @@ export function StudioApp() {
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
                 <DropdownMenuItem onSelect={() => activeId && connect(activeId)} disabled={!activeId}><RefreshCw />Akışı yeniden yükle</DropdownMenuItem>
-                <DropdownMenuItem onSelect={() => setActiveId(null)}>Yeni iş</DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => setActiveId(null)}>{chatOnly ? 'Yeni sohbet' : 'Yeni iş'}</DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
           </div>
@@ -558,7 +566,7 @@ export function StudioApp() {
                   {notice && <p role="alert" className="text-sm text-destructive">{notice}</p>}
                 </div>
               ) : (
-                <Welcome skills={skills} mode={newMode} />
+                <Welcome skills={skills} mode={newMode} chatOnly={chatOnly} />
               )}
             </div>
             <div className="shrink-0 px-4 pb-3 md:px-8">
@@ -596,7 +604,7 @@ export function StudioApp() {
                   <p className="ml-auto flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
                     <ShieldCheck className="size-3.5 shrink-0" aria-hidden />
                     {approval ? 'Ajan onayınızı bekliyor; yukarıdaki kartı yanıtlayın.'
-                      : isChat ? 'Sohbette model araç kullanmaz; dosya, web ve komut için İş modunu seçin.'
+                      : isChat ? (chatOnly ? 'Sohbette model araç kullanmaz.' : 'Sohbette model araç kullanmaz; dosya, web ve komut için İş modunu seçin.')
                       : permissionInfo(activePermission).note}
                   </p>
                 </div>
@@ -644,13 +652,13 @@ function dropFirstUser(feed: JobView['feed'], task: string) {
   return [...feed.slice(0, i), ...feed.slice(i + 1)]
 }
 
-function Welcome({ skills, mode }: { skills: SkillSummary[]; mode: JobMode }) {
+function Welcome({ skills, mode, chatOnly }: { skills: SkillSummary[]; mode: JobMode; chatOnly: boolean }) {
   if (mode === 'chat') {
     return (
       <div className="mx-auto flex w-full max-w-3xl flex-col gap-2 px-4 pt-[12vh] pb-8 md:px-8">
         <h2 className="text-[28px] leading-tight font-semibold">Ne konuşalım?</h2>
         <p className="text-muted-foreground">
-          Soru sorun, fikir danışın ya da bir metni birlikte düzeltin. Sohbette model dosya yazmaz, web'e bakmaz ve komut çalıştırmaz; bunlar için İş modunu seçin.
+          Soru sorun, fikir danışın ya da bir metni birlikte düzeltin. Sohbette model dosya yazmaz, web'e bakmaz ve komut çalıştırmaz; {chatOnly ? 'bunları yalnız yönetici başlatabilir.' : 'bunlar için İş modunu seçin.'}
         </p>
       </div>
     )
