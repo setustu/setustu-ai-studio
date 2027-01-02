@@ -15,6 +15,7 @@ import { SidebarResizeHandle } from './resize'
 import { StatusDot } from './status'
 import { UpdateReadyNotice } from './app-update'
 import { BackupNotice } from './backup-status'
+import { AppSwitch } from './app-switch'
 import { useCanWork } from './use-can-work'
 
 interface Props {
@@ -128,6 +129,8 @@ export function AppSidebar({ jobs, activeId, onSelect, onNew, onDeleted, onUpdat
             </SidebarMenuButton>
           </SidebarMenuItem>
         </SidebarMenu>
+        {/* Dar ekranda üst çubukta yer yok. */}
+        <AppSwitch className="group-data-[collapsible=icon]:hidden lg:hidden" />
         <SidebarMenu>
           <SidebarMenuItem>
             <SidebarMenuButton tooltip={`${newLabel} ${mac ? '(⌘⇧O)' : '(Ctrl+Shift+O)'}`} onClick={onNew} aria-keyshortcuts={mac ? 'Meta+Shift+O' : 'Control+Shift+O'}

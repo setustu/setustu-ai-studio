@@ -1,5 +1,14 @@
 # Proje Durumu
 
+## Project | Studio geçiş sekmesi (2027-01-02) · yerelde commit edildi, PR açılmadı
+- Kullanıcı isteği: başlıkta iki uygulama arasında geçiş. Şimdilik basit bağlantı.
+- `/api/auth/me` girişli kişiye `setprojectUrl` verir (mevcut `SETPROJECT_URL`; yeni ayar yok). Ayrı mesajlaşma adresinde ve SETPROJECT bağlı değilken sekme çıkmaz.
+- Dosyalar: `apps/server/src/auth.ts` ve testi; web'de `app-switch.tsx` (yeni), `use-can-work.ts` (`useMe`), `page-shell`, `studio-app`, `settings-app`, `sidebar`, `lib/api.ts`. Geniş ekranda üst çubukta, dar ekranda yan menüde.
+- Masaüstü uygulamasında "Project" tarayıcıda açılır (dış adres kuralı zaten böyle).
+- Doğrulamalar: tsc temiz; sunucu 269 (5 Postgres testi atlandı), web 29 geçti. Dışa aktarım derlendi, uydurma hesapla 1280, 1024 ve 375 genişlikte bakıldı.
+- Denenmedi: canlı ortam, masaüstü uygulaması.
+- Sıradaki adım: kullanıcı onayıyla PR, birleştirme ve yayın.
+
 ## İşi yalnız yönetici başlatır (2027-01-02) · PR'da, yayımlanmadı
 - Kullanıcı isteği: dosya, tarayıcı ve terminal kullanan işleri yalnız yöneticiler açsın. Karar ve kurallar: `docs/adr/0005-setproject-entegrasyonu.md` §1a.
 - Sunucu: bütün işler `openJob` ile açılır, her çalıştırma `run` içinde yeniden sınanır. Üye sohbet açar, eski işini sohbete çevirerek sürdürür, eski zamanlanmış görevini duraklatır ya da siler. Ekip sohbetinde üyeye iş kartı çıkmaz. Yöneticiliği alınan kişi bekleyen onayı veremez, yetki düzeyini artıramaz. Sunucudaki tarayıcı üyeye kapalı (kullanıcı kararı).
