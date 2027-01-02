@@ -134,7 +134,8 @@ test('SETPROJECT ile giriş: durum çerezi, PKCE, hesap bağlama ve yönetici', 
   authRoutes(app, o)
   app.get('/api/jobs', (c) => c.json({ by: c.get('userEmail' as never), admin: c.get('userAdmin' as never) }))
 
-  assert.equal(((await (await app.request('/api/auth/me')).json()) as { setproject?: boolean }).setproject, true)
+  // Girişsiz ziyaretçi SETPROJECT'in adresini öğrenmez.
+  assert.deepEqual(await (await app.request('/api/auth/me')).json(), { auth: true, email: null, setproject: true })
 
   const begin = async (next: string) => {
     const r = await app.request(`/api/auth/setproject/start?next=${encodeURIComponent(next)}`)
@@ -169,6 +170,7 @@ test('SETPROJECT ile giriş: durum çerezi, PKCE, hesap bağlama ve yönetici', 
   const session = /studio_oturum=([^;]+)/.exec(done.headers.get('set-cookie') ?? '')?.[1] ?? ''
   assert.match(done.headers.get('set-cookie') ?? '', /Max-Age=43200/)
   assert.deepEqual(await (await app.request('/api/jobs', { headers: { cookie: `studio_oturum=${session}` } })).json(), { by: 'dev@ornek.com', admin: false })
+  assert.equal(((await (await app.request('/api/auth/me', { headers: { cookie: `studio_oturum=${session}` } })).json()) as { setprojectUrl?: string }).setprojectUrl, 'https://proje.ornek.com')
   assert.equal(store.users().length, 2)
 
   // SETPROJECT yöneticisi: yeni, parolasız hesap açılır ve Studio yöneticisi olur; eski yönetici yetkisini korur.

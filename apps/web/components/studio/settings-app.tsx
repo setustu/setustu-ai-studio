@@ -32,6 +32,7 @@ import { forgetModels } from './composer'
 import { BackupPanel } from './backup-status'
 import { PasswordPanel, UsersPanel } from './users-panel'
 import { ResizableSidebarProvider } from './resize'
+import { AppSwitch } from './app-switch'
 import { AppSidebar } from './sidebar'
 
 /** Tüm kullanıcıları etkileyen bölümler: yalnız yönetici görür. */
@@ -225,6 +226,7 @@ export function SettingsApp() {
         <header className="sticky top-0 z-10 flex h-12 shrink-0 items-center gap-2 border-b bg-background/95 px-3 backdrop-blur supports-[backdrop-filter]:bg-background/80">
           <SidebarTrigger />
           <Separator orientation="vertical" className="mr-1 data-[orientation=vertical]:h-4" />
+          <AppSwitch className="hidden shrink-0 lg:block" />
           <h1 className="text-sm font-medium">Ayarlar</h1>
         </header>
 

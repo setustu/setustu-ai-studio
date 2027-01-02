@@ -6,6 +6,7 @@ import type { Job } from '@setustu/shared'
 import { Separator } from '@/components/ui/separator'
 import { SidebarInset, SidebarTrigger } from '@/components/ui/sidebar'
 import { api } from '@/lib/api'
+import { AppSwitch } from './app-switch'
 import { ResizableSidebarProvider } from './resize'
 import { AppSidebar, type NavPage } from './sidebar'
 
@@ -20,6 +21,7 @@ export function PageShell({ current, title, actions, children }: { current: NavP
         <header className="sticky top-0 z-10 flex h-12 shrink-0 items-center gap-2 border-b bg-background/95 px-3 backdrop-blur supports-[backdrop-filter]:bg-background/80">
           <SidebarTrigger aria-label="Kenar çubuğunu aç/kapat" />
           <Separator orientation="vertical" className="mr-1 data-[orientation=vertical]:h-4" />
+          <AppSwitch className="hidden shrink-0 lg:block" />
           <h1 className="min-w-0 truncate text-sm font-medium">{title}</h1>
           {actions && <div className="ml-auto flex items-center gap-1.5">{actions}</div>}
         </header>

@@ -479,7 +479,9 @@ export function authRoutes(app: { post: Function; get: Function; delete: Functio
     const u = o.store.user(tokenOf(c))
     // SETPROJECT yalnız Studio adresine geri döner; ayrı mesajlaşma adresinde düğme çıkmaz.
     const sp = o.setproject && !isHost(c, o.messengerUrl) ? { setproject: true } : {}
-    return u ? c.json({ auth: true, email: u.email, admin: u.admin, ...sp }) : c.json({ auth: true, email: null, ...sp }, 401)
+    // Başlıktaki "Project" sekmesinin adresi: yalnız girişli kişiye verilir.
+    const link = o.setproject && !isHost(c, o.messengerUrl) ? { setprojectUrl: o.setproject.url } : {}
+    return u ? c.json({ auth: true, email: u.email, admin: u.admin, ...sp, ...link }) : c.json({ auth: true, email: null, ...sp }, 401)
   })
   setprojectRoutes(app, o, secure, data)
   type H = (p: string, h: (c: Context) => unknown) => void

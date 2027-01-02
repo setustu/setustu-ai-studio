@@ -32,6 +32,7 @@ import { EMPTY, lastScript, pendingApproval, reduce, type JobView } from './job-
 import { OutputPanel } from './output-panel'
 import { PANEL_WIDTH, ResizableSidebarProvider, ResizeHandle, useStoredWidth } from './resize'
 import { permissionInfo } from './permission-select'
+import { AppSwitch } from './app-switch'
 import { AppSidebar } from './sidebar'
 import { isBusy, StatusBadge } from './status'
 
@@ -495,6 +496,7 @@ export function StudioApp() {
         <header className="relative flex h-12 shrink-0 items-center gap-2 border-b px-3">
           <SidebarTrigger aria-label="Kenar çubuğunu aç/kapat" />
           <Separator orientation="vertical" className="mr-1 data-[orientation=vertical]:h-4" />
+          <AppSwitch className="hidden shrink-0 lg:block" />
           <h1 className={cn('min-w-0 truncate text-sm font-medium', !activeId && 'max-md:sr-only')}>{activeId ? (activeJob ? jobTitle(activeJob) : task) || 'İş' : chatOnly ? 'Yeni sohbet' : 'Yeni iş'}</h1>
           {activeId
             ? <>
